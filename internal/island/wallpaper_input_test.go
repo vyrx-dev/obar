@@ -338,22 +338,28 @@ func TestWallpaperWheelAndHorizontalScrollNavigation(t *testing.T) {
 		t.Fatalf("wheel up index = %d, want 2", wp.index)
 	}
 	rig.advance(theme.IslandWallpaperSnapDuration)
-	// Horizontal wheel is opt-in and maps positive (right) to next.
+	// Horizontal wheel is opt-in and delivers the full signed notch count;
+	// wallpaper ignores the compact-only first flag.
 	rig.draw()
-	rig.island.onHorizontalScroll(center.X+10, center.Y+10, 1)
+	rig.island.onHorizontalScroll(center.X+10, center.Y+10, 1, true)
 	if wp.index != 3 {
 		t.Fatalf("horizontal right index = %d, want 3", wp.index)
 	}
 	rig.advance(theme.IslandWallpaperSnapDuration)
-	rig.island.onHorizontalScroll(center.X+10, center.Y+10, -1)
+	rig.island.onHorizontalScroll(center.X+10, center.Y+10, -1, false)
 	if wp.index != 2 {
 		t.Fatalf("horizontal left index = %d, want 2", wp.index)
+	}
+	rig.advance(theme.IslandWallpaperSnapDuration)
+	rig.island.onHorizontalScroll(center.X+10, center.Y+10, 2, false)
+	if wp.index != 4 { // 2 + 2 = 4
+		t.Fatalf("horizontal multi-step selection = %d, want 4", wp.index)
 	}
 	// Burst coalesces to the latest logical selection and stays bounded.
 	rig.advance(theme.IslandWallpaperSnapDuration)
 	rig.island.onScroll(center.X+10, center.Y+10, 17)
-	if wp.index != 4 { // 2 + 17 = 19 mod 5 = 4
-		t.Fatalf("burst selection = %d, want 4", wp.index)
+	if wp.index != 1 { // 4 + 17 = 21 mod 5 = 1
+		t.Fatalf("burst selection = %d, want 1", wp.index)
 	}
 }
 

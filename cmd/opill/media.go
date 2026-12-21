@@ -71,55 +71,23 @@ type mediaJob struct {
 }
 
 type mediaSeekOutcome struct {
+	kind         mediaJobKind
 	generation   uint64
 	seekOpID     uint64
 	seekEpoch    uint64
 	target       time.Duration
 	hasTarget    bool
 	dispatchedAt time.Time
+	issuedAt     time.Time
 	err          error
-}
-
-// mediaInteraction reports one successfully completed manual media action so
-// the main loop can clear a compact Clock preference only when it still
-// targets the selected track generation and occurred after the preference.
-type mediaInteraction struct {
-	generation uint64
-	kind       mediaJobKind
-	issuedAt   time.Time
 }
 
 type mediaWorker struct {
 	client        mediaClient
 	timeout       time.Duration
 	outcomes      chan<- mediaSeekOutcome
-	interactions  chan<- mediaInteraction
 	timelineRevFn func() uint64
 	seekEpoch     atomic.Uint64
-}
-
-// SetInteractionSink installs the bounded main-loop notification channel for
-// successful manual media actions. Must be called before Run.
-func (w *mediaWorker) SetInteractionSink(ch chan<- mediaInteraction) {
-	if w == nil {
-		return
-	}
-	w.interactions = ch
-}
-
-func (w *mediaWorker) notifyInteraction(job mediaJob) {
-	if w == nil || w.interactions == nil {
-		return
-	}
-	issuedAt := job.issuedAt
-	if issuedAt.IsZero() {
-		issuedAt = time.Now()
-	}
-	interaction := mediaInteraction{generation: job.generation, kind: job.kind, issuedAt: issuedAt}
-	select {
-	case w.interactions <- interaction:
-	default:
-	}
 }
 
 // SetTimelineRevSource configures the monotonic Island timeline revision reader
@@ -215,15 +183,18 @@ func (w *mediaWorker) handle(ctx context.Context, job mediaJob) {
 	switch job.kind {
 	case mediaJobPlayPause, mediaJobPrevious, mediaJobNext:
 		err := w.runTransport(jobCtx, job)
-		if err == nil {
-			w.notifyInteraction(job)
+		if err == nil && job.kind != mediaJobPlayPause {
+			issuedAt := job.issuedAt
+			if issuedAt.IsZero() {
+				issuedAt = time.Now()
+			}
+			w.leftoverOutcome(ctx, mediaSeekOutcome{
+				kind: job.kind, generation: job.generation, issuedAt: issuedAt,
+			})
 		}
 		w.finishJob(job, err)
 	case mediaJobSeekSeconds, mediaJobSeekPercent, mediaJobSeekAbsolute:
 		outcome := w.runSeek(jobCtx, job)
-		if outcome.err == nil {
-			w.notifyInteraction(job)
-		}
 		w.finishJob(job, outcome.err)
 		w.leftoverOutcome(ctx, outcome)
 	}
@@ -238,9 +209,11 @@ func (w *mediaWorker) rejectJob(ctx context.Context, job mediaJob, err error) {
 	}
 	if isSeekJob(job.kind) {
 		w.leftoverOutcome(ctx, mediaSeekOutcome{
+			kind:         job.kind,
 			generation:   job.generation,
 			seekOpID:     job.seekOpID,
 			dispatchedAt: time.Time{},
+			issuedAt:     job.issuedAt,
 			err:          err,
 		})
 	}
@@ -461,7 +434,7 @@ func (w *mediaWorker) anchorUsable(job mediaJob, current mpris.NowPlaying) bool 
 }
 
 func (w *mediaWorker) runSeek(ctx context.Context, job mediaJob) mediaSeekOutcome {
-	outcome := mediaSeekOutcome{generation: job.generation, seekOpID: job.seekOpID}
+	outcome := mediaSeekOutcome{kind: job.kind, generation: job.generation, seekOpID: job.seekOpID, issuedAt: job.issuedAt}
 	current, _, err := w.client.SelectedForGeneration(job.generation)
 	if err != nil {
 		outcome.err = err
@@ -871,7 +844,7 @@ func (t *mediaTimelineState) OnMedia(media island.MediaInfo, cardVisible bool, g
 		generation: media.TrackGeneration,
 		playing:    media.Playing,
 		paused:     media.Paused,
-		rate:       mediaRateValue(media.Rate),
+		rate:       normalizeMediaRate(media.Rate),
 	}
 	t.key = key
 	t.hasKey = true
@@ -994,24 +967,17 @@ func (s *mediaSyncState) ResyncTimeline(now time.Time) {
 	}
 }
 
-func mediaRateValue(rate float64) float64 {
-	if rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
-		return 1
-	}
-	return rate
-}
-
 // mediaInfoFrom maps MPRIS card data into the comparable island snapshot.
 func mediaInfoFrom(nowPlaying mpris.NowPlaying) island.MediaInfo {
 	return island.MediaInfo{
 		Title:           strings.TrimSpace(nowPlaying.Title),
-		Artist:          cleanJoinedArtists(nowPlaying.Artists),
+		Artist:          strings.Join(mpris.CleanArtists(nowPlaying.Artists), ", "),
 		Album:           strings.TrimSpace(nowPlaying.Album),
 		Playing:         nowPlaying.Playing,
 		Paused:          nowPlaying.Paused,
 		Visible:         true,
 		Length:          nowPlaying.Length,
-		Rate:            mediaRateValue(nowPlaying.Rate),
+		Rate:            normalizeMediaRate(nowPlaying.Rate),
 		CanControl:      nowPlaying.CanControl,
 		CanPlay:         nowPlaying.CanPlay,
 		CanPause:        nowPlaying.CanPause,
@@ -1020,16 +986,6 @@ func mediaInfoFrom(nowPlaying mpris.NowPlaying) island.MediaInfo {
 		CanSeek:         nowPlaying.CanSeek,
 		TrackGeneration: nowPlaying.TrackGeneration,
 	}
-}
-
-func cleanJoinedArtists(artists []string) string {
-	clean := make([]string, 0, len(artists))
-	for _, artist := range artists {
-		if artist = strings.TrimSpace(artist); artist != "" {
-			clean = append(clean, artist)
-		}
-	}
-	return strings.Join(clean, ", ")
 }
 
 // postMediaJob enqueues a typed job into the bounded FIFO worker queue without

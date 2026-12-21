@@ -37,23 +37,22 @@ const HitWallpaperSearch = HitWallpaperField
 // the last Draw call. It is returned by value so the hot draw loop allocates
 // nothing for hit testing.
 type HitRects struct {
-	Pill                 wl.InputRect
-	Mode                 Mode
-	Panel                PanelKind
-	Recording            wl.InputRect
-	HasRecording         bool
-	RecordingStopEnabled bool
-	RecordingPID         int
-	RecordingStartTicks  uint64
-	Seek                 wl.InputRect
-	Track                wl.InputRect
-	HasSeek              bool
-	SeekEnabled          bool
-	MediaGeneration      uint64
-	Prev                 wl.InputRect
-	PlayPause            wl.InputRect
-	Next                 wl.InputRect
-	HasTransport         bool
+	Pill                wl.InputRect
+	Mode                Mode
+	Panel               PanelKind
+	Recording           wl.InputRect
+	HasRecording        bool
+	RecordingPID        int
+	RecordingStartTicks uint64
+	Seek                wl.InputRect
+	Track               wl.InputRect
+	HasSeek             bool
+	SeekEnabled         bool
+	MediaGeneration     uint64
+	Prev                wl.InputRect
+	PlayPause           wl.InputRect
+	Next                wl.InputRect
+	HasTransport        bool
 
 	// Wallpaper carousel hits. The five card rectangles are ordered for slots
 	// -2..2 and are already clipped to the visible carousel clip.
@@ -118,43 +117,36 @@ func containsPoint(rect wl.InputRect, x, y int32) bool {
 
 // Frame is the immutable input to Draw. Geometry values are logical pixels.
 type Frame struct {
-	Mode                     Mode
-	Panel                    PanelKind
-	Now                      time.Time
-	Recording                bool
-	OSD                      OSDLevel
-	Workspaces               []Workspace
-	WorkspaceDots            [maxCompactWorkspaces]WorkspaceDot
-	WorkspaceDotCount        int
-	Media                    MediaInfo
-	Artwork                  *Artwork
-	PreparedMediaText        bool
-	PreparedClockText        string
-	PreparedCompactTitle     string
-	PreparedCardTitle        string
-	PreparedCardSubtitle     string
-	PreparedElapsedText      string
-	PreparedTotalText        string
-	PreparedRecordingText    string
-	PreparedRecordingBounded string
-	PreparedTitleEmpty       bool
-	EQElapsed                time.Duration
-	// EQPhase is retained for older callers that still pass a quantized phase
-	// in theme.IslandEQInterval units; new callers pass EQElapsed directly.
-	EQPhase             int64
-	RecordingElapsed    time.Duration
-	RecordingKnown      bool
-	RecordingBusy       bool
-	RecordingPID        int
-	RecordingStartTicks uint64
-	MediaPosition       time.Duration
-	MediaPosKnown       bool
-	MediaScrubbing      bool
-	Hover               HitTarget
-	PillW               float64
-	PillH               float64
-	PillRadius          float64
-	Wallpaper           wallpaperFrame
+	Mode                 Mode
+	Panel                PanelKind
+	Now                  time.Time
+	Recording            bool
+	OSD                  OSDLevel
+	Workspaces           []Workspace
+	WorkspaceDots        [maxCompactWorkspaces]WorkspaceDot
+	WorkspaceDotCount    int
+	WorkspaceSelected    int
+	Media                MediaInfo
+	Artwork              *Artwork
+	PreparedMediaText    bool
+	PreparedClockText    string
+	PreparedCompactTitle string
+	PreparedCardTitle    string
+	PreparedCardSubtitle string
+	PreparedElapsedText  string
+	PreparedTotalText    string
+	PreparedTitleEmpty   bool
+	EQElapsed            time.Duration
+	RecordingPID         int
+	RecordingStartTicks  uint64
+	MediaPosition        time.Duration
+	MediaPosKnown        bool
+	MediaScrubbing       bool
+	Hover                HitTarget
+	PillW                float64
+	PillH                float64
+	PillRadius           float64
+	Wallpaper            wallpaperFrame
 }
 
 // Glyph constants keep the icon strings allocation-free in the hot draw loop.
@@ -181,8 +173,6 @@ const (
 	expandedPadX         = 20.0
 	expandedTopInset     = 10.0
 	expandedTopRowHeight = 22.0
-	expandedStopWidth    = 64.0
-	expandedStopHeight   = 22.0
 	expandedButtonWidth  = 36.0
 	expandedButtonHeight = 28.0
 	expandedButtonGap    = 8.0
@@ -241,16 +231,31 @@ func metricsFor(frame Frame, width, scale int32) pillMetrics {
 	}
 }
 
-func compactContentRight(m pillMetrics, recording bool) float64 {
-	_ = recording
+func compactContentRight(m pillMetrics) float64 {
 	return m.pillX + m.pillW - compactPadX
 }
 
+// compactPrimaryMetrics derives the compact content width once: the full shell
+// width minus the trailing recording dot slot while recording.
+func compactPrimaryMetrics(m pillMetrics, recording bool) pillMetrics {
+	if recording {
+		m.pillW -= float64(theme.IslandCompactRecordingSlot)
+		if m.pillW < 0 {
+			m.pillW = 0
+		}
+	}
+	return m
+}
+
 // Draw paints one floating-pill island frame into an ARGB8888 buffer and
-// returns its exact hit rectangles. The buffer is cleared first so a shrinking
-// pill leaves zero ghost pixels, and content is clipped to the morphing pill
-// rectangle.
+// returns its exact hit rectangles. A cold standalone call uses a stack text
+// cache; warmed callers can supply a caller-owned cache via drawWithCache.
 func Draw(pixels []byte, width, height, stride, scale int32, frame Frame, faces *render.FaceSet) HitRects {
+	var cache mediaTextCache
+	return drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
+}
+
+func drawWithCache(pixels []byte, width, height, stride, scale int32, frame Frame, faces *render.FaceSet, cache *mediaTextCache) HitRects {
 	canvas := &render.Canvas{Pix: pixels, W: width, H: height, Stride: stride}
 	canvas.Clear()
 	if scale < 1 {
@@ -260,8 +265,12 @@ func Draw(pixels []byte, width, height, stride, scale int32, frame Frame, faces 
 		target := targetPillForPanel(frame.Mode, effectivePanel(frame), len(frame.Workspaces), frame.Recording, 0)
 		frame.PillW, frame.PillH, frame.PillRadius = target.w, target.h, target.r
 	}
-	if !frame.PreparedMediaText || frame.PreparedClockText == "" {
-		prepareStandaloneFrameText(&frame, faces, width, scale)
+	if !frame.PreparedMediaText {
+		if cache == nil {
+			var local mediaTextCache
+			cache = &local
+		}
+		prepareMediaFrameText(cache, faces, &frame, width, scale)
 	}
 	m := metricsFor(frame, width, scale)
 	physicalPill := pillPhysicalRect(frame.PillW, frame.PillH, width, height, scale)
@@ -283,21 +292,31 @@ func Draw(pixels []byte, width, height, stride, scale int32, frame Frame, faces 
 	if faces == nil || faces.Primary == nil {
 		return hits
 	}
-	primaryM := m
-	if frame.Mode != ModeExpanded && frame.Recording {
-		primaryM.pillW -= compactRecordingReserve(m, frame)
-		if primaryM.pillW < 0 {
-			primaryM.pillW = 0
+	if frame.Mode != ModeExpanded {
+		primaryM := compactPrimaryMetrics(m, frame.Recording)
+		if frame.Recording {
+			contentWidth := int32(math.Round(primaryM.pillW * float64(scale)))
+			if contentWidth < 0 {
+				contentWidth = 0
+			}
+			canvas.SetClip(physicalPill.X, physicalPill.Y, contentWidth, physicalPill.Height)
 		}
-	}
-	switch frame.Mode {
-	case ModeWorkspace:
-		drawCompactWorkspaces(canvas, faces, scale, primaryM, frame)
-	case ModeMedia:
-		drawCompactMedia(canvas, faces, scale, primaryM, frame)
-	case ModeOSD:
-		drawCompactOSD(canvas, faces, scale, primaryM, frame)
-	case ModeExpanded:
+		switch frame.Mode {
+		case ModeWorkspace:
+			drawCompactWorkspaces(canvas, faces, scale, primaryM, frame)
+		case ModeMedia:
+			drawCompactMedia(canvas, faces, scale, primaryM, frame)
+		case ModeOSD:
+			drawCompactOSD(canvas, faces, scale, primaryM, frame)
+		default:
+			drawCompactClock(canvas, faces, scale, primaryM, frame)
+		}
+		canvas.ClearClip()
+		canvas.SetClip(physicalPill.X, physicalPill.Y, physicalPill.Width, physicalPill.Height)
+		if frame.Recording {
+			drawRecordingDot(canvas, scale, m)
+		}
+	} else {
 		panel := effectivePanel(frame)
 		switch panel {
 		case PanelWallpaper:
@@ -307,13 +326,23 @@ func Draw(pixels []byte, width, height, stride, scale int32, frame Frame, faces 
 		default:
 			drawExpandedMedia(canvas, faces, scale, m, frame, content)
 		}
-	default:
-		drawCompactClock(canvas, faces, scale, primaryM, frame)
-	}
-	if frame.Mode != ModeExpanded && frame.Recording {
-		drawCompactRecording(canvas, faces, scale, m, frame)
 	}
 	return hits
+}
+
+func compactRecordingCenter(m pillMetrics) (float64, float64) {
+	return m.pillX + m.pillW - float64(theme.IslandCompactRecordingInset), m.pillY + m.pillH/2
+}
+
+func drawRecordingDot(canvas *render.Canvas, scale int32, m pillMetrics) {
+	centerXLogical, centerYLogical := compactRecordingCenter(m)
+	centerX := px(centerXLogical, scale)
+	centerY := px(centerYLogical, scale)
+	radius := int32(math.Round(float64(theme.IslandCompactRecordingDotRadius) * float64(scale)))
+	if radius < 1 {
+		radius = 1
+	}
+	canvas.FillCircle(centerX, centerY, radius, theme.RecordingDot)
 }
 
 // effectivePanel resolves the drawn panel: ModeExpanded with no explicit panel
@@ -388,22 +417,25 @@ func computeHits(m pillMetrics, frame Frame, physicalPill wl.InputRect, width, h
 				hits.Seek = layout.seek.logical()
 				hits.Track = layout.track.logical()
 			}
-			if frame.Recording && layout.fits && settled {
-				hits.HasRecording = true
-				hits.Recording = layout.stop.logical()
-				hits.RecordingPID = frame.RecordingPID
-				hits.RecordingStartTicks = frame.RecordingStartTicks
-				hits.RecordingStopEnabled = frame.RecordingKnown &&
-					frame.RecordingPID > 0 && frame.RecordingStartTicks > 0 &&
-					!frame.RecordingBusy
-			}
 		case PanelWallpaper:
 			surfaceLogical := float64(width) / float64(maxInt32(scale, 1))
 			computeWallpaperHits(&hits, frame, surfaceLogical, scale)
 		}
 		return hits
 	}
-	// Compact recording is status-only and exposes no direct stop hit target.
+	if frame.Recording {
+		centerX, centerY := compactRecordingCenter(m)
+		half := float64(theme.IslandCompactRecordingHitSize) / 2
+		hits.HasRecording = true
+		hits.Recording = (floatRect{
+			x: centerX - half,
+			y: centerY - half,
+			w: float64(theme.IslandCompactRecordingHitSize),
+			h: float64(theme.IslandCompactRecordingHitSize),
+		}).logical()
+		hits.RecordingPID = frame.RecordingPID
+		hits.RecordingStartTicks = frame.RecordingStartTicks
+	}
 	return hits
 }
 
@@ -426,19 +458,22 @@ func drawCompactWorkspaces(canvas *render.Canvas, faces *render.FaceSet, scale i
 	if count > maxCompactWorkspaces {
 		count = maxCompactWorkspaces
 	}
+	selected := frame.WorkspaceSelected
 	if count > 0 {
 		dots = frame.WorkspaceDots
 	} else {
-		count = len(frame.Workspaces)
-		if count > maxCompactWorkspaces {
-			count = maxCompactWorkspaces
-		}
+		window, selectedSlot := workspaceWindow(frame.Workspaces)
+		count = len(window)
+		selected = selectedSlot
 		for i := 0; i < count; i++ {
-			dots[i] = workspaceDotTarget(frame.Workspaces[i])
+			dots[i] = workspaceDotTargetFor(window[i], i == selected)
 		}
 	}
 	if count == 0 {
 		return
+	}
+	if selected < 0 || selected >= count {
+		selected = 0
 	}
 	total := 0.0
 	for index := 0; index < count; index++ {
@@ -448,13 +483,27 @@ func drawCompactWorkspaces(canvas *render.Canvas, faces *render.FaceSet, scale i
 		}
 	}
 	left := m.pillX + compactPadX
-	right := compactContentRight(m, frame.Recording)
+	right := compactContentRight(m)
+	available := right - left
+	first, last := 0, count
+	for last-first > 1 && total > available {
+		leftDistance := selected - first
+		rightDistance := (last - 1) - selected
+		if rightDistance >= leftDistance {
+			last--
+			total -= dots[last].W + wsDotGap
+		} else {
+			total -= dots[first].W + wsDotGap
+			first++
+			selected--
+		}
+	}
 	start := left
-	if right-left > total {
-		start = left + (right-left-total)/2
+	if available > total {
+		start = left + (available-total)/2
 	}
 	centerY := m.pillY + m.pillH/2
-	for index := 0; index < count; index++ {
+	for index := first; index < last; index++ {
 		dot := dots[index]
 		rect := (floatRect{x: start, y: centerY - dot.H/2, w: dot.W, h: dot.H}).physical(scale)
 		radius := px(dot.H/2, scale)
@@ -479,26 +528,12 @@ func drawCompactMedia(canvas *render.Canvas, faces *render.FaceSet, scale int32,
 		drawArtworkView(canvas, faces, scale, layout.art, frame.Artwork, theme.IslandCompactArtSize, theme.IslandCompactArtRadius, true)
 	}
 	if layout.showTitle {
-		title := ""
+		title := frame.PreparedCompactTitle
 		titleColor := theme.MediaForeground
-		if frame.PreparedMediaText {
-			title = frame.PreparedCompactTitle
-			if frame.PreparedTitleEmpty {
-				titleColor = theme.MenuDimForeground
-			} else if frame.Media.Paused {
-				titleColor = theme.MenuSecondaryForeground
-			}
-		} else {
-			rawTitle := mediaPrimaryLabel(frame.Media)
-			title = rawTitle
-			if title == "" {
-				title = "No media"
-				titleColor = theme.MenuDimForeground
-			} else if frame.Media.Paused {
-				titleColor = theme.MenuSecondaryForeground
-			}
-			maxWidth := px(layout.title.w, scale)
-			title = ellipsizeBold(faces, title, maxWidth)
+		if frame.PreparedTitleEmpty {
+			titleColor = theme.MenuDimForeground
+		} else if frame.Media.Paused {
+			titleColor = theme.MenuSecondaryForeground
 		}
 		if title != "" {
 			width := int32(faces.MeasureStringBold(title))
@@ -511,7 +546,7 @@ func drawCompactMedia(canvas *render.Canvas, faces *render.FaceSet, scale int32,
 	}
 	if layout.showEQ {
 		playing := frame.Media.Playing && !frame.Media.Paused
-		heights := eqHeights(frameEQElapsed(frame), false, playing)
+		heights := eqHeights(frame.EQElapsed, false, playing)
 		drawEqualizer(canvas, scale, layout.eq, heights, theme.IslandEQBarGapCompact, playing)
 	}
 }
@@ -533,16 +568,6 @@ func drawArtworkView(canvas *render.Canvas, faces *render.FaceSet, scale int32, 
 	}
 	canvas.FillRoundRect(physical.X, physical.Y, physical.Width, physical.Height, radius, theme.MenuArtPlaceholder)
 	drawGlyphCenteredIcon(canvas, faces, physical, musicNoteGlyph, theme.MenuArtGlyph)
-}
-
-func frameEQElapsed(frame Frame) time.Duration {
-	if frame.EQElapsed > 0 {
-		return frame.EQElapsed
-	}
-	if frame.EQPhase > 0 {
-		return time.Duration(frame.EQPhase) * theme.IslandEQInterval
-	}
-	return 0
 }
 
 func drawEqualizer(canvas *render.Canvas, scale int32, box floatRect, heights [5]float64, gap int32, playing bool) {
@@ -589,7 +614,7 @@ func drawCompactOSD(canvas *render.Canvas, faces *render.FaceSet, scale int32, m
 	fillColor, foreground := osdPalette(level)
 	trackHeight := theme.OSDTrackHeight * scale
 	trackX := m.pillX + float64(theme.OSDTrackLeftInset)
-	contentRight := compactContentRight(m, frame.Recording)
+	contentRight := compactContentRight(m)
 	trackWidth := math.Min(float64(theme.OSDTrackWidth), contentRight-trackX-46)
 	if trackWidth < 16 {
 		trackWidth = math.Max(contentRight-trackX-46, 0)
@@ -691,26 +716,13 @@ func drawExpandedMedia(canvas *render.Canvas, faces *render.FaceSet, scale int32
 
 	drawArtworkView(canvas, faces, scale, layout.art, frame.Artwork, theme.IslandMediaArtSize, theme.IslandMediaArtRadius, false)
 
-	title := ""
+	title := frame.PreparedCardTitle
 	titleColor := theme.MediaForeground
-	subtitle := ""
-	titleSet := titleFaceSet(faces)
-	if frame.PreparedMediaText {
-		title = frame.PreparedCardTitle
-		subtitle = frame.PreparedCardSubtitle
-		if frame.PreparedTitleEmpty {
-			titleColor = theme.MenuDimForeground
-		}
-	} else {
-		rawTitle := mediaPrimaryLabel(frame.Media)
-		title = rawTitle
-		if title == "" {
-			title = "No media"
-			titleColor = theme.MenuDimForeground
-		}
-		subtitle = mediaSubtitle(frame.Media)
-		title = ellipsizeFace(titleSet, title, px(layout.title.w, scale))
+	if frame.PreparedTitleEmpty {
+		titleColor = theme.MenuDimForeground
 	}
+	subtitle := frame.PreparedCardSubtitle
+	titleSet := titleFaceSet(faces)
 	if title != "" {
 		titleBox := layout.title
 		if subtitle == "" {
@@ -723,17 +735,12 @@ func drawExpandedMedia(canvas *render.Canvas, faces *render.FaceSet, scale int32
 	}
 	if subtitle != "" {
 		subtitleSet := primaryFaceSet(faces)
-		if !frame.PreparedMediaText {
-			subtitle = ellipsizeFace(subtitleSet, subtitle, px(layout.subtitle.w, scale))
-		}
-		if subtitle != "" {
-			baseline := centeredBaselineSet(subtitleSet, px(layout.subtitle.y, scale), px(layout.subtitle.h, scale), subtitle)
-			canvas.DrawString(subtitleSet, px(layout.subtitle.x, scale), baseline, subtitle, theme.MenuSecondaryForeground)
-		}
+		baseline := centeredBaselineSet(subtitleSet, px(layout.subtitle.y, scale), px(layout.subtitle.h, scale), subtitle)
+		canvas.DrawString(subtitleSet, px(layout.subtitle.x, scale), baseline, subtitle, theme.MenuSecondaryForeground)
 	}
 
 	playing := frame.Media.Playing && !frame.Media.Paused
-	heights := eqHeights(frameEQElapsed(frame), true, playing)
+	heights := eqHeights(frame.EQElapsed, true, playing)
 	drawEqualizer(canvas, scale, layout.eq, heights, theme.IslandEQBarGapExpanded, playing)
 
 	drawMediaTimeline(canvas, faces, scale, layout, frame, content.elapsedText, content.totalText)
@@ -745,10 +752,6 @@ func drawExpandedMedia(canvas *render.Canvas, faces *render.FaceSet, scale int32
 	drawTransportButton(canvas, faces, scale, layout.playPause, playPauseGlyph, HitPlayPause, frame)
 	drawTransportButton(canvas, faces, scale, layout.next, nextGlyph, HitNext, frame)
 
-	if frame.Recording {
-		drawExpandedRecordingInfo(canvas, faces, scale, layout, frame)
-		drawRecordingStop(canvas, faces, scale, layout.stop, frame.Hover == HitRecording, recordingStopEnabled(frame))
-	}
 }
 
 func drawDateInfo(canvas *render.Canvas, faces *render.FaceSet, scale int32, layout mediaCardLayout, frame Frame) {
@@ -782,18 +785,10 @@ func drawDateInfo(canvas *render.Canvas, faces *render.FaceSet, scale int32, lay
 		w: dateBox.w,
 		h: float64(theme.IslandDateInfoSubtitleH),
 	}, "No media playing", theme.MenuSecondaryForeground)
-
-	if frame.Recording {
-		drawExpandedRecordingInfo(canvas, faces, scale, layout, frame)
-		drawRecordingStop(canvas, faces, scale, layout.stop, frame.Hover == HitRecording, recordingStopEnabled(frame))
-	}
 }
 
 func drawMediaTimeline(canvas *render.Canvas, faces *render.FaceSet, scale int32, layout mediaCardLayout, frame Frame, elapsedText, totalText string) {
 	timeSet := smallFaceSet(faces)
-	maxTimeWidth := px(layout.slotWidth, scale)
-	elapsedText = ellipsizeFace(timeSet, elapsedText, maxTimeWidth)
-	totalText = ellipsizeFace(timeSet, totalText, maxTimeWidth)
 
 	if elapsedText != "" {
 		baseline := centeredBaselineSet(timeSet, px(layout.elapsed.y, scale), px(layout.elapsed.h, scale), elapsedText)
@@ -883,26 +878,6 @@ func drawTransportButton(canvas *render.Canvas, faces *render.FaceSet, scale int
 		foreground = theme.MenuHoverForeground
 	}
 	drawGlyphCenteredLarge(canvas, faces, physical, glyph, foreground)
-}
-
-func drawRecordingStop(canvas *render.Canvas, faces *render.FaceSet, scale int32, box floatRect, hovered, enabled bool) {
-	physical := box.physical(scale)
-	fill := theme.MenuSelectedBackground
-	if hovered && enabled {
-		fill = theme.MenuHoverBackground
-	}
-	foreground := theme.RecordingDot
-	if !enabled {
-		foreground = theme.MenuDimForeground
-	}
-	radius := int32(math.Round(expandedStopHeight / 2 * float64(scale)))
-	canvas.FillAndStrokeRoundRect(physical.X, physical.Y, physical.Width, physical.Height,
-		radius, radius, radius, radius, scale, fill, foreground)
-	label := "Stop"
-	width := int32(faces.MeasureStringBold(label))
-	centerX := physical.X + (physical.Width-width)/2
-	baseline := centeredBaseline(faces, physical.Y, physical.Height, label)
-	canvas.DrawStringBold(faces, centerX, baseline, label, foreground)
 }
 
 // drawGlyphCenteredIcon draws the compact placeholder music note with the

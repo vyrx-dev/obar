@@ -1047,9 +1047,9 @@ func parseLength(value dbus.Variant) time.Duration {
 func parseArtists(value dbus.Variant) []string {
 	switch artists := value.Value().(type) {
 	case string:
-		return cleanArtists([]string{artists})
+		return CleanArtists([]string{artists})
 	case []string:
-		return cleanArtists(artists)
+		return CleanArtists(artists)
 	case []any:
 		names := make([]string, 0, len(artists))
 		for _, artist := range artists {
@@ -1057,7 +1057,7 @@ func parseArtists(value dbus.Variant) []string {
 				names = append(names, text)
 			}
 		}
-		return cleanArtists(names)
+		return CleanArtists(names)
 	default:
 		return nil
 	}

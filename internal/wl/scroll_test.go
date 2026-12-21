@@ -54,4 +54,42 @@ func TestScrollAccumulatorLargeStep(t *testing.T) {
 	if got := a.add(3 * WheelNotchUnits); got != 3 {
 		t.Fatalf("three notches = %d steps, want 3", got)
 	}
+	if got := a.add(-3 * WheelNotchUnits); got != -3 {
+		t.Fatalf("minus three notches = %d steps, want -3", got)
+	}
+}
+
+func TestScrollAccumulatorTenPlusFiveAndNegativeFractions(t *testing.T) {
+	var a scrollAccumulator
+	if got := a.add(10); got != 0 {
+		t.Fatalf("10 units = %d, want 0", got)
+	}
+	if got, first := a.addFirst(5); got != 1 || !first {
+		t.Fatalf("10+5 = (%d, %v), want (1, true)", got, first)
+	}
+	if got, first := a.addFirst(15); got != 1 || first {
+		t.Fatalf("next notch = (%d, %v), want (1, false)", got, first)
+	}
+	// Negative fractions preserve remainder and deliver on crossing -15.
+	for i, want := range []int{0, 0, -1} {
+		if got := a.add(-5); got != want {
+			t.Fatalf("negative 5 step %d = %d, want %d", i, got, want)
+		}
+	}
+	if got := a.add(-1); got != 0 || a.remainder != -1 {
+		t.Fatalf("-1 unit = %d remainder %v, want 0/-1", got, a.remainder)
+	}
+	if got := a.add(-14); got != -1 || a.remainder != 0 {
+		t.Fatalf("-14 units = %d remainder %v, want -1/0", got, a.remainder)
+	}
+	if got, first := a.addFirst(-45); got != -3 || first {
+		t.Fatalf("-45 after consumed first = (%d, %v), want (-3, false)", got, first)
+	}
+	if a.remainder != 0 {
+		t.Fatalf("remainder after exact -45 = %v, want 0", a.remainder)
+	}
+	a.reset()
+	if got, first := a.addFirst(-45); got != -3 || !first {
+		t.Fatalf("reset first -45 = (%d, %v), want (-3, true)", got, first)
+	}
 }

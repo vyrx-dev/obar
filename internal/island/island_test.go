@@ -1,6 +1,7 @@
 package island
 
 import (
+	"bytes"
 	"errors"
 	"image"
 	"image/color"
@@ -236,16 +237,29 @@ func TestNextExpiryReturnsEarliestActiveHold(t *testing.T) {
 	}
 }
 
-func TestRecordingToggle(t *testing.T) {
+func TestRecordingToggleAndIdentityReplacement(t *testing.T) {
 	state := NewState()
-	if state.SetRecording(true) != true || !state.Recording {
-		t.Fatal("recording did not turn on")
+	state.Tick(testBase)
+	active := RecordingState{Active: true, PID: 42, StartTicks: 99}
+	if !state.SetRecording(active, testBase) || !state.Recording || state.RecordingInfo != active {
+		t.Fatal("recording did not turn on with identity")
 	}
-	if state.SetRecording(true) != false {
+	if state.SetRecording(active, testBase) {
 		t.Fatal("unchanged recording reported a change")
 	}
-	if state.SetRecording(false) != true || state.Recording {
-		t.Fatal("recording did not turn off")
+	replacement := RecordingState{Active: true, PID: 43, StartTicks: 100}
+	if !state.SetRecording(replacement, testBase) || state.RecordingInfo != replacement {
+		t.Fatal("same-active replacement did not refresh painted identity")
+	}
+	noIdentity := RecordingState{Active: true}
+	if !state.SetRecording(noIdentity, testBase) || !state.Recording || state.RecordingInfo != noIdentity {
+		t.Fatal("missing identity did not stay active")
+	}
+	if !state.SetRecording(RecordingState{}, testBase) || state.Recording || state.RecordingInfo != (RecordingState{}) {
+		t.Fatal("recording did not turn off and clear identity")
+	}
+	if state.SetRecording(RecordingState{}, testBase) {
+		t.Fatal("inactive unchanged recording reported a change")
 	}
 }
 
@@ -476,41 +490,83 @@ func targetFrame(mode Mode, now time.Time) Frame {
 }
 
 func TestDrawHitTestingRecordingDotAndExpandedControls(t *testing.T) {
-	faces := testFaces(t, 1)
 	now := testBase
-
-	clock := targetFrame(ModeClock, now)
-	clock.Recording = true
-	clock.RecordingKnown = true
-	clock.RecordingElapsed = 42 * time.Second
 	clockTarget := targetPillForPanel(ModeClock, PanelNone, 4, true, 0)
-	clock.PillW, clock.PillH, clock.PillRadius = clockTarget.w, clockTarget.h, clockTarget.r
-	clockPixels := make([]byte, int(CompactWidth*CompactHeight*4))
-	hits := Draw(clockPixels, CompactWidth, CompactHeight, CompactWidth*4, 1, clock, faces)
-	if hits.HasRecording {
-		t.Fatal("compact clock recording exposed a direct stop hit rect")
+	if clockTarget.w != 94 || clockTarget.h != 28 {
+		t.Fatalf("recording clock target = %.0fx%.0f, want 94x28", clockTarget.w, clockTarget.h)
 	}
-	pill := hits.Pill
-	if pill.Width != int32(clockTarget.w) {
-		t.Fatalf("recording clock pill width = %d, want %d", pill.Width, int32(clockTarget.w))
-	}
-	if hits.TargetAt(pill.X+pill.Width/2, pill.Y+pill.Height/2) != HitPill {
-		t.Fatal("clock pill centre did not hit pill")
-	}
-	if hits.TargetAt(pill.X+pill.Width-10, pill.Y+pill.Height/2) != HitPill {
-		t.Fatal("compact recording section did not behave as ordinary pill")
-	}
-	if hits.TargetAt(0, 0) != HitNone {
-		t.Fatal("point outside pill hit a target")
+	for _, scale := range []int32{1, 2} {
+		faces := testFaces(t, scale)
+		width, height := CompactWidth*scale, CompactHeight*scale
+		stride := width * 4
+		pixels := make([]byte, int(stride*height))
+		clock := targetFrame(ModeClock, now)
+		clock.Recording = true
+		clock.RecordingPID = 77
+		clock.RecordingStartTicks = 999
+		clock.PillW, clock.PillH, clock.PillRadius = clockTarget.w, clockTarget.h, clockTarget.r
+		hits := Draw(pixels, width, height, stride, scale, clock, faces)
+		if !hits.HasRecording || hits.RecordingPID != 77 || hits.RecordingStartTicks != 999 {
+			t.Fatalf("scale %d compact recording hit = %+v", scale, hits)
+		}
+		pill := hits.Pill
+		if pill.Width != int32(clockTarget.w) {
+			t.Fatalf("scale %d recording clock pill width = %d, want %d", scale, pill.Width, int32(clockTarget.w))
+		}
+		centerX := pill.X + pill.Width - theme.IslandCompactRecordingInset
+		centerY := pill.Y + pill.Height/2
+		half := theme.IslandCompactRecordingHitSize / 2
+		want := wl.InputRect{X: centerX - half, Y: centerY - half, Width: theme.IslandCompactRecordingHitSize, Height: theme.IslandCompactRecordingHitSize}
+		if hits.Recording != want {
+			t.Fatalf("scale %d recording hit = %+v, want %+v", scale, hits.Recording, want)
+		}
+		if got := hits.TargetAt(centerX, centerY); got != HitRecording {
+			t.Fatalf("scale %d dot centre hit = %v, want HitRecording", scale, got)
+		}
+		if got := hits.TargetAt(pill.X+pill.Width/2, pill.Y+pill.Height/2); got != HitPill {
+			t.Fatalf("scale %d clock centre hit = %v, want HitPill", scale, got)
+		}
+		if got := hits.TargetAt(0, 0); got != HitNone {
+			t.Fatalf("scale %d outside point hit = %v, want none", scale, got)
+		}
+		dotX := int(centerX * scale)
+		dotY := int(centerY * scale)
+		off := dotY*int(stride) + dotX*4
+		dot := theme.RecordingDot
+		if pixels[off] != dot.B || pixels[off+1] != dot.G || pixels[off+2] != dot.R || pixels[off+3] != dot.A {
+			t.Fatalf("scale %d dot pixel = %v, want BGRA(%d,%d,%d,%d)", scale, pixels[off:off+4], dot.B, dot.G, dot.R, dot.A)
+		}
 	}
 
+	// Compact dot is painted only on the four compact visual modes.
+	for _, mode := range []Mode{ModeClock, ModeMedia, ModeWorkspace, ModeOSD} {
+		faces := testFaces(t, 1)
+		pixels := make([]byte, int(CompactWidth*CompactHeight*4))
+		target := targetPillForPanel(mode, PanelNone, 4, true, 0)
+		frame := Frame{
+			Mode: mode, Now: now, Recording: true, RecordingPID: 7, RecordingStartTicks: 8,
+			OSD:           OSDLevel{Kind: OSDVolume, Percent: 50},
+			Media:         MediaInfo{Title: "Track", Artist: "Artist", Playing: true, Visible: true},
+			WorkspaceDots: [maxCompactWorkspaces]WorkspaceDot{}, WorkspaceDotCount: 4, WorkspaceSelected: 1,
+			PillW: target.w, PillH: target.h, PillRadius: target.r,
+		}
+		hits := Draw(pixels, CompactWidth, CompactHeight, CompactWidth*4, 1, frame, faces)
+		if !hits.HasRecording {
+			t.Fatalf("%v compact mode missing recording dot hit", mode)
+		}
+	}
+
+	// Expanded media has transport/seek hits and no recording hit; pixels and
+	// hits are identical with recording on or off.
+	faces := testFaces(t, 1)
 	expanded := targetFrame(ModeExpanded, now)
-	expanded.Recording = true
 	expanded.Media = MediaInfo{Title: "A very long track title that must be ellipsized cleanly", Artist: "Artist", Playing: true, Visible: true}
 	expandedPixels := make([]byte, int(ExpandedWidth*ExpandedHeight*4))
-	hits = Draw(expandedPixels, ExpandedWidth, ExpandedHeight, ExpandedWidth*4, 1, expanded, faces)
-	if !hits.HasTransport || !hits.HasRecording {
-		t.Fatalf("expanded hit rects transport=%v recording=%v, want both", hits.HasTransport, hits.HasRecording)
+	withRecording := expanded
+	withRecording.Recording = true
+	hits := Draw(expandedPixels, ExpandedWidth, ExpandedHeight, ExpandedWidth*4, 1, withRecording, faces)
+	if !hits.HasTransport || !hits.HasSeek || hits.HasRecording {
+		t.Fatalf("expanded hit rects transport=%v seek=%v recording=%v", hits.HasTransport, hits.HasSeek, hits.HasRecording)
 	}
 	for name, check := range map[string]struct {
 		rect wl.InputRect
@@ -519,7 +575,6 @@ func TestDrawHitTestingRecordingDotAndExpandedControls(t *testing.T) {
 		"prev":      {hits.Prev, HitPrev},
 		"playPause": {hits.PlayPause, HitPlayPause},
 		"next":      {hits.Next, HitNext},
-		"recording": {hits.Recording, HitRecording},
 	} {
 		if check.rect.Width <= 0 || check.rect.Height <= 0 {
 			t.Fatalf("%s hit rect is empty: %+v", name, check.rect)
@@ -530,7 +585,6 @@ func TestDrawHitTestingRecordingDotAndExpandedControls(t *testing.T) {
 			t.Fatalf("%s centre hit = %v, want %v", name, got, check.want)
 		}
 	}
-	// A gap between the controls falls through to the pill background.
 	gapX := hits.Prev.X + hits.Prev.Width + 2
 	gapY := hits.Prev.Y + hits.Prev.Height/2
 	if got := hits.TargetAt(gapX, gapY); got != HitPill {
@@ -538,6 +592,122 @@ func TestDrawHitTestingRecordingDotAndExpandedControls(t *testing.T) {
 	}
 	if hits.TargetAt(ExpandedWidth-1, ExpandedHeight-1) != HitNone {
 		t.Fatal("expanded surface corner hit a target")
+	}
+	withoutPixels := make([]byte, len(expandedPixels))
+	withoutRecording := expanded
+	withoutRecording.Recording = false
+	withoutHits := Draw(withoutPixels, ExpandedWidth, ExpandedHeight, ExpandedWidth*4, 1, withoutRecording, faces)
+	if hits != withoutHits {
+		t.Fatalf("expanded hits changed with recording on/off: %+v vs %+v", hits, withoutHits)
+	}
+	if !bytes.Equal(expandedPixels, withoutPixels) {
+		t.Fatal("expanded pixels changed with recording on/off")
+	}
+}
+
+func TestCompactRecordingDotClickIdentityReplacementAndNoExtraTimer(t *testing.T) {
+	island := newHeadlessIsland(testBase)
+	stopHeadlessIsland(t, island)
+	clock := &fakeClock{now: testBase}
+	island.nowFn = clock.Now
+	island.faces = testFaces(t, 1)
+	island.enabledPanels = PanelMaskAll
+	island.setSizeFn = func(int32, int32) error { return nil }
+	island.invalidateFn = func() {}
+	type stopCall struct {
+		pid   int
+		ticks uint64
+	}
+	var calls []stopCall
+	island.callbacks = Callbacks{OnStopRecordingInstance: func(pid int, ticks uint64) {
+		calls = append(calls, stopCall{pid, ticks})
+	}}
+	if !island.SetRecording(RecordingState{Active: true, PID: 77, StartTicks: 999}, clock.now) {
+		t.Fatal("recording dot did not appear")
+	}
+	clock.now = clock.now.Add(MorphDuration)
+	island.Advance(clock.now)
+	island.mu.Lock()
+	if island.timer != nil {
+		island.mu.Unlock()
+		t.Fatal("recording dot armed an extra second timer")
+	}
+	island.mu.Unlock()
+	width, height := CompactWidth, CompactHeight
+	pixels := make([]byte, int(width*height*4))
+	island.draw(pixels, width, height, width*4, 1)
+	island.mu.Lock()
+	hits := island.hits
+	island.mu.Unlock()
+	if !hits.HasRecording || hits.RecordingPID != 77 || hits.RecordingStartTicks != 999 {
+		t.Fatalf("painted recording hit = %+v", hits)
+	}
+	cx := hits.Recording.X + hits.Recording.Width/2
+	cy := hits.Recording.Y + hits.Recording.Height/2
+	island.onPress(cx, cy, wl.BtnLeft, 1)
+	if len(calls) != 1 || calls[0] != (stopCall{77, 999}) {
+		t.Fatalf("dot press calls = %+v, want one targeted request", calls)
+	}
+	if island.Panel() != PanelNone {
+		t.Fatalf("dot press expanded panel %v", island.Panel())
+	}
+	island.onRelease(cx, cy, wl.BtnLeft, 1)
+	island.onCancel(1)
+	if len(calls) != 1 {
+		t.Fatalf("release/cancel repeated dot stop: %+v", calls)
+	}
+
+	// Replacement refreshes painted identity; before repaint the old hit is
+	// rejected, after repaint the new identity dispatches.
+	if !island.SetRecording(RecordingState{Active: true, PID: 88, StartTicks: 1000}, clock.now) {
+		t.Fatal("replacement identity did not report a change")
+	}
+	island.onPress(cx, cy, wl.BtnLeft, 2)
+	if len(calls) != 1 {
+		t.Fatalf("stale painted identity dispatched: %+v", calls)
+	}
+	island.draw(pixels, width, height, width*4, 1)
+	island.mu.Lock()
+	hits = island.hits
+	island.mu.Unlock()
+	if hits.RecordingPID != 88 || hits.RecordingStartTicks != 1000 {
+		t.Fatalf("repainted hit identity = %+v", hits)
+	}
+	island.onPress(hits.Recording.X+hits.Recording.Width/2, hits.Recording.Y+hits.Recording.Height/2, wl.BtnLeft, 3)
+	if len(calls) != 2 || calls[1] != (stopCall{88, 1000}) {
+		t.Fatalf("replacement dot press calls = %+v", calls)
+	}
+
+	// Unknown identity still paints the dot but never dispatches.
+	if !island.SetRecording(RecordingState{Active: true}, clock.now) {
+		t.Fatal("unknown identity did not update recording state")
+	}
+	island.draw(pixels, width, height, width*4, 1)
+	island.mu.Lock()
+	hits = island.hits
+	island.mu.Unlock()
+	if !hits.HasRecording {
+		t.Fatal("unknown identity hid the recording dot")
+	}
+	island.onPress(hits.Recording.X+hits.Recording.Width/2, hits.Recording.Y+hits.Recording.Height/2, wl.BtnLeft, 4)
+	if len(calls) != 2 {
+		t.Fatalf("unknown identity dispatched stop: %+v", calls)
+	}
+
+	// Expanded panel recording updates do not force a repaint.
+	if !island.SetRecording(RecordingState{Active: true, PID: 99, StartTicks: 1001}, clock.now) {
+		t.Fatal("setup identity not set")
+	}
+	island.SetPanel(PanelMedia, clock.now)
+	clock.now = clock.now.Add(MorphDuration)
+	island.Advance(clock.now)
+	invalidations := 0
+	island.invalidateFn = func() { invalidations++ }
+	if !island.SetRecording(RecordingState{Active: true, PID: 100, StartTicks: 1002}, clock.now) {
+		t.Fatal("expanded recording replacement not recorded")
+	}
+	if invalidations != 0 {
+		t.Fatalf("expanded recording update invalidated %d times", invalidations)
 	}
 }
 
@@ -1052,24 +1222,20 @@ func TestCompactMediaCentersTitleAndFallsBackToArtist(t *testing.T) {
 	}
 }
 
-func TestExpandedMediaDateInfoFallbackAndRecordingStop(t *testing.T) {
+func TestExpandedMediaDateInfoFallbackAndHits(t *testing.T) {
 	faces := testFaces(t, 1)
 	frame := targetFrame(ModeExpanded, testBase)
-	frame.Recording = true
 	width, height := ExpandedWidth, ExpandedHeight
 	stride := width * 4
 	pixels := make([]byte, int(stride*height))
-	hits := Draw(pixels, width, height, stride, 1, frame, faces)
-	if hits.HasTransport || hits.HasSeek {
-		t.Fatalf("Date/Info fallback exposed media hits transport=%v seek=%v", hits.HasTransport, hits.HasSeek)
-	}
-	if !hits.HasRecording {
-		t.Fatal("Date/Info fallback missing recording stop while recording")
-	}
-	stop := hits.Recording
-	if stop.X != theme.IslandMediaStopX+int32((ExpandedWidth-int32(theme.IslandMediaWidth))/2) ||
-		stop.Y != TopMargin+theme.IslandMediaStopY || stop.Width != theme.IslandMediaStopWidth || stop.Height != theme.IslandMediaStopHeight {
-		t.Fatalf("recording stop hit = %+v", stop)
+
+	// Date/Info fallback is identical with recording on or off and exposes no
+	// media or recording hits.
+	withRecording := frame
+	withRecording.Recording = true
+	hits := Draw(pixels, width, height, stride, 1, withRecording, faces)
+	if hits.HasTransport || hits.HasSeek || hits.HasRecording {
+		t.Fatalf("Date/Info fallback hits transport=%v seek=%v recording=%v", hits.HasTransport, hits.HasSeek, hits.HasRecording)
 	}
 	nonEmpty := 0
 	for i := 3; i < len(pixels); i += 4 {
@@ -1080,13 +1246,17 @@ func TestExpandedMediaDateInfoFallbackAndRecordingStop(t *testing.T) {
 	if nonEmpty == 0 {
 		t.Fatal("Date/Info fallback drew nothing")
 	}
-	// No player -> no media hits, even when media is paused but visible=false.
 	if hits.TargetAt(hits.Pill.X+hits.Pill.Width/2, hits.Pill.Y+hits.Pill.Height-1) == HitNone {
 		t.Fatal("pill background not hit in Date/Info fallback")
 	}
+	offPixels := make([]byte, len(pixels))
+	offHits := Draw(offPixels, width, height, stride, 1, frame, faces)
+	if hits != offHits || !bytes.Equal(pixels, offPixels) {
+		t.Fatal("Date/Info fallback changed with recording on/off")
+	}
 
-	// Visible media with recording keeps transport, seek and stop hit rects
-	// non-overlapping and inside the pill.
+	// Visible media keeps transport and seek hit rects non-overlapping and
+	// inside the pill, with no recording hit even when recording is active.
 	frame.Media = MediaInfo{
 		Title: "Track", Artist: "Artist", Album: "Album", Playing: true, Visible: true,
 		Length: 4*time.Minute + 56*time.Second, CanControl: true, CanPlay: true, CanPause: true,
@@ -1094,11 +1264,12 @@ func TestExpandedMediaDateInfoFallbackAndRecordingStop(t *testing.T) {
 	}
 	frame.MediaPosKnown = true
 	frame.MediaPosition = 93 * time.Second
+	frame.Recording = true
 	hits = Draw(pixels, width, height, stride, 1, frame, faces)
-	if !hits.HasTransport || !hits.HasSeek || !hits.HasRecording || !hits.SeekEnabled || hits.MediaGeneration != 3 {
+	if !hits.HasTransport || !hits.HasSeek || hits.HasRecording || !hits.SeekEnabled || hits.MediaGeneration != 3 {
 		t.Fatalf("media hits = %+v", hits)
 	}
-	rects := []wl.InputRect{hits.Prev, hits.PlayPause, hits.Next, hits.Seek, hits.Recording}
+	rects := []wl.InputRect{hits.Prev, hits.PlayPause, hits.Next, hits.Seek}
 	for i := 0; i < len(rects); i++ {
 		rect := rects[i]
 		if rect.Width <= 0 || rect.Height <= 0 {
@@ -1123,20 +1294,18 @@ func TestExpandedMediaDateInfoFallbackAndRecordingStop(t *testing.T) {
 	}) {
 		t.Fatalf("seek/track geometry = %+v / %+v", hits.Seek, hits.Track)
 	}
-	if got := hits.TargetAt(hits.Prev.X+hits.Prev.Width/2, hits.Prev.Y+hits.Prev.Height/2); got != HitPrev {
-		t.Fatalf("prev hit = %v", got)
-	}
-	if got := hits.TargetAt(hits.PlayPause.X+hits.PlayPause.Width/2, hits.PlayPause.Y+hits.PlayPause.Height/2); got != HitPlayPause {
-		t.Fatalf("playpause hit = %v", got)
-	}
-	if got := hits.TargetAt(hits.Next.X+hits.Next.Width/2, hits.Next.Y+hits.Next.Height/2); got != HitNext {
-		t.Fatalf("next hit = %v", got)
-	}
-	if got := hits.TargetAt(hits.Seek.X+hits.Seek.Width/2, hits.Seek.Y+hits.Seek.Height/2); got != HitSeek {
-		t.Fatalf("seek hit = %v", got)
-	}
-	if got := hits.TargetAt(hits.Recording.X+hits.Recording.Width/2, hits.Recording.Y+hits.Recording.Height/2); got != HitRecording {
-		t.Fatalf("recording hit = %v", got)
+	for _, check := range []struct {
+		rect wl.InputRect
+		want HitTarget
+	}{
+		{hits.Prev, HitPrev},
+		{hits.PlayPause, HitPlayPause},
+		{hits.Next, HitNext},
+		{hits.Seek, HitSeek},
+	} {
+		if got := hits.TargetAt(check.rect.X+check.rect.Width/2, check.rect.Y+check.rect.Height/2); got != check.want {
+			t.Fatalf("hit = %v, want %v", got, check.want)
+		}
 	}
 }
 

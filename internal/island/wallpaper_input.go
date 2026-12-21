@@ -616,30 +616,6 @@ func (i *Island) wallpaperHoverLocked(x, y int32, inside bool) (changed bool) {
 	return true
 }
 
-// onHorizontalScroll is the island's opt-in horizontal wheel handler. Only an
-// effectively visible, settled wallpaper panel consumes it.
-func (i *Island) onHorizontalScroll(x, y int32, notches int) {
-	if i == nil || notches == 0 {
-		return
-	}
-	now := i.currentTime()
-	i.mu.Lock()
-	if i.closed || i.state == nil || !i.wallpaperInteractiveLocked() || i.state.Mode != ModeExpanded || i.wallpaper == nil {
-		i.mu.Unlock()
-		return
-	}
-	wp := i.wallpaper
-	if !wp.moveBy(notches, now, true) {
-		i.mu.Unlock()
-		return
-	}
-	i.state.TouchPanel(now)
-	i.notifyWallpaperDemandLocked()
-	action := i.finishUpdateLocked(now, true)
-	i.mu.Unlock()
-	i.applyAction(action)
-}
-
 // scrollWallpaperLocked routes vertical wheel notches inside the pill to the
 // carousel while it is effectively visible and the shell is settled.
 func (i *Island) scrollWallpaperLocked(notches int, now time.Time) islandAction {

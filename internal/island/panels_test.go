@@ -473,15 +473,15 @@ func newGestureIsland(t *testing.T, mask PanelMask) (*Island, *gestureCounters) 
 	island.hits = gestureHits(PanelNone, false, false)
 	counters := &gestureCounters{}
 	island.callbacks = Callbacks{
-		OnStopRecording:      func() { counters.stop++ },
-		OnMediaPrev:          func(uint64) { counters.mediaPrev++ },
-		OnMediaPlayPause:     func(uint64) { counters.mediaPlayPause++ },
-		OnMediaNext:          func(uint64) { counters.mediaNext++ },
-		OnWorkspaceStep:      func(int) { counters.workspace++ },
-		OnVolumeStep:         func(int) { counters.volume++ },
-		OnBrightnessStep:     func(int) { counters.brightness++ },
-		OnWallpaperStep:      func(int) { counters.wallpaper++ },
-		OnNotificationScroll: func(int) { counters.notifications++ },
+		OnStopRecordingInstance: func(int, uint64) { counters.stop++ },
+		OnMediaPrev:             func(uint64) { counters.mediaPrev++ },
+		OnMediaPlayPause:        func(uint64) { counters.mediaPlayPause++ },
+		OnMediaNext:             func(uint64) { counters.mediaNext++ },
+		OnWorkspaceStep:         func(int) { counters.workspace++ },
+		OnVolumeStep:            func(int) { counters.volume++ },
+		OnBrightnessStep:        func(int) { counters.brightness++ },
+		OnWallpaperStep:         func(int) { counters.wallpaper++ },
+		OnNotificationScroll:    func(int) { counters.notifications++ },
 		OnPanelChange: func(prev, current PanelKind) {
 			// Must run outside locks, so querying the island is safe.
 			_ = island.Panel()
@@ -580,20 +580,22 @@ func TestLeftRightMiddlePanelOpenSwitchCloseAndMaskGating(t *testing.T) {
 		t.Fatalf("left-click open Quick = %v, want none", island.Panel())
 	}
 
-	// Compact recording is status-only: there is no direct compact stop hit.
+	// Compact left press expands immediately, before any release, exactly once.
 	island.Advance(time.Now().Add(MorphDuration * 2))
 	island.hits = gestureHits(PanelNone, false, false)
-	island.onPress(10, 10, wl.BtnLeft, 1)
-	island.onRelease(10, 10, wl.BtnLeft, 1)
-	if counters.stop != 0 || island.Panel() != PanelMedia {
-		t.Fatalf("compact recording area = stop %d panel %v, want no stop and media expand", counters.stop, island.Panel())
+	island.onPress(50, 50, wl.BtnLeft, 1)
+	if island.Panel() != PanelMedia {
+		t.Fatalf("compact press did not open Media before release: %v", island.Panel())
+	}
+	island.onRelease(50, 50, wl.BtnLeft, 1)
+	island.onCancel(1)
+	if island.Panel() != PanelMedia {
+		t.Fatalf("release/cancel changed expanded panel to %v", island.Panel())
 	}
 
-	// Media transport and expanded Stop fire callbacks after matching release.
-	island.hits = gestureHits(PanelMedia, true, true)
-	island.hits.RecordingStopEnabled = true
-	island.hits.RecordingPID = 123
-	island.hits.RecordingStartTicks = 456
+	// Media transport fires callbacks immediately on press; expanded panels
+	// expose no recording stop hit.
+	island.hits = gestureHits(PanelMedia, true, false)
 	island.SetPanel(PanelMedia, time.Now())
 	island.mu.Lock()
 	island.state.Media = MediaInfo{
@@ -601,16 +603,10 @@ func TestLeftRightMiddlePanelOpenSwitchCloseAndMaskGating(t *testing.T) {
 		CanControl: true, CanPlay: true, CanPause: true, CanGoNext: true, CanGoPrevious: true,
 	}
 	island.mu.Unlock()
-	island.state.SetRecordingState(RecordingState{Active: true, PID: 123, StartTicks: 456, StartKnown: true}, time.Now())
-	island.onPress(25, 25, wl.BtnLeft, 1)
-	island.onPress(45, 25, wl.BtnLeft, 1)
-	island.onPress(65, 25, wl.BtnLeft, 1)
-	island.onPress(10, 10, wl.BtnLeft, 2)
-	if counters.stop != 0 {
-		t.Fatal("Stop dispatched on press instead of release")
-	}
-	island.onRelease(10, 10, wl.BtnLeft, 2)
-	if counters.mediaPrev != 1 || counters.mediaPlayPause != 1 || counters.mediaNext != 1 || counters.stop != 1 {
+	island.onPress(25, 25, wl.BtnLeft, 2)
+	island.onPress(45, 25, wl.BtnLeft, 3)
+	island.onPress(65, 25, wl.BtnLeft, 4)
+	if counters.mediaPrev != 1 || counters.mediaPlayPause != 1 || counters.mediaNext != 1 || counters.stop != 0 {
 		t.Fatalf("media controls = prev %d play %d next %d stop %d", counters.mediaPrev, counters.mediaPlayPause, counters.mediaNext, counters.stop)
 	}
 	if island.Panel() != PanelMedia {
@@ -654,10 +650,12 @@ func TestLeftRightMiddlePanelOpenSwitchCloseAndMaskGating(t *testing.T) {
 		t.Fatal("Quick-only mask allowed Wallpaper")
 	}
 	quickOnly.hits = gestureHits(PanelNone, false, true)
+	quickOnly.hits.RecordingPID = 55
+	quickOnly.hits.RecordingStartTicks = 66
 	quickOnly.onPress(10, 10, wl.BtnLeft, 1)
 	quickOnly.onRelease(10, 10, wl.BtnLeft, 1)
-	if quickCounters.stop != 0 {
-		t.Fatal("compact recording area dispatched a stop")
+	if quickCounters.stop != 0 || quickOnly.Panel() != PanelNone {
+		t.Fatalf("recording dot without matching state stop=%d panel=%v", quickCounters.stop, quickOnly.Panel())
 	}
 	pressPill(quickOnly, wl.BtnRight)
 	if quickOnly.Panel() != PanelQuick {
@@ -1471,7 +1469,7 @@ func TestWallpaperCarouselStatePreservedAcrossOSDRestoreAndApplyPause(t *testing
 	// Keys and wheel are suppressed while covered.
 	beforeIndex := wp.index
 	rig.key(wl.KeyEvent{Key: wl.KeyRight})
-	rig.island.onHorizontalScroll(0, 0, 1)
+	rig.island.onHorizontalScroll(0, 0, 1, true)
 	if wp.index != beforeIndex {
 		t.Fatalf("covered carousel moved to %d, want %d", wp.index, beforeIndex)
 	}
@@ -1595,5 +1593,124 @@ func TestWallpaperSearchExpirySwitchAndCatcherOutsideClose(t *testing.T) {
 	}
 	if len(lifecycle.catchers) != 1 || lifecycle.catchers[0].hides != 1 {
 		t.Fatalf("catcher state after wallpaper outside close = %+v", lifecycle.catchers)
+	}
+}
+
+func TestCompactPressExpansionScrollOnlyAndTailAfterPress(t *testing.T) {
+	island, counters := newGestureIsland(t, PanelMaskAll)
+	island.faces = testFaces(t, 1)
+	clock := &fakeClock{now: testBase}
+	island.nowFn = clock.Now
+	pixels := make([]byte, int(CompactWidth*CompactHeight*4))
+
+	// Scroll-only on the compact clock never opens a panel or leaks sidebar
+	// callbacks; with no media, Media selection is rejected and Clock no-ops.
+	island.hits = gestureHits(PanelNone, false, false)
+	island.onHorizontalScroll(50, 50, 1, true)
+	island.onHorizontalScroll(50, 50, -1, true)
+	if island.Panel() != PanelNone || island.Mode() != ModeClock {
+		t.Fatalf("scroll-only clock panel=%v mode=%v", island.Panel(), island.Mode())
+	}
+	if counters.workspace != 0 || counters.volume != 0 || counters.brightness != 0 ||
+		counters.wallpaper != 0 || counters.notifications != 0 || counters.mediaNext != 0 ||
+		counters.mediaPrev != 0 || counters.mediaPlayPause != 0 || counters.stop != 0 {
+		t.Fatalf("horizontal compact scroll leaked callbacks: %+v", counters)
+	}
+
+	// Playing media: one flick maps positive X to Clock and negative X to
+	// Media independent of magnitude; only the first delivery counts.
+	playing := MediaInfo{
+		Title: "Track", Artist: "Artist", Playing: true, Visible: true,
+		Length: 100 * time.Second, CanControl: true, CanPlay: true, CanPause: true,
+		TrackGeneration: 7,
+	}
+	island.SetMedia(playing, clock.now)
+	clock.now = clock.now.Add(MorphDuration)
+	island.Advance(clock.now)
+	island.draw(pixels, CompactWidth, CompactHeight, CompactWidth*4, 1)
+	if island.Mode() != ModeMedia || island.hits.Mode != ModeMedia || island.hits.Panel != PanelNone {
+		t.Fatalf("media setup mode=%v hits=%v/%v", island.Mode(), island.hits.Mode, island.hits.Panel)
+	}
+	centerX := island.hits.Pill.X + island.hits.Pill.Width/2
+	centerY := island.hits.Pill.Y + island.hits.Pill.Height/2
+	island.onHorizontalScroll(centerX, centerY, 1, true)
+	if island.Mode() != ModeClock || island.Panel() != PanelNone {
+		t.Fatalf("positive first flick mode=%v panel=%v, want clock", island.Mode(), island.Panel())
+	}
+	// Tail deliveries and stale painted hits cannot change the view.
+	clock.now = clock.now.Add(MorphDuration)
+	island.Advance(clock.now)
+	island.draw(pixels, CompactWidth, CompactHeight, CompactWidth*4, 1)
+	island.onHorizontalScroll(centerX, centerY, -1, false)
+	if island.Mode() != ModeClock {
+		t.Fatalf("non-first tail changed mode to %v", island.Mode())
+	}
+	island.onHorizontalScroll(0, 0, -1, true)
+	if island.Mode() != ModeClock {
+		t.Fatalf("outside-pill first flick changed mode to %v", island.Mode())
+	}
+	// Magnitude -3 still maps to Media on a single first delivery.
+	island.onHorizontalScroll(centerX, centerY, -3, true)
+	if island.Mode() != ModeMedia {
+		t.Fatalf("negative first flick mode=%v, want media", island.Mode())
+	}
+	// Repeating the current destination is a no-op.
+	island.onHorizontalScroll(centerX, centerY, -1, true)
+	if island.Mode() != ModeMedia {
+		t.Fatalf("repeated negative flick mode=%v", island.Mode())
+	}
+
+	// OSD and workspace coverage are ignored entirely; preference is unchanged.
+	clock.now = clock.now.Add(MorphDuration)
+	island.Advance(clock.now)
+	island.draw(pixels, CompactWidth, CompactHeight, CompactWidth*4, 1)
+	island.ShowOSD(OSDLevel{Kind: OSDVolume, Percent: 50}, clock.now)
+	if island.Mode() != ModeOSD {
+		t.Fatalf("OSD setup mode=%v", island.Mode())
+	}
+	island.onHorizontalScroll(centerX, centerY, 1, true)
+	island.onHorizontalScroll(centerX, centerY, -1, true)
+	if island.Mode() != ModeOSD {
+		t.Fatalf("horizontal scroll over OSD changed mode to %v", island.Mode())
+	}
+	island.Tick(clock.now.Add(OSDHoldDuration))
+	if island.Mode() != ModeMedia {
+		t.Fatalf("after OSD expiry mode=%v, want media without pin", island.Mode())
+	}
+	clock.now = clock.now.Add(OSDHoldDuration + MorphDuration)
+	island.Advance(clock.now)
+	island.mu.Lock()
+	if !island.state.clockPreferenceAt.IsZero() {
+		island.mu.Unlock()
+		t.Fatal("horizontal scroll during OSD set a Clock preference")
+	}
+	island.mu.Unlock()
+
+	// A press expands immediately on press exactly once; an X tail after the
+	// press cannot alter compact preference, and release/cancel are harmless.
+	island.draw(pixels, CompactWidth, CompactHeight, CompactWidth*4, 1)
+	beforeChanges := len(counters.changes)
+	island.onPress(centerX, centerY, wl.BtnLeft, 31)
+	if island.Panel() != PanelMedia || island.Mode() != ModeExpanded {
+		t.Fatalf("compact press panel=%v mode=%v, want expanded media before release", island.Panel(), island.Mode())
+	}
+	if len(counters.changes)-beforeChanges != 1 {
+		t.Fatalf("compact press panel changes = %d, want once", len(counters.changes)-beforeChanges)
+	}
+	island.onHorizontalScroll(centerX, centerY, 1, true)
+	island.onRelease(centerX, centerY, wl.BtnLeft, 31)
+	island.onCancel(31)
+	if island.Panel() != PanelMedia || len(counters.changes)-beforeChanges != 1 {
+		t.Fatalf("release/cancel/tail changed expanded panel=%v changes=%d", island.Panel(), len(counters.changes)-beforeChanges)
+	}
+	island.SetPanel(PanelNone, clock.now)
+	if island.Mode() != ModeMedia {
+		t.Fatalf("panel close after press tail mode=%v, want media", island.Mode())
+	}
+	island.mu.Lock()
+	prefZero := island.state.clockPreferenceAt.IsZero()
+	island.mu.Unlock()
+	if !prefZero {
+		t.Fatal("horizontal tail after press set a Clock preference")
 	}
 }

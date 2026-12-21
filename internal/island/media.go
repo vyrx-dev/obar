@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
@@ -20,10 +21,6 @@ type Artwork struct {
 	Large *image.NRGBA
 	Small *image.NRGBA
 }
-
-// eqPausedExpanded is the static expanded paused waveform. Compact paused
-// media rests on the clock instead.
-var eqPausedExpanded = theme.IslandEQPausedExpanded
 
 // mediaVisibleFor reports whether mode/panel can display media artwork, EQ or
 // the media card. This is intentionally independent of Panel() alone: Phase 1
@@ -56,11 +53,31 @@ func mediaArtworkVisible(state *State) bool {
 	return state != nil && mediaVisibleFor(state.Mode, state.Panel()) && state.Media.Visible
 }
 
+// mediaHasPrimaryLabel reports whether the primary label would be non-empty
+// without splitting or joining artist text. A non-space title rune or a
+// non-comma, non-space artist rune suffices.
+func mediaHasPrimaryLabel(media MediaInfo) bool {
+	for _, r := range media.Title {
+		if !unicode.IsSpace(r) {
+			return true
+		}
+	}
+	for _, r := range media.Artist {
+		if r != ',' && !unicode.IsSpace(r) {
+			return true
+		}
+	}
+	return false
+}
+
 // mediaPrimaryLabel returns the compact/expanded primary label. Playing media
 // with an empty title falls back to the cleaned artist string.
 func mediaPrimaryLabel(media MediaInfo) string {
 	if title := strings.TrimSpace(media.Title); title != "" {
 		return title
+	}
+	if !mediaHasPrimaryLabel(media) {
+		return ""
 	}
 	return cleanMediaArtist(media.Artist)
 }
@@ -102,7 +119,7 @@ func mediaSubtitle(media MediaInfo) string {
 // playing bars add 2 px; paused expanded media draws its static waveform.
 func eqHeights(elapsed time.Duration, expanded, playing bool) [5]float64 {
 	if !playing {
-		return eqPausedExpanded
+		return theme.IslandEQPausedExpanded
 	}
 	t := elapsed.Seconds()
 	if t < 0 {
@@ -183,17 +200,6 @@ func (p mediaPosition) elapsed(now time.Time, playing bool, rate float64, length
 	}
 	return current
 }
-
-// MediaInteractionKind identifies one successful manual media action whose
-// completion may clear a compact Clock preference.
-type MediaInteractionKind uint8
-
-const (
-	MediaInteractionPrev MediaInteractionKind = iota
-	MediaInteractionPlayPause
-	MediaInteractionNext
-	MediaInteractionSeek
-)
 
 // MediaAnchor is a snapshot of the island's current timeline anchor plus the
 // metadata needed by seek dispatch to compute a relative offset without
@@ -361,8 +367,6 @@ type mediaCardLayout struct {
 	prev      floatRect
 	playPause floatRect
 	next      floatRect
-	stop      floatRect
-	recording floatRect
 	fits      bool
 	slotWidth float64
 }
@@ -453,18 +457,6 @@ func layoutMediaCard(m pillMetrics, timestampSlot float64) mediaCardLayout {
 			y: transportY,
 			w: float64(theme.IslandMediaTransportWidth),
 			h: float64(theme.IslandMediaTransportHeight),
-		},
-		stop: floatRect{
-			x: originX + float64(theme.IslandMediaStopX),
-			y: originY + float64(theme.IslandMediaStopY),
-			w: float64(theme.IslandMediaStopWidth),
-			h: float64(theme.IslandMediaStopHeight),
-		},
-		recording: floatRect{
-			x: originX + float64(theme.IslandRecordingInfoX),
-			y: originY + float64(theme.IslandRecordingInfoY),
-			w: float64(theme.IslandRecordingInfoWidth),
-			h: float64(theme.IslandRecordingInfoHeight),
 		},
 		fits:      m.pillW+0.001 >= float64(theme.IslandMediaWidth) && m.pillH+0.001 >= float64(theme.IslandMediaHeight),
 		slotWidth: timestampSlot,

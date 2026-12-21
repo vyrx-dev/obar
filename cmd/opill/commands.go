@@ -9,6 +9,20 @@ import (
 	"time"
 )
 
+// pillCommandHelp is the shared human-readable verb list used by CLI errors,
+// flag help and the IPC parser.
+const pillCommandHelp = "toggle, expand, collapse, wallpaper, clock, media or player"
+
+// validPillCommand is the single validator shared by the CLI and IPC parser.
+func validPillCommand(action string) bool {
+	switch action {
+	case "toggle", "expand", "collapse", "wallpaper", "clock", "media", "player":
+		return true
+	default:
+		return false
+	}
+}
+
 // pillFlag is the `--pill` flag. A bare --pill toggles, while the explicit
 // actions validate after parsing so `--pill toggle` and `--pill=toggle` agree.
 type pillFlag struct {
@@ -50,7 +64,7 @@ func (p *pillFlag) Set(value string) error {
 
 func registerPillFlags(fs *flag.FlagSet) *pillFlag {
 	pill := &pillFlag{}
-	fs.Var(pill, "pill", "control the island pill: toggle (default), expand, collapse or wallpaper; bare --pill toggles")
+	fs.Var(pill, "pill", "control the island pill: "+pillCommandHelp+"; bare --pill toggles")
 	return pill
 }
 
@@ -77,12 +91,10 @@ func pillCommandFromArgs(pill *pillFlag, args []string) (string, error) {
 	if len(args) > 0 {
 		return "", fmt.Errorf("unexpected argument %q after pill", args[0])
 	}
-	switch action {
-	case "toggle", "expand", "collapse", "wallpaper":
+	if validPillCommand(action) {
 		return action, nil
-	default:
-		return "", fmt.Errorf("unknown pill command %q (want toggle, expand, collapse or wallpaper)", action)
 	}
+	return "", fmt.Errorf("unknown pill command %q (want %s)", action, pillCommandHelp)
 }
 
 // mediaSeekKind distinguishes signed relative seconds from an absolute
@@ -475,8 +487,11 @@ func writeUsage() {
 	fmt.Fprint(out, "Usage: opill [flags]\n\nFlags:\n")
 	flag.CommandLine.PrintDefaults()
 	fmt.Fprint(out, "\nCommands:\n")
-	fmt.Fprintln(out, "  opill --pill [toggle|expand|collapse|wallpaper]  Control the pill or open its wallpaper carousel.")
-	fmt.Fprintln(out, "    bare --pill toggles; --pill wallpaper opens the carousel")
+	fmt.Fprint(out, "  opill --pill [")
+	fmt.Fprint(out, "toggle|expand|collapse|wallpaper|clock|media|player")
+	fmt.Fprintln(out, "]")
+	fmt.Fprintln(out, "    Control the pill, open its wallpaper carousel or choose the resting compact view.")
+	fmt.Fprintln(out, "    bare --pill toggles; clock/media choose the resting view; player opens the media card")
 	fmt.Fprintln(out, "  opill --media <play-pause|next|prev|seek ±seconds|percent>  Control the selected MPRIS player.")
 	fmt.Fprintln(out, "    e.g. opill --media seek +10 | opill --media seek -10 | opill --media seek 50%")
 	fmt.Fprintln(out, "  opill --wall [open|next|prev|random|set <index>]  Open the wallpaper carousel or change all named outputs.")
