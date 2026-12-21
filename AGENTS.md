@@ -42,7 +42,7 @@ Read [PROGRESS.md](PROGRESS.md) for current status and invariants, [TODO.md](TOD
 | `internal/audio/` | PipeWire/WirePlumber control (`wpctl`/`pactl`), decoupled urgent level vs structural device workers, `pactl subscribe` events, and default-switch notifications |
 | `internal/powerprofile/` | `powerprofilesctl` list/get/set wrapper |
 | `internal/mpris/` | Session-bus MPRIS player discovery, metadata, and selection |
-| `internal/artwork/` | Local `file://` and `data:` cover decoding with 2 MB / 16 MP caps |
+| `internal/artwork/` | Shared cover art loader (`file://`, `data:`, SSRF-guarded HTTPS + WebP + Spotify CDN via single `guardedDialer` and `request.go`) with 2 MB / 16 MP caps |
 | `internal/aiusage/` | `ai-usagebar usage --json` client (schema v1, one call in flight) |
 | `internal/github/` | `gh api` notifications and activity client with ETag and rate-limit backoff |
 | `internal/tray/` | Hand-written `StatusNotifierItem` watcher/host, `com.canonical.dbusmenu` sessions, bounded icon cache |
@@ -64,6 +64,13 @@ Read [PROGRESS.md](PROGRESS.md) for current status and invariants, [TODO.md](TOD
   - IPC sockets (`$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock` and `$XDG_RUNTIME_DIR/opill-$WAYLAND_DISPLAY.sock`): 4096 B max line, max 16 concurrent handlers, read/write deadlines.
   - `config.toml` (`obar` and `opill`): 1 MiB read/write cap; `obar` saves via surgical comment-preserving TOML patch, temp file + `fsync` + rename + parent-dir sync, serialized via `updateMu` and save sequencers; legacy `layout.json` is read-only fallback/import input and is never removed.
   - Subprocesses: always pass `exec.CommandContext` with timeouts/deadlines (never poll via shell-out), validate external URLs (`https://github.com/...`), pass absolute paths to ImageMagick, and bound concurrent image decodes and caches (tray cache cap: 128).
+- **Decoupled `opill` UX & interaction invariants**:
+  - `cmd/opill` and `internal/island` must never import `internal/bar` or `internal/menu`.
+  - **Instant press-to-expand**: Left-clicking compact Clock/Media expands immediately on `BtnLeft` press; do not add release-deferred pointer click-and-drag gestures on the 28 px pill.
+  - **Single-flick horizontal scroll**: Compact Clock ↔ Media switching uses `OnHorizontalScroll` (`first bool`, finger `axis_stop` rearm, non-finger `180 ms` idle rearm; positive X → Clock, negative X → Media) and is exposed via IPC (`--pill clock`, `--pill media`, `--pill player`). Keep every user-facing pill action IPC-accessible.
+  - **Recording indicator**: Compact red dot only (no `"REC"`/`"Recording"` text, elapsed timer, or expanded media-card integration), clickable with `(PID, StartTicks)` pidfd identity verification.
+  - **Workspace dots**: 11-dot active-centered sliding window (`58..138 px`, `156 px` with recording dot) with symmetric narrow-morph endpoint trimming so the active workspace capsule never disappears.
+  - **30 FPS EQ**: Lively continuous 5-bar harmonic EQ (`0.50 s` primary / `0.67–1.03 s` per-bar secondary, `3.5/1.5 px` amplitudes) maintaining `0 B/op`, `0 allocs/op` on warmed renders.
 - **Licensing policy**: Root `LICENSE` is OBAR's own MIT (`Copyright (c) 2026 vyrx-dev`). Adapted third-party code gets its own verbatim `LICENSES/<project>-<license>.txt` indexed in `NOTICE`; never fold upstream notices into `LICENSE`. Never copy GPL-3.0 code — architectural reference only.
 
 ## Skill Dispatch Table
