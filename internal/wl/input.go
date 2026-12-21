@@ -17,9 +17,12 @@ const (
 	KeyEscape    uint32 = 1
 	KeyBackspace uint32 = 14
 	KeyEnter     uint32 = 28
+	KeyKpEnter   uint32 = 96
+	KeyHome      uint32 = 102
 	KeyPageUp    uint32 = 104
 	KeyLeft      uint32 = 105
 	KeyRight     uint32 = 106
+	KeyEnd       uint32 = 107
 	KeyPageDown  uint32 = 109
 )
 
@@ -61,13 +64,14 @@ type PointerRouter struct {
 	wlClient *Client
 	pointer  *client.Pointer
 
-	mu        sync.Mutex
-	focused   *client.Surface
-	lastX     int32
-	lastY     int32
-	handlers  map[*client.Surface]PointerHandlers
-	scrollers map[*client.Surface]AxisHandler
-	hoverers  map[*client.Surface]HoverHandler
+	mu         sync.Mutex
+	focused    *client.Surface
+	lastX      int32
+	lastY      int32
+	handlers   map[*client.Surface]PointerHandlers
+	scrollers  map[*client.Surface]AxisHandler
+	xScrollers map[*client.Surface]AxisHandler
+	hoverers   map[*client.Surface]HoverHandler
 
 	// dragSurface is the surface that received the left press. The implicit
 	// grab keeps sending motion and the release here even when the pointer is
@@ -81,6 +85,7 @@ type PointerRouter struct {
 	// events; only whole notches are reported, and the leftover travel is
 	// dropped when the gesture ends or the pointer moves to another surface.
 	scroll       scrollAccumulator
+	scrollX      scrollAccumulator
 	scrollTarget *client.Surface
 	scrollSource uint32
 }
@@ -103,6 +108,7 @@ func (r *PointerRouter) enter(surface *client.Surface, x, y int32) {
 	if prev != nil && prev != surface {
 		prevHover = r.hoverers[prev]
 		r.scroll.reset()
+		r.scrollX.reset()
 		r.scrollTarget = nil
 		if r.leftDown && r.dragSurface == prev {
 			cancel = r.handlers[prev].Cancel
@@ -132,6 +138,7 @@ func (r *PointerRouter) leave(surface *client.Surface) {
 	}
 	hover := r.hoverers[surface]
 	r.scroll.reset()
+	r.scrollX.reset()
 	r.scrollTarget = nil
 	var cancel CancelHandler
 	pressID := r.pressID
@@ -160,11 +167,12 @@ func NewPointer(c *Client) (*PointerRouter, error) {
 		return nil, err
 	}
 	r := &PointerRouter{
-		wlClient:  c,
-		pointer:   pointer,
-		handlers:  make(map[*client.Surface]PointerHandlers),
-		scrollers: make(map[*client.Surface]AxisHandler),
-		hoverers:  make(map[*client.Surface]HoverHandler),
+		wlClient:   c,
+		pointer:    pointer,
+		handlers:   make(map[*client.Surface]PointerHandlers),
+		scrollers:  make(map[*client.Surface]AxisHandler),
+		xScrollers: make(map[*client.Surface]AxisHandler),
+		hoverers:   make(map[*client.Surface]HoverHandler),
 	}
 	pointer.SetEnterHandler(func(e client.PointerEnterEvent) {
 		r.enter(e.Surface, int32(e.SurfaceX), int32(e.SurfaceY))
@@ -228,33 +236,7 @@ func NewPointer(c *Client) (*PointerRouter, error) {
 		}
 	})
 	pointer.SetAxisHandler(func(e client.PointerAxisEvent) {
-		// Horizontal scroll and zero-delta smooth scroll frames are ignored;
-		// only vertical travel can become a volume notch.
-		if e.Axis != uint32(client.PointerAxisVerticalScroll) || e.Value == 0 {
-			return
-		}
-		r.mu.Lock()
-		focused := r.focused
-		x, y := r.lastX, r.lastY
-		var handler AxisHandler
-		if focused != nil {
-			handler = r.scrollers[focused]
-		}
-		if handler == nil {
-			r.scroll.reset()
-			r.scrollTarget = nil
-			r.mu.Unlock()
-			return
-		}
-		if r.scrollTarget != focused {
-			r.scroll.reset()
-			r.scrollTarget = focused
-		}
-		notches := r.scroll.add(e.Value)
-		r.mu.Unlock()
-		if notches != 0 {
-			handler(x, y, notches)
-		}
+		r.handleAxisEvent(e.Axis, e.Value)
 	})
 	// A source change starts a new gesture: a wheel notch after a finger swipe
 	// must not inherit that swipe's leftover travel.
@@ -262,6 +244,8 @@ func NewPointer(c *Client) (*PointerRouter, error) {
 		r.mu.Lock()
 		if e.AxisSource != r.scrollSource {
 			r.scroll.reset()
+			r.scrollX.reset()
+			r.scrollTarget = nil
 			r.scrollSource = e.AxisSource
 		}
 		r.mu.Unlock()
@@ -269,14 +253,75 @@ func NewPointer(c *Client) (*PointerRouter, error) {
 	// axis_stop ends a gesture (touchpads and kinetic scroll send it), so the
 	// partial travel that never reached a notch is dropped.
 	pointer.SetAxisStopHandler(func(e client.PointerAxisStopEvent) {
-		if e.Axis != uint32(client.PointerAxisVerticalScroll) {
-			return
+		switch e.Axis {
+		case uint32(client.PointerAxisVerticalScroll):
+			r.mu.Lock()
+			r.scroll.reset()
+			r.mu.Unlock()
+		case uint32(client.PointerAxisHorizontalScroll):
+			r.mu.Lock()
+			r.scrollX.reset()
+			r.mu.Unlock()
 		}
-		r.mu.Lock()
-		r.scroll.reset()
-		r.mu.Unlock()
 	})
 	return r, nil
+}
+
+// handleAxisEvent routes one wheel axis value to the focused surface. Vertical
+// and horizontal scroll remain independent gestures on the same surface.
+func (r *PointerRouter) handleAxisEvent(axis uint32, value float64) {
+	if value == 0 {
+		return
+	}
+	var acc *scrollAccumulator
+	var pick func(*PointerRouter, *client.Surface) AxisHandler
+	switch axis {
+	case uint32(client.PointerAxisVerticalScroll):
+		acc = &r.scroll
+		pick = func(r *PointerRouter, s *client.Surface) AxisHandler { return r.scrollers[s] }
+	case uint32(client.PointerAxisHorizontalScroll):
+		acc = &r.scrollX
+		pick = func(r *PointerRouter, s *client.Surface) AxisHandler { return r.xScrollers[s] }
+	default:
+		return
+	}
+	r.mu.Lock()
+	focused := r.focused
+	x, y := r.lastX, r.lastY
+	var handler AxisHandler
+	if focused != nil {
+		handler = pick(r, focused)
+	}
+	if handler == nil {
+		acc.reset()
+		r.mu.Unlock()
+		return
+	}
+	if r.scrollTarget != focused {
+		r.scroll.reset()
+		r.scrollX.reset()
+		r.scrollTarget = focused
+	}
+	notches := acc.add(value)
+	r.mu.Unlock()
+	if notches != 0 {
+		handler(x, y, notches)
+	}
+}
+
+// OnHorizontalScroll registers the horizontal wheel handler for a surface. A
+// nil handler removes it. Existing vertical wheel routing is untouched.
+func (r *PointerRouter) OnHorizontalScroll(surface *client.Surface, handler AxisHandler) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if handler == nil {
+		delete(r.xScrollers, surface)
+		return
+	}
+	r.xScrollers[surface] = handler
 }
 
 func (r *PointerRouter) On(surface *client.Surface, handler ButtonHandler) {
@@ -334,7 +379,11 @@ func (r *PointerRouter) Forget(surface *client.Surface) {
 	defer r.mu.Unlock()
 	delete(r.handlers, surface)
 	delete(r.scrollers, surface)
+	delete(r.xScrollers, surface)
 	delete(r.hoverers, surface)
+	r.scroll.reset()
+	r.scrollX.reset()
+	r.scrollTarget = nil
 	if r.focused == surface {
 		r.focused = nil
 	}
@@ -361,6 +410,16 @@ func (r *PointerRouter) Close() {
 // KeyHandler is called on a keyboard key press on a registered surface. Rune
 // is the layout text for printable keys and 0 for special keys.
 type KeyHandler func(event KeyEvent)
+
+// KeyEvent is one key press with its layout text, if any, and the effective
+// modifier flags resolved by XKB at the moment of the press.
+type KeyEvent struct {
+	Key  uint32
+	Rune rune
+	Ctrl bool
+	Alt  bool
+	Logo bool
+}
 
 // KeyboardRouter routes wl_keyboard presses to per-surface handlers.
 type KeyboardRouter struct {
@@ -405,7 +464,7 @@ func NewKeyboard(c *Client) (*KeyboardRouter, error) {
 		xkb := r.xkb
 		r.mu.Unlock()
 		if xkb != nil {
-			xkb.updateModifiers(e.ModsDepressed, e.ModsLatched, e.ModsLocked)
+			xkb.updateModifiers(e.ModsDepressed, e.ModsLatched, e.ModsLocked, e.Group)
 		}
 	})
 	keyboard.SetEnterHandler(func(e client.KeyboardEnterEvent) {
@@ -433,11 +492,11 @@ func NewKeyboard(c *Client) (*KeyboardRouter, error) {
 		xkb := r.xkb
 		r.mu.Unlock()
 		if handler != nil {
-			var ch rune
+			event := KeyEvent{Key: e.Key}
 			if xkb != nil {
-				ch = xkb.runeFor(e.Key)
+				event.Rune, event.Ctrl, event.Alt, event.Logo = xkb.resolveKey(e.Key)
 			}
-			handler(KeyEvent{Key: e.Key, Rune: ch})
+			handler(event)
 		}
 	})
 	return r, nil

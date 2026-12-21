@@ -55,6 +55,28 @@ func Thumbnail(path string, width, height int) (*image.RGBA, error) {
 	return target, nil
 }
 
+// ResizePreview scales one canonical RGBA preview into an in-memory physical
+// size view without touching the disk cache key.
+func ResizePreview(source *image.RGBA, width, height int) *image.RGBA {
+	if source == nil {
+		return nil
+	}
+	if width <= 0 || height <= 0 {
+		return nil
+	}
+	bounds := source.Bounds()
+	target := image.NewRGBA(image.Rect(0, 0, width, height))
+	if bounds.Dx() == width && bounds.Dy() == height {
+		for y := 0; y < height; y++ {
+			copy(target.Pix[y*target.Stride:y*target.Stride+width*4],
+				source.Pix[(bounds.Min.Y+y)*source.Stride+bounds.Min.X*4:])
+		}
+		return target
+	}
+	draw.ApproxBiLinear.Scale(target, target.Bounds(), source, bounds, draw.Src, nil)
+	return target
+}
+
 func centreCrop(bounds image.Rectangle) image.Rectangle {
 	width, height := bounds.Dx(), bounds.Dy()
 	cropWidth, cropHeight := width, height

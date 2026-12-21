@@ -98,3 +98,107 @@ func TestKeyboardRouterFocused(t *testing.T) {
 		t.Fatal("nil surface reported as focused")
 	}
 }
+
+func TestPointerRouterHorizontalScrollOptInAndAxisIndependence(t *testing.T) {
+	surface := &client.Surface{}
+	r := &PointerRouter{
+		handlers:   make(map[*client.Surface]PointerHandlers),
+		scrollers:  make(map[*client.Surface]AxisHandler),
+		xScrollers: make(map[*client.Surface]AxisHandler),
+		hoverers:   make(map[*client.Surface]HoverHandler),
+	}
+	r.focused = surface
+	var vertical, horizontal []int
+	r.OnScroll(surface, func(x, y int32, notches int) {
+		vertical = append(vertical, notches)
+	})
+	// Horizontal wheel events do nothing until a handler opts in.
+	r.scroll.remainder = 10
+	r.scrollX.remainder = 10
+	r.handleAxisEvent(uint32(client.PointerAxisHorizontalScroll), 15)
+	if len(horizontal) != 0 || len(vertical) != 0 {
+		t.Fatalf("unopted horizontal scroll fired handlers: vertical=%v horizontal=%v", vertical, horizontal)
+	}
+	if r.scroll.remainder != 10 || r.scrollX.remainder != 0 {
+		t.Fatalf("axis independence after unhandled horizontal: vertical=%v horizontal=%v", r.scroll.remainder, r.scrollX.remainder)
+	}
+	r.OnHorizontalScroll(surface, func(x, y int32, notches int) {
+		horizontal = append(horizontal, notches)
+	})
+	r.handleAxisEvent(uint32(client.PointerAxisHorizontalScroll), 10)
+	r.handleAxisEvent(uint32(client.PointerAxisVerticalScroll), 15)
+	if len(vertical) != 1 || vertical[0] != 1 {
+		t.Fatalf("vertical notches = %v, want [1]", vertical)
+	}
+	if len(horizontal) != 0 || r.scrollX.remainder != 10 {
+		t.Fatalf("vertical event disturbed horizontal remainder: handler=%v remainder=%v", horizontal, r.scrollX.remainder)
+	}
+	r.handleAxisEvent(uint32(client.PointerAxisHorizontalScroll), 5)
+	if len(horizontal) != 1 || horizontal[0] != 1 {
+		t.Fatalf("horizontal notches = %v, want [1]", horizontal)
+	}
+	if len(vertical) != 1 {
+		t.Fatalf("horizontal event fired vertical handler: %v", vertical)
+	}
+	// Removing the opt-in handler stops delivery again.
+	r.OnHorizontalScroll(surface, nil)
+	r.handleAxisEvent(uint32(client.PointerAxisHorizontalScroll), 15)
+	if len(horizontal) != 1 {
+		t.Fatalf("removed horizontal handler still fired: %v", horizontal)
+	}
+}
+
+func TestPointerRouterResetsScrollRemaindersOnFocusLeaveAndForget(t *testing.T) {
+	first := &client.Surface{}
+	second := &client.Surface{}
+	r := &PointerRouter{
+		handlers:   make(map[*client.Surface]PointerHandlers),
+		scrollers:  make(map[*client.Surface]AxisHandler),
+		xScrollers: make(map[*client.Surface]AxisHandler),
+		hoverers:   make(map[*client.Surface]HoverHandler),
+	}
+	r.enter(first, 0, 0)
+	r.scroll.remainder, r.scrollX.remainder = 7, 8
+	r.enter(second, 0, 0)
+	if r.scroll.remainder != 0 || r.scrollX.remainder != 0 {
+		t.Fatalf("focus switch kept remainders: vertical=%v horizontal=%v", r.scroll.remainder, r.scrollX.remainder)
+	}
+	r.scroll.remainder, r.scrollX.remainder = 7, 8
+	r.leave(second)
+	if r.scroll.remainder != 0 || r.scrollX.remainder != 0 {
+		t.Fatalf("leave kept remainders: vertical=%v horizontal=%v", r.scroll.remainder, r.scrollX.remainder)
+	}
+	r.scroll.remainder, r.scrollX.remainder = 7, 8
+	r.Forget(second)
+	if r.scroll.remainder != 0 || r.scrollX.remainder != 0 {
+		t.Fatalf("Forget kept remainders: vertical=%v horizontal=%v", r.scroll.remainder, r.scrollX.remainder)
+	}
+	if _, ok := r.xScrollers[second]; ok {
+		t.Fatal("Forget retained horizontal handler")
+	}
+}
+
+func TestKeyboardOnDemandCapabilityAndModifierGroupSignature(t *testing.T) {
+	if (&Client{}).SupportsKeyboardOnDemand() {
+		t.Fatal("version 0 client reported on-demand keyboard support")
+	}
+	client3 := &Client{}
+	client3.Globals.LayerShellVersion = 3
+	if client3.SupportsKeyboardOnDemand() {
+		t.Fatal("layer-shell v3 reported on-demand keyboard support")
+	}
+	client4 := &Client{}
+	client4.Globals.LayerShellVersion = 4
+	if !client4.SupportsKeyboardOnDemand() {
+		t.Fatal("layer-shell v4 did not report on-demand keyboard support")
+	}
+	if (*Client)(nil).SupportsKeyboardOnDemand() {
+		t.Fatal("nil client reported on-demand support")
+	}
+	// Modifier group propagation and nil-state resolution stay safe.
+	var state xkbState
+	state.updateModifiers(0, 0, 0, 1)
+	if r, ctrl, alt, logo := state.resolveKey(30); r != 0 || ctrl || alt || logo {
+		t.Fatalf("nil XKB state resolved key: %q %v %v %v", r, ctrl, alt, logo)
+	}
+}

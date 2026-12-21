@@ -386,20 +386,22 @@ Earlier expanded media panel capture at 1:1 scale.
 
 The compact pill reserves 34 logical pixels by default: a 6 px top margin plus the 28 px pill, with `exclusive_zone = true` so tiled windows never sit under it. With `exclusive_zone = false`, windows may extend beneath the floating pill. Set `island.output` to a connector name such as `eDP-1`; an empty value targets the focused or primary output. The pill renders on one selected output, uses `output` at startup rather than following focus continuously, exits cleanly if that selected output disappears, and does not own a built-in `org.freedesktop.Notifications` daemon.
 
-Current compact playing media includes local album artwork, the track title and a five-bar synthetic equalizer paced at 15 to 20 Hz; paused media returns to the compact clock. The expanded media panel includes a seekable timeline with timestamps, capability-aware transport controls and a Date/Info fallback when no player is present. `recording_indicator` shows a red dot while a supported recorder runs, and clicking the dot requests the native stop action or runs `OBAR_RECORD_CMD`. Wallpaper changes apply across all outputs.
+Current compact playing media includes local album artwork, the track title and a five-bar synthetic equalizer paced at 15 to 20 Hz; paused media returns to the compact clock. The expanded media panel includes a seekable timeline with timestamps, capability-aware transport controls and a Date/Info fallback when no player is present. Middle-click opens the five-preview wallpaper carousel in a wide tier with exclusive keyboard focus while open, lazy thumbnail previews and filename search. `recording_indicator` shows a red dot while a supported recorder runs, and clicking the dot requests the native stop action or runs `OBAR_RECORD_CMD`. Wallpaper changes apply across all outputs.
 
 | Pill gesture | Current action |
 | --- | --- |
 | Left-click the compact pill | Open the media panel. |
-| Left-click an empty expanded pill area or outside it | Collapse the panel. |
+| Middle-click the compact or expanded pill | Open the wallpaper carousel; middle-click again to close it. Outside clicks close, and left-clicks on the carousel background are consumed. |
+| Left-click an empty expanded media area or outside it | Collapse the panel. |
 | Scroll on the compact pill | Step Niri workspaces. |
 | Scroll in the expanded media panel | Adjust volume. |
+| Arrow keys, wheel, Page Up/Down, Home/End in the wallpaper carousel | Move between previews; Enter or clicking the centred card applies it. Type to filter, Backspace edits, Ctrl+U clears, and Escape clears or closes. |
 | Scroll while the volume OSD is visible | Adjust volume. |
 | Scroll while the brightness OSD is visible | No adjustment. The brightness OSD is display-only. |
 | Click an enabled playback control | Dispatch the corresponding MPRIS command to the selected player. |
 | Click or drag an enabled timeline | Seek in the selected player. |
 | Click the recording indicator | Request a recording stop through the native path or `OBAR_RECORD_CMD`. |
-| Right-click or middle-click | No enabled Quick Settings or wallpaper panel. |
+| Right-click | No enabled Quick Settings panel yet. |
 
 Commands for the pill live in [Commands](https://vyrx-dev.github.io/obar/commands.html#opill). See [OPILL_TODO.md](https://github.com/vyrx-dev/obar/blob/main/OPILL_TODO.md) for the companion roadmap and current limitations.
 
@@ -745,18 +747,20 @@ opill --osd brightness 70
 
 ### Companion pill commands
 
-These commands control a running pill over its IPC socket. `opill --wall next|prev|random|set <index>` and `opill --osd brightness <0..100>` are shared with `obar` and fall back only when the primary shell is unavailable before delivery. `--pill`, `--media` and `--recording stop` are pill-only.
+These commands control a running pill over its IPC socket. `opill --wall [open|next|prev|random|set <index>]` and `opill --osd brightness <0..100>` are shared with `obar` and fall back only when the primary shell is unavailable before delivery. `--pill`, `--media` and `--recording stop` are pill-only.
 
 ```bash
 opill --pill toggle
 opill --pill expand
 opill --pill collapse
+opill --pill wallpaper
 opill --media play-pause
 opill --media next
 opill --media prev
 opill --media seek +10
 opill --media seek -10
 opill --media seek 50%
+opill --wall open
 opill --wall random
 opill --osd brightness 70
 opill --recording stop
@@ -768,10 +772,10 @@ opill --recording stop
 
 | Command | Effect |
 | --- | --- |
-| `opill --pill [toggle\|expand\|collapse]` | Toggle, expand or collapse the pill. Bare `--pill` toggles. Expand and collapse are idempotent and preserve any higher-priority active OSD. |
+| `opill --pill [toggle\|expand\|collapse\|wallpaper]` | Toggle, expand or collapse the pill, or idempotently open its wallpaper carousel. Bare `--pill` toggles. Expand and collapse are idempotent and preserve any higher-priority active OSD. |
 | `opill --media <play-pause\|next\|prev>` | Send transport control to the selected MPRIS player. `playpause` is accepted as an alias. Reports a clear error when no player is active. |
 | `opill --media seek <±seconds\|percent>` | Seek relative to the current position by signed whole seconds or jump to an absolute percentage from 0% to 100% when the player allows it. |
-| `opill --wall <next\|prev\|random\|set <index>>` | Change the shared wallpaper across outputs without opening thumbnail caches. |
+| `opill --wall [open\|next\|prev\|random\|set <index>]` | Open the wallpaper carousel or change the shared wallpaper across outputs. Bare `--wall` and `--wall open` both idempotently open; `next`, `prev`, `random` and `set` apply without creating thumbnail caches or workers. |
 | `opill --osd brightness <0..100>` | Show the brightness OSD on the pill's single selected startup output, matching `obar --osd brightness`. It displays the level without changing monitor brightness. |
 | `opill --recording stop` | Stop an active screen recording through the native stop path or `OBAR_RECORD_CMD`. Only acts when a recording is active and is single-flight. |
 
@@ -1325,7 +1329,7 @@ Passive tray items are hidden by default; restart obar with `-tray-show-passive`
 
 ## Output selection and opill limits
 
-`obar` draws one bar on every connected output and its cards open on the output you click. `opill` selects one output on startup: set `island.output` in `opill/config.toml` to a connector name such as `eDP-1`, or pass `-output` for one run. An empty value picks the focused or primary output once at startup. `opill` does not continuously follow focus, and it exits cleanly if that selected output disappears; it does not automatically recover onto another output. Wallpaper changes still apply across all outputs. Restart `opill` after editing its config; it does not hot-reload. The compact pill opens the media panel on left-click, and right-click or middle-click has no enabled Quick Settings or wallpaper panel. The pill does not own `org.freedesktop.Notifications`. If `exclusive_zone = true` leaves too much space above windows, set it to `false`; windows can then extend beneath the floating pill.
+`obar` draws one bar on every connected output and its cards open on the output you click. `opill` selects one output on startup: set `island.output` in `opill/config.toml` to a connector name such as `eDP-1`, or pass `-output` for one run. An empty value picks the focused or primary output once at startup. `opill` does not continuously follow focus, and it exits cleanly if that selected output disappears; it does not automatically recover onto another output. Wallpaper changes still apply across all outputs. Restart `opill` after editing its config; it does not hot-reload. The compact pill opens the media panel on left-click and the wallpaper carousel on middle-click; right-click has no enabled Quick Settings panel yet. The pill does not own `org.freedesktop.Notifications`. If `exclusive_zone = true` leaves too much space above windows, set it to `false`; windows can then extend beneath the floating pill.
 
 ## Reset the configuration
 

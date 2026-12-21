@@ -24,7 +24,14 @@ const (
 	HitPlayPause
 	HitNext
 	HitSeek
+	HitWallpaperToggle
+	HitWallpaperField
+	HitWallpaperClear
+	HitWallpaperCard
 )
+
+// Aliases keep the search field target name readable at call sites.
+const HitWallpaperSearch = HitWallpaperField
 
 // HitRects holds the exact surface-local logical hit rectangles computed by
 // the last Draw call. It is returned by value so the hot draw loop allocates
@@ -44,6 +51,18 @@ type HitRects struct {
 	PlayPause       wl.InputRect
 	Next            wl.InputRect
 	HasTransport    bool
+
+	// Wallpaper carousel hits. The five card rectangles are ordered for slots
+	// -2..2 and are already clipped to the visible carousel clip.
+	WallpaperMode      bool
+	WallpaperSession   uint64
+	WallpaperRevision  uint64
+	HasWallpaperSearch bool
+	WallpaperToggle    wl.InputRect
+	WallpaperField     wl.InputRect
+	WallpaperClear     wl.InputRect
+	WallpaperCards     [5]wl.InputRect
+	WallpaperPaths     [5]string
 }
 
 // TargetAt resolves one surface-local logical point to its interactive target.
@@ -63,6 +82,22 @@ func (h HitRects) TargetAt(x, y int32) HitTarget {
 			return HitPlayPause
 		case containsPoint(h.Next, x, y):
 			return HitNext
+		}
+	}
+	if h.WallpaperMode && h.HasWallpaperSearch {
+		if containsPoint(h.WallpaperClear, x, y) {
+			return HitWallpaperClear
+		}
+		if containsPoint(h.WallpaperField, x, y) {
+			return HitWallpaperField
+		}
+		if containsPoint(h.WallpaperToggle, x, y) {
+			return HitWallpaperToggle
+		}
+		for _, card := range h.WallpaperCards {
+			if containsPoint(card, x, y) {
+				return HitWallpaperCard
+			}
 		}
 	}
 	if !containsPoint(h.Pill, x, y) {
@@ -98,6 +133,7 @@ type Frame struct {
 	PillW             float64
 	PillH             float64
 	PillRadius        float64
+	Wallpaper         wallpaperFrame
 }
 
 // Glyph constants keep the icon strings allocation-free in the hot draw loop.
@@ -216,7 +252,7 @@ func Draw(pixels []byte, width, height, stride, scale int32, frame Frame, faces 
 	if frame.Mode == ModeExpanded && effectivePanel(frame) == PanelMedia {
 		content = computeMediaFrameContent(faces, frame, m, scale)
 	}
-	hits := computeHits(m, frame, physicalPill, scale, faces, content)
+	hits := computeHits(m, frame, physicalPill, width, height, scale, faces, content)
 	if physicalPill.Width <= 0 || physicalPill.Height <= 0 {
 		return hits
 	}
@@ -240,7 +276,9 @@ func Draw(pixels []byte, width, height, stride, scale int32, frame Frame, faces 
 	case ModeExpanded:
 		panel := effectivePanel(frame)
 		switch panel {
-		case PanelQuick, PanelWallpaper, PanelNotifications:
+		case PanelWallpaper:
+			drawWallpaperPanel(canvas, faces, scale, m, frame, width, height)
+		case PanelQuick, PanelNotifications:
 			drawPlaceholderPanel(canvas, faces, scale, m, frame, panel)
 		default:
 			drawExpandedMedia(canvas, faces, scale, m, frame, content)
@@ -299,13 +337,15 @@ func expandedMediaGeometrySettled(frame Frame) bool {
 		math.Abs(frame.PillRadius-target.r) < epsilon
 }
 
-func computeHits(m pillMetrics, frame Frame, physicalPill wl.InputRect, scale int32, faces *render.FaceSet, content mediaFrameContent) HitRects {
+func computeHits(m pillMetrics, frame Frame, physicalPill wl.InputRect, width, height, scale int32, faces *render.FaceSet, content mediaFrameContent) HitRects {
 	hits := HitRects{Mode: frame.Mode, Panel: frame.Panel, MediaGeneration: frame.Media.TrackGeneration}
 	if pill, ok := wl.OutwardLogicalRect(physicalPill.X, physicalPill.Y, physicalPill.Width, physicalPill.Height, scale); ok {
 		hits.Pill = pill
 	}
 	if frame.Mode == ModeExpanded {
-		if effectivePanel(frame) == PanelMedia {
+		panel := effectivePanel(frame)
+		switch panel {
+		case PanelMedia:
 			if !content.hasLayout {
 				content = computeMediaFrameContent(faces, frame, m, scale)
 			}
@@ -325,6 +365,9 @@ func computeHits(m pillMetrics, frame Frame, physicalPill wl.InputRect, scale in
 				hits.HasRecording = true
 				hits.Recording = layout.stop.logical()
 			}
+		case PanelWallpaper:
+			surfaceLogical := float64(width) / float64(maxInt32(scale, 1))
+			computeWallpaperHits(&hits, frame, surfaceLogical, scale)
 		}
 		return hits
 	}

@@ -86,10 +86,10 @@ obar --osd brightness <0..100>
 # Companion pill: launch, switch, and control over $XDG_RUNTIME_DIR/opill-$WAYLAND_DISPLAY.sock
 opill [-config PATH] [-opacity opaque|dim] [-output NAME]
 opill --switch [toggle|obar|opill]
-opill --pill [toggle|expand|collapse]
+opill --pill [toggle|expand|collapse|wallpaper]
 opill --media <play-pause|next|prev>
 opill --media seek <±seconds|percent>
-opill --wall <next|prev|random|set <index>>
+opill --wall [open|next|prev|random|set <index>]
 opill --osd brightness <0..100>
 opill --recording stop
 opill --version
@@ -98,9 +98,9 @@ opill --help
 
 `obar --switch [toggle|obar|opill]` and `opill --switch [toggle|obar|opill]` gracefully hand the desktop shell between the bar and the companion pill. Bare `--switch` or `toggle` switches to the other shell.
 
-Shared keybinding continuity: `--wall next|prev|random|set <index>` and `--osd brightness <0..100>` transparently route to whichever of `obar` or `opill` is running. Bind one command such as `obar --wall random` or `obar --osd brightness 75` and it keeps working after `--switch` without duplicate compositor bindings.
+Shared keybinding continuity: `--wall [open|next|prev|random|set <index>]` and `--osd brightness <0..100>` transparently route to whichever of `obar` or `opill` is running. Bind one command such as `obar --wall random` or `obar --osd brightness 75` and it keeps working after `--switch` without duplicate compositor bindings.
 
-`obar --wiki` opens the [documentation](https://vyrx-dev.github.io/obar/). `obar --support` opens [Ko-fi](https://ko-fi.com/vyrxx). Both use your default browser through `xdg-open` and work even when the bar is closed. `opill --pill`, `--media`, and `--recording stop` require a running pill on its IPC socket; `--wall` and `--osd brightness` route to whichever shell is running.
+`obar --wiki` opens the [documentation](https://vyrx-dev.github.io/obar/). `obar --support` opens [Ko-fi](https://ko-fi.com/vyrxx). Both use your default browser through `xdg-open` and work even when the bar is closed. `opill --pill`, `--media`, and `--recording stop` require a running pill on its IPC socket; `--wall` (including bare `opill --wall` / `--wall open`) and `--osd brightness` route to whichever shell is running. Middle-click a resting or expanded pill to open the wallpaper carousel, or middle-click again to close it.
 
 `opill --media seek` accepts signed whole seconds (`+10`, `-10`) or an absolute percentage (`0%`–`100%`), e.g. `opill --media seek +10`, `opill --media seek -10`, or `opill --media seek 50%`. Negative operands work without a `--` separator.
 
@@ -114,7 +114,7 @@ Key bar gestures: right-click empty bar for the layout editor, middle-click empt
 
 OBAR creates `${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml` at startup with a commented default for all supported settings (including `wallpaper.dir`, defaulting to `<XDG Pictures>/Wallpapers`, e.g. `~/Pictures/Wallpapers`) and the default module layout. Save changes to apply them live; `obar` watches the file and hot-reloads comments-preserving edits. Remove a setting to restore its default. If an edit is invalid, OBAR logs the error and keeps the last working configuration. If `config.toml` is missing but a legacy `layout.json` exists, OBAR automatically imports it into a new `config.toml` while keeping the legacy file intact. Only the configured wallpaper directory is scanned (overridden per session by `-wallpaper-dir`). The recording indicator detects and natively stops `gpu-screen-recorder`, `wf-recorder`, and `wl-screenrec`; set `OBAR_RECORD_CMD` to override the click action. See the [configuration reference](https://vyrx-dev.github.io/obar/configuration.html#view-settings) for allowed values and the full TOML schema.
 
-The companion pill creates `${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml` on first run and currently reads `[island]` (`surface_opacity`, `exclusive_zone`, `output`, `recording_indicator`), `[media]` (`player`), and `[wallpaper]` (`dir`). Restart `opill` to apply config edits. In `v0.1.0`, `opill` renders on one selected output for the pill while wallpaper changes apply across all outputs, and it does not include a built-in notification daemon yet. See [`OPILL_TODO.md`](OPILL_TODO.md) for the companion roadmap and current limitations.
+The companion pill creates `${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml` on first run and currently reads `[island]` (`surface_opacity`, `exclusive_zone`, `output`, `recording_indicator`), `[media]` (`player`), and `[wallpaper]` (`dir`). Restart `opill` to apply config edits. `opill` renders on one selected output while wallpaper changes apply across all outputs; its expanded media panel and middle-click wallpaper carousel (with exclusive keyboard focus while open) are enabled, and it does not include a built-in notification daemon yet. See [`OPILL_TODO.md`](OPILL_TODO.md) for the companion roadmap and current limitations.
 
 OBAR intentionally has no theme file or configuration DSL — colors and geometry tokens live in [`internal/theme/theme.go`](internal/theme/theme.go). Core surfaces run on any `zwlr_layer_shell_v1` compositor; Niri's `$NIRI_SOCKET` supplies workspace events and focused-output hints only, with other modules independent of the compositor (multi-compositor workspace backends are tracked in [`TODO.md`](TODO.md)).
 

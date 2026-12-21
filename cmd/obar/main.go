@@ -5498,11 +5498,7 @@ func main() {
 			stopBluetoothScanTimer()
 			stopBluetoothScan(false)
 		case <-wallpaperWarmStarts:
-			scales := make([]int32, 0, len(bars))
-			for _, b := range bars {
-				scales = append(scales, b.Scale())
-			}
-			go startWallpaperWarm(warmCtx, wallpaperCache, previewTool, wallpaperRoots, wallpaperPickerOpen, scales)
+			go startWallpaperWarm(warmCtx, wallpaperCache, previewTool, wallpaperRoots, wallpaperPickerOpen)
 		case <-wallpaperRestoreStarts:
 			outputs := make([]string, 0, len(bars))
 			for _, b := range bars {

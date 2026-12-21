@@ -230,18 +230,20 @@ opill --osd brightness 70</code></pre>
     </div>
 
     <h3 id="opill">Companion pill commands</h3>
-    <p>These commands control a running pill over its IPC socket. <code>opill --wall next|prev|random|set &lt;index&gt;</code> and <code>opill --osd brightness &lt;0..100&gt;</code> are shared with <code>obar</code> and fall back only when the primary shell is unavailable before delivery. <code>--pill</code>, <code>--media</code> and <code>--recording stop</code> are pill-only.</p>
+    <p>These commands control a running pill over its IPC socket. <code>opill --wall [open|next|prev|random|set &lt;index&gt;]</code> and <code>opill --osd brightness &lt;0..100&gt;</code> are shared with <code>obar</code> and fall back only when the primary shell is unavailable before delivery. <code>--pill</code>, <code>--media</code> and <code>--recording stop</code> are pill-only.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">opill --pill toggle
 opill --pill expand
 opill --pill collapse
+opill --pill wallpaper
 opill --media play-pause
 opill --media next
 opill --media prev
 opill --media seek +10
 opill --media seek -10
 opill --media seek 50%
+opill --wall open
 opill --wall random
 opill --osd brightness 70
 opill --recording stop</code></pre>
@@ -254,10 +256,10 @@ opill --recording stop</code></pre>
       <table>
         <thead><tr><th>Command</th><th>Effect</th></tr></thead>
         <tbody>
-          <tr><td><code>opill --pill [toggle|expand|collapse]</code></td><td>Toggle, expand or collapse the pill. Bare <code>--pill</code> toggles. Expand and collapse are idempotent and preserve any higher-priority active OSD.</td></tr>
+          <tr><td><code>opill --pill [toggle|expand|collapse|wallpaper]</code></td><td>Toggle, expand or collapse the pill, or idempotently open its wallpaper carousel. Bare <code>--pill</code> toggles. Expand and collapse are idempotent and preserve any higher-priority active OSD.</td></tr>
           <tr><td><code>opill --media &lt;play-pause|next|prev&gt;</code></td><td>Send transport control to the selected MPRIS player. <code>playpause</code> is accepted as an alias. Reports a clear error when no player is active.</td></tr>
           <tr><td><code>opill --media seek &lt;±seconds|percent&gt;</code></td><td>Seek relative to the current position by signed whole seconds or jump to an absolute percentage from 0% to 100% when the player allows it.</td></tr>
-          <tr><td><code>opill --wall &lt;next|prev|random|set &lt;index&gt;&gt;</code></td><td>Change the shared wallpaper across outputs without opening thumbnail caches.</td></tr>
+          <tr><td><code>opill --wall [open|next|prev|random|set &lt;index&gt;]</code></td><td>Open the wallpaper carousel or change the shared wallpaper across outputs. Bare <code>--wall</code> and <code>--wall open</code> both idempotently open; <code>next</code>, <code>prev</code>, <code>random</code> and <code>set</code> apply without creating thumbnail caches or workers.</td></tr>
           <tr><td><code>opill --osd brightness &lt;0..100&gt;</code></td><td>Show the brightness OSD on the pill's single selected startup output, matching <code>obar --osd brightness</code>. It displays the level without changing monitor brightness.</td></tr>
           <tr><td><code>opill --recording stop</code></td><td>Stop an active screen recording through the native stop path or <code>OBAR_RECORD_CMD</code>. Only acts when a recording is active and is single-flight.</td></tr>
         </tbody>

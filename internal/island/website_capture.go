@@ -23,10 +23,11 @@ func RenderWebsitePill(scale int32, faces *render.FaceSet, frame Frame) *Website
 	if scale < 1 {
 		scale = 1
 	}
-	width, height := int32(CompactWidth), int32(CompactHeight)
+	tier := TierCompact
 	if frame.Mode == ModeExpanded {
-		width, height = ExpandedWidth, ExpandedHeight
+		tier = tierForPanel(effectivePanel(frame))
 	}
+	width, height := tierSizeFor(tier, 0)
 	surface := websitecapture.NewSurface(width, height, scale)
 	hits := Draw(surface.Pix, surface.Width, surface.Height, surface.Stride(), scale, frame, faces)
 	return &WebsitePill{

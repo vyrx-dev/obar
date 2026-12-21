@@ -90,10 +90,9 @@ func (g *PauseGate) Wait(ctx context.Context) bool {
 }
 
 // WarmOptions describes one startup pass over the resolved wallpaper
-// directories. Sizes are the distinct physical sizes the live bars request;
-// an empty list falls back to the scale-1 preview. Pause blocks while the
-// picker is open; when nil, Paused is polled as a fallback and a nil Paused
-// never pauses.
+// directories. Sizes are the canonical cache sizes to fill; an empty list
+// falls back to the shared 204x115 preview. Pause blocks while the picker is
+// open; when nil, Paused is polled as a fallback and a nil Paused never pauses.
 type WarmOptions struct {
 	Dirs   []string
 	Sizes  []PreviewSize
@@ -106,7 +105,7 @@ type WarmOptions struct {
 }
 
 // WarmStats is the one summary the pass logs when it completes. Warmed and
-// Cached count cache entries; a file with two scales can add two entries.
+// Cached count callers' canonical cache entries.
 type WarmStats struct {
 	Files   int
 	Cached  int
@@ -143,7 +142,7 @@ func Warm(ctx context.Context, options WarmOptions) WarmStats {
 	}
 
 	startedAt := time.Now()
-	candidates, _, err := listCandidates(options.Dirs)
+	candidates, _, err := listCandidates(ctx, options.Dirs)
 	if err != nil {
 		logf("wallpaper: preview cache warm: %v", err)
 		return stats

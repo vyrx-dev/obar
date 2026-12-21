@@ -731,8 +731,9 @@ func TestScrollRoutingRestingOSDAndOpenPanels(t *testing.T) {
 	}
 	panelIsland.SetPanel(PanelWallpaper, time.Now())
 	panelIsland.onScroll(50, 50, 1)
-	if panelCounters.wallpaper != 1 || panelCounters.workspace != 0 {
-		t.Fatalf("Wallpaper scroll = wallpaper %d workspace %d", panelCounters.wallpaper, panelCounters.workspace)
+	if panelCounters.wallpaper != 0 || panelCounters.workspace != 0 || panelIsland.Panel() != PanelWallpaper {
+		t.Fatalf("Wallpaper scroll leaked callback or closed: wallpaper %d workspace %d panel %v",
+			panelCounters.wallpaper, panelCounters.workspace, panelIsland.Panel())
 	}
 	panelIsland.SetPanel(PanelNotifications, time.Now())
 	panelIsland.onScroll(50, 50, 1)
@@ -1376,5 +1377,191 @@ func TestStaleMediaTransportHitsIgnoredOnQuick(t *testing.T) {
 	island.onPress(45, 25, wl.BtnLeft, 1)
 	if counters.mediaPlayPause != 1 {
 		t.Fatalf("Media transport hit play=%d, want 1", counters.mediaPlayPause)
+	}
+}
+
+func TestWallpaperPanelMaskMiddleClickKeyboardAndOSD(t *testing.T) {
+	island, _ := newGestureIsland(t, PanelMaskMedia|PanelMaskWallpaper)
+	var modes []uint32
+	island.setKeyboardFn = func(mode uint32) { modes = append(modes, mode) }
+	pressPill(island, wl.BtnRight)
+	if island.Panel() != PanelNone {
+		t.Fatalf("disabled Quick opened via right-click: %v", island.Panel())
+	}
+	pressPill(island, wl.BtnMiddle)
+	if island.Panel() != PanelWallpaper {
+		t.Fatalf("middle-click resting opened %v, want wallpaper", island.Panel())
+	}
+	if got := island.KeyboardMode(); got != wl.KeyboardOnDemand {
+		t.Fatalf("open wallpaper keyboard mode = %d, want on-demand", got)
+	}
+	// Expand while open preserves the carousel state, collapse closes it.
+	if !island.SetExpanded(true, testBase.Add(time.Second)) || island.Panel() != PanelWallpaper {
+		t.Fatal("expand did not preserve wallpaper panel")
+	}
+	island.SetPanel(PanelMedia, testBase.Add(2*time.Second))
+	if island.KeyboardMode() != wl.KeyboardNone {
+		t.Fatal("switch to Media retained on-demand keyboard")
+	}
+	pressPill(island, wl.BtnMiddle)
+	if island.Panel() != PanelWallpaper || island.KeyboardMode() != wl.KeyboardOnDemand {
+		t.Fatalf("Media middle-click switch = panel %v keyboard %d", island.Panel(), island.KeyboardMode())
+	}
+	// OSD coverage preserves the underlying wallpaper panel and keyboard mode.
+	island.ShowOSD(OSDLevel{Kind: OSDVolume, Percent: 55}, testBase.Add(3*time.Second))
+	if island.Mode() != ModeOSD || island.Panel() != PanelWallpaper {
+		t.Fatalf("OSD over wallpaper = mode %v panel %v", island.Mode(), island.Panel())
+	}
+	if island.KeyboardMode() != wl.KeyboardOnDemand {
+		t.Fatal("OSD coverage released wallpaper keyboard eligibility")
+	}
+	demand := island.WallpaperDemand()
+	if !demand.Open || demand.Visible {
+		t.Fatalf("OSD-covered demand open=%v visible=%v, want open hidden", demand.Open, demand.Visible)
+	}
+	pressPill(island, wl.BtnMiddle)
+	if island.Panel() != PanelNone || island.KeyboardMode() != wl.KeyboardNone {
+		t.Fatalf("middle-click closed while OSD covered: panel=%v keyboard=%d", island.Panel(), island.KeyboardMode())
+	}
+	if len(modes) == 0 || modes[0] != wl.KeyboardOnDemand {
+		t.Fatalf("keyboard modes = %v", modes)
+	}
+}
+
+func TestWallpaperCarouselStatePreservedAcrossOSDRestoreAndApplyPause(t *testing.T) {
+	rig := newWallpaperTestRig(t, 1, "/pictures/charlie.png")
+	wp := rig.wallpaper()
+	rig.typeText("a")
+	// Start a snap, then cover with OSD: motion stops at selected index.
+	rig.key(wl.KeyEvent{Key: wl.KeyEscape}) // exit search (query cleared)
+	rig.key(wl.KeyEvent{Key: wl.KeyRight})
+	if !wp.animation.active {
+		t.Fatal("Right key did not start snap")
+	}
+	rig.draw()
+	rig.island.ShowOSD(OSDLevel{Kind: OSDVolume, Percent: 50}, rig.clock.now)
+	rig.island.mu.Lock()
+	coveredPanel := rig.island.state.Panel()
+	coveredMode := rig.island.state.Mode
+	coveredActive := wp.animation.active
+	rig.island.mu.Unlock()
+	if coveredMode != ModeOSD || coveredPanel != PanelWallpaper || coveredActive {
+		t.Fatalf("OSD coverage mode=%v panel=%v animation=%v", coveredMode, coveredPanel, coveredActive)
+	}
+	if demand := rig.island.WallpaperDemand(); !demand.Open || demand.Visible {
+		t.Fatalf("covered demand open=%v visible=%v", demand.Open, demand.Visible)
+	}
+	// Keys and wheel are suppressed while covered.
+	beforeIndex := wp.index
+	rig.key(wl.KeyEvent{Key: wl.KeyRight})
+	rig.island.onHorizontalScroll(0, 0, 1)
+	if wp.index != beforeIndex {
+		t.Fatalf("covered carousel moved to %d, want %d", wp.index, beforeIndex)
+	}
+	// OSD expiry reveals the retained carousel and hits immediately.
+	rig.clock.now = rig.clock.now.Add(OSDHoldDuration)
+	rig.island.Tick(rig.clock.now)
+	if rig.island.Mode() != ModeExpanded || rig.island.Panel() != PanelWallpaper {
+		t.Fatalf("after OSD expiry mode=%v panel=%v", rig.island.Mode(), rig.island.Panel())
+	}
+	if demand := rig.island.WallpaperDemand(); !demand.Open || !demand.Visible {
+		t.Fatalf("restored demand open=%v visible=%v", demand.Open, demand.Visible)
+	}
+	rig.advance(MorphDuration)
+	hits := rig.draw()
+	if !hits.HasWallpaperSearch || hits.WallpaperCards[2].Width == 0 {
+		t.Fatalf("restored carousel hits missing: %+v", hits)
+	}
+	// Interactive apply pauses inactivity until its result arrives.
+	rig.island.callbacks.OnWallpaperApply = func(session, revision, applyID uint64, path string) {}
+	center := hits.WallpaperCards[2]
+	rig.island.onPress(center.X+center.Width/2, center.Y+10, wl.BtnLeft, 9)
+	if !wp.applying {
+		t.Fatal("apply request did not start")
+	}
+	rig.island.mu.Lock()
+	paused := rig.island.state.panelPaused
+	rig.island.mu.Unlock()
+	if !paused {
+		t.Fatal("active apply did not pause panel inactivity")
+	}
+	rig.clock.now = rig.clock.now.Add(ExpandedIdleDuration * 2)
+	rig.island.Tick(rig.clock.now)
+	if rig.island.Panel() != PanelWallpaper {
+		t.Fatal("paused apply panel expired")
+	}
+	if !rig.island.SetWallpaperApplyResult(wp.session, wp.applyID, wp.selectedPath(), "", rig.clock.now) {
+		t.Fatal("apply result rejected")
+	}
+	rig.island.mu.Lock()
+	paused = rig.island.state.panelPaused
+	rig.island.mu.Unlock()
+	if paused {
+		t.Fatal("apply completion left panel paused")
+	}
+}
+
+func TestWallpaperSearchExpirySwitchAndCatcherOutsideClose(t *testing.T) {
+	rig := newWallpaperTestRig(t, 1, "/pictures/charlie.png")
+	wp := rig.wallpaper()
+	session := wp.session
+	rig.typeText("b")
+	rig.clock.now = rig.clock.now.Add(ExpandedIdleDuration * 3)
+	rig.island.Tick(rig.clock.now)
+	if rig.island.Panel() != PanelWallpaper {
+		t.Fatal("paused search panel expired")
+	}
+	// Escape clears and exits search, resuming a fresh 8 s deadline.
+	rig.key(wl.KeyEvent{Key: wl.KeyEscape})
+	if wp.query != "" || wp.searching {
+		t.Fatal("escape did not clear search")
+	}
+	deadline := rig.clock.now.Add(ExpandedIdleDuration)
+	rig.island.Tick(deadline.Add(-time.Millisecond))
+	if rig.island.Panel() != PanelWallpaper {
+		t.Fatal("panel expired before resumed deadline")
+	}
+	rig.island.Tick(deadline)
+	if rig.island.Panel() != PanelNone || rig.wallpaper() != nil {
+		t.Fatal("resumed deadline did not close wallpaper panel")
+	}
+	if rig.island.WallpaperDemand().Session == session {
+		t.Fatal("closing did not advance wallpaper session")
+	}
+	// Switching to another panel releases wallpaper state immediately.
+	rig = newWallpaperTestRig(t, 1, "/pictures/charlie.png")
+	firstSession := rig.wallpaper().session
+	rig.typeText("a")
+	rig.island.SetPanel(PanelMedia, rig.clock.now)
+	if rig.wallpaper() != nil {
+		t.Fatal("switch away retained wallpaper state")
+	}
+	if demand := rig.island.WallpaperDemand(); demand.Open || demand.Session == firstSession {
+		t.Fatalf("switch away demand = open %v session %d (old %d)", demand.Open, demand.Session, firstSession)
+	}
+	if rig.island.KeyboardMode() != wl.KeyboardNone {
+		t.Fatal("switch away retained keyboard mode")
+	}
+	// Reopening opens a fresh session and loading state.
+	if got := rig.island.SetPanel(PanelWallpaper, rig.clock.now); got != PanelWallpaper {
+		t.Fatal("reopen failed")
+	}
+	wp = rig.wallpaper()
+	if wp == nil || wp.session == firstSession || wp.query != "" || wp.scanning != true {
+		t.Fatalf("reopened state = %+v", wp)
+	}
+
+	// Outside click on the catcher closes wallpaper immediately.
+	lifecycle := newPanelLifecycleRig(t, PanelMaskMedia|PanelMaskWallpaper)
+	lifecycle.island.SetPanel(PanelWallpaper, testBase)
+	if lifecycle.island.Panel() != PanelWallpaper {
+		t.Fatal("lifecycle wallpaper open failed")
+	}
+	lifecycle.island.onCatcherPress(wl.BtnLeft)
+	if lifecycle.island.Panel() != PanelNone || lifecycle.island.wallpaper != nil {
+		t.Fatal("catcher outside click did not release wallpaper immediately")
+	}
+	if len(lifecycle.catchers) != 1 || lifecycle.catchers[0].hides != 1 {
+		t.Fatalf("catcher state after wallpaper outside close = %+v", lifecycle.catchers)
 	}
 }

@@ -734,6 +734,12 @@ func (c *Client) SupportsSetLayer() bool {
 	return c.Globals.LayerShellVersion >= 2
 }
 
+// SupportsKeyboardOnDemand reports whether the bound layer-shell protocol has
+// the on-demand keyboard interactivity mode introduced in version 4.
+func (c *Client) SupportsKeyboardOnDemand() bool {
+	return c != nil && c.Globals.LayerShellVersion >= 4
+}
+
 // SetLayer changes the layer-surface stacking layer and commits that state
 // when wlr-layer-shell v2+ is available. When hidden, the requested layer is
 // stored for the next Show remap without disturbing the parked state.

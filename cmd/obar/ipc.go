@@ -390,18 +390,15 @@ func sendIPCCommandWithFallback(primaryPath, fallbackPath, line string, timeout 
 	return ipcAck(detail), nil
 }
 
-// sendWallpaperCommandWithFallback sends one wallpaper action. The picker-open
-// command is obar-only, while next/prev/random/set share the companion fallback.
+// sendWallpaperCommandWithFallback sends one wallpaper action. Open and change
+// verbs share the companion fallback, and the open command stays on the bare
+// wallpaper wire form for older bars.
 func sendWallpaperCommandWithFallback(primaryPath, fallbackPath, verb, arg string) (string, error) {
 	timeout := ipcReplyTimeout
-	open := verb == "" || verb == "open"
-	if !open {
+	if verb != "" && verb != "open" {
 		timeout = ipcChangeTimeout
 	}
 	line := wallpaperIPCCommand(verb, arg)
-	if open {
-		return sendIPCCommand(primaryPath, line, timeout)
-	}
 	return sendIPCCommandWithFallback(primaryPath, fallbackPath, line, timeout)
 }
 

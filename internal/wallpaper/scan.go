@@ -65,7 +65,7 @@ func Scan(ctx context.Context, dirs []string, pageSize int, emit func([]File) bo
 	if pageSize <= 0 {
 		pageSize = DefaultPageSize
 	}
-	candidates, stats, err := listCandidates(dirs)
+	candidates, stats, err := listCandidates(ctx, dirs)
 	if err != nil {
 		return stats, err
 	}
@@ -100,17 +100,23 @@ type candidate struct {
 	modTime int64
 }
 
-func listCandidates(dirs []string) ([]candidate, ScanStats, error) {
+func listCandidates(ctx context.Context, dirs []string) ([]candidate, ScanStats, error) {
 	var stats ScanStats
 	var candidates []candidate
 	var readErrors []error
 	for _, dir := range dirs {
+		if err := ctx.Err(); err != nil {
+			return nil, stats, err
+		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			readErrors = append(readErrors, err)
 			continue
 		}
 		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return nil, stats, err
+			}
 			if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
 				continue
 			}

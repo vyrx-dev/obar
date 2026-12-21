@@ -541,8 +541,12 @@ var (
 	// wallpapers, while ActiveGreen, WarningForeground and DangerForeground stay
 	// strictly semantic (charging/connected, warning, danger/recording/boost).
 	AccentForeground = color.RGBA{R: 0xd4, G: 0xd4, B: 0xd4, A: 0xff}
-	AccentSurface    = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1a}
-	AccentOnStrong   = BarBackground
+	// IslandWallpaperAccent is the slightly brighter silver reserved for the
+	// expanded island wallpaper picker chrome, without changing the rest of
+	// OBAR's shared accent.
+	IslandWallpaperAccent = color.RGBA{R: 0xe2, G: 0xe2, B: 0xe6, A: 0xff}
+	AccentSurface         = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1a}
+	AccentOnStrong        = BarBackground
 
 	// The bar surface and every neutral token are pure neutral obsidian / graphite:
 	// R, G and B stay equal so no cool-blue cast leaks into the chrome. The
@@ -794,4 +798,42 @@ const (
 	IslandDateInfoDateHeight int32 = 22
 	IslandDateInfoSubtitleY  int32 = 83
 	IslandDateInfoSubtitleH  int32 = 18
+
+	// Expanded island wallpaper carousel geometry, in logical pill-local
+	// pixels (584x216 at rest; narrower outputs keep the same vertical
+	// anchors around the resolved pill centre).
+	IslandWallpaperSnapDuration                  = 180 * time.Millisecond
+	IslandWallpaperSearchToggleX           int32 = 16
+	IslandWallpaperSearchToggleY           int32 = 12
+	IslandWallpaperSearchToggleSize        int32 = 32
+	IslandWallpaperSearchToggleRadius      int32 = 16
+	IslandWallpaperSearchFieldMaxWidth     int32 = 296
+	IslandWallpaperSearchFieldHeight       int32 = 32
+	IslandWallpaperSearchFieldRadius       int32 = 16
+	IslandWallpaperSearchHorizontalReserve int32 = 120
+	IslandWallpaperClearHitInsetRight      int32 = 4
+	IslandWallpaperClearHitInsetY          int32 = 2
+	IslandWallpaperClearHitSize            int32 = 28
+	IslandWallpaperClearHitRadius          int32 = 14
+	IslandWallpaperCarouselInsetX          int32 = 12
+	IslandWallpaperCarouselTop             int32 = 54
+	IslandWallpaperCarouselHeight          int32 = 150
+	IslandWallpaperCardCenterY             int32 = 118
+	IslandWallpaperSideOffset              int32 = 172
+	IslandWallpaperOuterOffset             int32 = 312
+	IslandWallpaperFocalWidth              int32 = 192
+	IslandWallpaperFocalHeight             int32 = 108
+	IslandWallpaperFocalRadius             int32 = 12
+	IslandWallpaperSideWidth               int32 = 128
+	IslandWallpaperSideHeight              int32 = 72
+	IslandWallpaperSideRadius              int32 = 8
+	IslandWallpaperCaptionGap              int32 = 6
+	IslandWallpaperFocalCaptionHeight      int32 = 20
+	IslandWallpaperSideCaptionHeight       int32 = 18
+	IslandWallpaperFocusOutline            int32 = 2
+	IslandWallpaperFocusSeparation         int32 = 1
+	IslandWallpaperHoverOutline            int32 = 1
+	IslandWallpaperAppliedBadgeSize        int32 = 20
+	IslandWallpaperAppliedBadgeInset       int32 = 6
+	IslandWallpaperAppliedBadgeRadius      int32 = 10
 )

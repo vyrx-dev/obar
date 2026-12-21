@@ -69,8 +69,10 @@ func parseIPCRequest(line string) (ipcRequest, string) {
 		switch action {
 		case "toggle", "expand", "collapse":
 			return ipcRequest{kind: ipcKindPill, verb: action, reply: make(chan string, 1)}, ""
+		case "wallpaper":
+			return ipcRequest{kind: ipcKindWallpaper, verb: "open", reply: make(chan string, 1)}, ""
 		default:
-			return ipcRequest{}, fmt.Sprintf("error unknown pill command %q (want toggle, expand or collapse)", fields[1])
+			return ipcRequest{}, fmt.Sprintf("error unknown pill command %q (want toggle, expand, collapse or wallpaper)", fields[1])
 		}
 	case ipcMediaVerb:
 		if len(fields) < 2 {
@@ -101,13 +103,13 @@ func parseIPCRequest(line string) (ipcRequest, string) {
 		if len(fields) > 3 {
 			return ipcRequest{}, "error too many arguments"
 		}
-		if len(fields) < 2 {
-			return ipcRequest{}, fmt.Sprintf("error unknown wallpaper command %q (want next, prev, random or set <index>)", "")
+		verb := "open"
+		if len(fields) >= 2 {
+			verb = strings.ToLower(fields[1])
 		}
-		verb := strings.ToLower(fields[1])
 		request := ipcRequest{kind: ipcKindWallpaper, verb: verb, reply: make(chan string, 1)}
 		switch verb {
-		case "next", "prev", "random":
+		case "open", "next", "prev", "random":
 			if len(fields) == 3 {
 				return ipcRequest{}, fmt.Sprintf("error %s takes no argument", verb)
 			}
@@ -121,7 +123,7 @@ func parseIPCRequest(line string) (ipcRequest, string) {
 			}
 			request.arg = strconv.Itoa(index)
 		default:
-			return ipcRequest{}, fmt.Sprintf("error unknown wallpaper command %q (want next, prev, random or set <index>)", fields[1])
+			return ipcRequest{}, fmt.Sprintf("error unknown wallpaper command %q (want open, next, prev, random or set <index>)", fields[1])
 		}
 		return request, ""
 	case ipcOSDVerb:
@@ -150,6 +152,9 @@ func parseIPCRequest(line string) (ipcRequest, string) {
 func ipcRequestTimeout(request ipcRequest) time.Duration {
 	switch request.kind {
 	case ipcKindWallpaper:
+		if request.verb == "open" {
+			return ipc.DefaultReplyTimeout
+		}
 		return ipc.ChangeReplyTimeout
 	case ipcKindMedia:
 		return ipcMediaTimeout
@@ -250,6 +255,9 @@ func mediaIPCCommand(verb, arg string) string {
 }
 
 func wallpaperIPCCommand(verb, arg string) string {
+	if verb == "" || verb == "open" {
+		return ipcWallpaperVerb
+	}
 	if arg != "" {
 		return ipcWallpaperVerb + " " + verb + " " + arg
 	}
@@ -332,8 +340,15 @@ func runMediaIPCCommand(path, verb, arg string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func wallpaperReplyTimeout(verb string) time.Duration {
+	if verb == "" || verb == "open" {
+		return ipc.DefaultReplyTimeout
+	}
+	return ipc.ChangeReplyTimeout
+}
+
 func runWallpaperCommand(primaryPath, fallbackPath, verb, arg string, stdout, stderr io.Writer) int {
-	ack, err := sendIPCCommandWithFallback(primaryPath, fallbackPath, wallpaperIPCCommand(verb, arg), ipc.ChangeReplyTimeout)
+	ack, err := sendIPCCommandWithFallback(primaryPath, fallbackPath, wallpaperIPCCommand(verb, arg), wallpaperReplyTimeout(verb))
 	if err != nil {
 		fmt.Fprintf(stderr, "opill: wallpaper: %v\n", err)
 		return 1

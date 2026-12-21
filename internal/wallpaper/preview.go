@@ -33,6 +33,13 @@ const (
 	maxPreviewStderrBytes = 64 << 10
 )
 
+// PreviewCanonical requests the single shared 204x115 disk-cache preview that
+// both obar and opill store and reuse across output scales. Callers resize the
+// returned canonical image in memory for physical rendering.
+func (c *Cache) PreviewCanonical(ctx context.Context, path string, tool *PreviewTool) (*image.RGBA, error) {
+	return c.Preview(ctx, path, WarmWidth, WarmHeight, tool)
+}
+
 // PreviewTool renders one 16:9 JPEG preview out of process. The child owns the
 // full-size decode, so the bar only ever decodes the small JPEG.
 type PreviewTool struct {
