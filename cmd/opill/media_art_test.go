@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vyrx-dev/obar/internal/artwork"
 	"github.com/vyrx-dev/obar/internal/island"
 	"github.com/vyrx-dev/obar/internal/mpris"
 	"github.com/vyrx-dev/obar/internal/theme"
@@ -137,26 +138,37 @@ func TestMediaArtCoordinatorLocalFileDataRoundedMaskAndDimensions(t *testing.T) 
 	}
 }
 
-func TestMediaArtCoordinatorRejectsRemoteOverlongAndCachesFailure(t *testing.T) {
+func TestMediaArtCoordinatorRejectsInvalidURIsAndCachesFailure(t *testing.T) {
 	for _, uri := range []string{
-		"https://example.com/cover.jpg",
 		"http://example.com/cover.jpg",
+		"https://localhost/cover.jpg",
+		"https://example.com:8443/cover.jpg",
 		"file://remotehost/cover.png",
 		"ftp://host/cover.png",
-		"data:" + strings.Repeat("a", maxArtURILength),
-		"file://" + strings.Repeat("a", maxArtURILength),
+		"data:" + strings.Repeat("a", 3<<20),
+		"file://" + strings.Repeat("a", 9<<10),
 	} {
-		if validArtURI(uri) {
-			t.Fatalf("validArtURI accepted %q", uri)
+		if _, ok := artwork.NormalizeURI(uri); ok {
+			t.Fatalf("NormalizeURI accepted %q", uri)
 		}
 	}
-	if validArtURI("data:image/png;base64,AAAA") != true || !validArtURI("file:///tmp/a.png") || !validArtURI("file://localhost/tmp/a.png") {
-		t.Fatal("validArtURI rejected a supported local URI")
+	if _, ok := artwork.NormalizeURI("data:image/png;base64,AAAA"); !ok {
+		t.Fatal("NormalizeURI rejected data URI")
+	}
+	if _, ok := artwork.NormalizeURI("file:///tmp/a.png"); !ok {
+		t.Fatal("NormalizeURI rejected file URI")
+	}
+	if _, ok := artwork.NormalizeURI("file://localhost/tmp/a.png"); !ok {
+		t.Fatal("NormalizeURI rejected localhost file URI")
+	}
+	if got, ok := artwork.NormalizeURI("https://open.spotify.com/image/ab67616d00001e02d56e829cb8db19f77b1c79d1"); !ok ||
+		got != "https://i.scdn.co/image/ab67616d00001e02d56e829cb8db19f77b1c79d1" {
+		t.Fatalf("Spotify rewrite = %q ok=%v", got, ok)
 	}
 
 	coordinator := newMediaArtCoordinator(2)
 	defer coordinator.Close()
-	badURI := "https://example.com/cover.jpg"
+	badURI := "http://example.com/cover.jpg"
 	if !coordinator.Sync(5, badURI, true) {
 		t.Fatal("unsupported URI key did not clear")
 	}
@@ -350,7 +362,7 @@ func TestPrepareArtworkAllocatesTightlyPackedSharedViewsAtAllScales(t *testing.T
 
 func TestMediaArtCoordinatorBoundsOversizedURIAndClearsStateOnClose(t *testing.T) {
 	coordinator := newMediaArtCoordinator(1)
-	oversized := "file://" + strings.Repeat("a", maxArtURILength)
+	oversized := "file://" + strings.Repeat("a", 3<<20)
 	if !coordinator.Sync(1, oversized, true) {
 		t.Fatal("oversized URI key change did not clear")
 	}
@@ -477,4 +489,48 @@ func TestSyncMediaArtworkLoadsOnVisibilityTransitions(t *testing.T) {
 			t.Fatalf("restored track Accept = (%v, %v, %v), want prepared artwork", art, accepted, ok)
 		}
 	})
+}
+
+func TestMediaArtCoordinatorSameRemoteURITrackReusesPreparedCover(t *testing.T) {
+	coordinator := newMediaArtCoordinator(1)
+	defer coordinator.Close()
+	source := image.NewNRGBA(image.Rect(0, 0, 52, 52))
+	for i := range source.Pix {
+		source.Pix[i] = 0xff
+	}
+	prepared, ok := prepareArtwork(source, 1)
+	if !ok {
+		t.Fatal("prepareArtwork failed")
+	}
+	uri := "https://i.scdn.co/image/abcdef123"
+	coordinator.mu.Lock()
+	coordinator.key = mediaArtKey{trackGeneration: 1, uri: uri, scale: 1}
+	coordinator.hasKey = true
+	coordinator.loaded = true
+	coordinator.current = prepared
+	coordinator.requestGeneration = 7
+	coordinator.mu.Unlock()
+
+	// Same normalized URL on the next track generation reuses the prepared
+	// cover without clearing the loader cache or starting a new fetch.
+	if !coordinator.Sync(2, uri, true) {
+		t.Fatal("track generation change did not report clear for rebinding")
+	}
+	select {
+	case <-coordinator.Wake():
+	case <-time.After(time.Second):
+		t.Fatal("reused prepared cover did not wake coordinator")
+	}
+	art, accepted, ok := coordinator.Accept(2)
+	if !accepted || !ok || art != prepared {
+		t.Fatalf("Accept reused art = (%v, %v, %v), want same prepared art", art, accepted, ok)
+	}
+	coordinator.mu.Lock()
+	key := coordinator.key
+	loaded := coordinator.loaded
+	current := coordinator.current
+	coordinator.mu.Unlock()
+	if key.trackGeneration != 2 || key.uri != uri || !loaded || current != prepared {
+		t.Fatalf("after reuse key=%+v loaded=%v current=%v", key, loaded, current)
+	}
 }

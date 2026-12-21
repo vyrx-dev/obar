@@ -2,6 +2,7 @@ package artwork
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"image"
 	"image/color"
@@ -13,6 +14,13 @@ import (
 	"testing"
 	"time"
 )
+
+func loadTest(t *testing.T, uri string, size int) (*image.NRGBA, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return load(ctx, uri, size)
+}
 
 func encodePNG(t *testing.T, width, height int) []byte {
 	t.Helper()
@@ -36,9 +44,9 @@ func TestLoadFileURI(t *testing.T) {
 		t.Fatalf("write cover: %v", err)
 	}
 
-	cover, ok := load("file://"+path, 96)
-	if !ok || cover == nil {
-		t.Fatal("file:// cover did not load")
+	cover, err := loadTest(t, "file://"+path, 96)
+	if err != nil || cover == nil {
+		t.Fatalf("file:// cover did not load: %v", err)
 	}
 	if bounds := cover.Bounds(); bounds.Dx() != 96 || bounds.Dy() != 96 {
 		t.Fatalf("cover bounds = %v, want 96x96", bounds)
@@ -47,16 +55,16 @@ func TestLoadFileURI(t *testing.T) {
 
 func TestLoadDataURI(t *testing.T) {
 	payload := base64.StdEncoding.EncodeToString(encodePNG(t, 64, 64))
-	cover, ok := load("data:image/png;base64,"+payload, 96)
-	if !ok || cover == nil || cover.Bounds().Dx() != 96 {
-		t.Fatalf("data URI cover = %v (ok=%v)", cover, ok)
+	cover, err := loadTest(t, "data:image/png;base64,"+payload, 96)
+	if err != nil || cover == nil || cover.Bounds().Dx() != 96 {
+		t.Fatalf("data URI cover = %v (err=%v)", cover, err)
 	}
 }
 
 func TestLoadAcceptsAnEmptyDataURIHeader(t *testing.T) {
 	payload := base64.StdEncoding.EncodeToString(encodePNG(t, 32, 32))
-	cover, ok := load("data:;base64,"+payload, 96)
-	if !ok || cover == nil {
+	cover, err := loadTest(t, "data:;base64,"+payload, 96)
+	if err != nil || cover == nil {
 		t.Fatal("a data URI without a MIME type did not load")
 	}
 }
@@ -81,14 +89,15 @@ func TestBrokenArtFallsBack(t *testing.T) {
 		{"broken file", "file://" + broken},
 		{"over the pixel cap", "file://" + oversized},
 		{"unsupported scheme", "ftp://example.invalid/cover.png"},
-		{"deferred http art", "https://example.invalid/cover.png"},
+		{"insecure http", "http://example.invalid/cover.png"},
+		{"remote localhost", "https://localhost/cover.png"},
 		{"empty data", "data:image/png;base64,"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			cover, ok := load(test.uri, 96)
-			if ok || cover != nil {
-				t.Fatalf("load(%q) = %v (ok=%v), want the placeholder", test.uri, cover, ok)
+			cover, err := loadTest(t, test.uri, 96)
+			if err == nil || cover != nil {
+				t.Fatalf("load(%q) = %v (err=%v), want the placeholder", test.uri, cover, err)
 			}
 		})
 	}
@@ -179,14 +188,14 @@ func TestLoaderRejectsAnOversizedLocalFile(t *testing.T) {
 	if err := os.WriteFile(path, bytes.Repeat([]byte{0xff}, maxSourceBytes+1), 0o600); err != nil {
 		t.Fatalf("write huge file: %v", err)
 	}
-	if cover, ok := load("file://"+path, 96); ok || cover != nil {
+	if cover, err := loadTest(t, "file://"+path, 96); err == nil || cover != nil {
 		t.Fatal("an oversized local file produced a cover")
 	}
 }
 
 func TestDataURIEncodedLengthIsRejectedBeforeDecoding(t *testing.T) {
 	payload := strings.Repeat("A", maxEncodedDataBytes+1)
-	if cover, ok := load("data:image/png;base64,"+payload, 96); ok || cover != nil {
+	if cover, err := loadTest(t, "data:image/png;base64,"+payload, 96); err == nil || cover != nil {
 		t.Fatal("an oversized encoded data URI produced a cover")
 	}
 }
@@ -197,8 +206,8 @@ func TestLoadRejectsFIFOQuickly(t *testing.T) {
 		t.Skipf("mkfifo: %v", err)
 	}
 	started := time.Now()
-	cover, ok := load("file://"+path, 96)
-	if ok || cover != nil {
+	cover, err := loadTest(t, "file://"+path, 96)
+	if err == nil || cover != nil {
 		t.Fatal("a FIFO produced a cover")
 	}
 	if elapsed := time.Since(started); elapsed > time.Second {
@@ -216,12 +225,31 @@ func writeCover(t *testing.T, dir, name string, fill color.NRGBA) string {
 }
 
 func TestLoaderRequestCoalescesRapidCalls(t *testing.T) {
-	dir := t.TempDir()
-	uriA := writeCover(t, dir, "a.png", color.NRGBA{R: 0xff, A: 0xff})
-	uriB := writeCover(t, dir, "b.png", color.NRGBA{G: 0xff, A: 0xff})
-	uriC := writeCover(t, dir, "c.png", color.NRGBA{B: 0xff, A: 0xff})
+	uriA := "https://example.com/a.jpg"
+	uriB := "https://example.com/b.jpg"
+	uriC := "https://example.com/c.jpg"
+	coverA := encodeSolidPNG(t, color.NRGBA{R: 0xff, A: 0xff})
+	coverC := encodeSolidPNG(t, color.NRGBA{B: 0xff, A: 0xff})
+	startedA := make(chan struct{})
+	releaseA := make(chan struct{})
 
 	loader := NewLoader()
+	loader.fetch = func(ctx context.Context, uri string) ([]byte, error) {
+		switch uri {
+		case uriA:
+			close(startedA)
+			select {
+			case <-releaseA:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			return coverA, nil
+		case uriC:
+			return coverC, nil
+		default:
+			return coverA, nil
+		}
+	}
 	delivered := make(chan string, 4)
 	onDone := func(uri string, cover *image.NRGBA, ok bool) {
 		if ok && cover != nil {
@@ -229,24 +257,30 @@ func TestLoaderRequestCoalescesRapidCalls(t *testing.T) {
 		}
 	}
 
-	// A burst: the first spawns the worker, the second and third overwrite the
-	// single pending slot, so B is dropped and only A then C are delivered.
+	// A burst while A is blocked: B and C overwrite the single pending slot,
+	// and superseding A cancels its context so stale A never delivers.
 	loader.Request(uriA, 96, onDone)
+	select {
+	case <-startedA:
+	case <-time.After(time.Second):
+		t.Fatal("first fetch did not start")
+	}
 	loader.Request(uriB, 96, onDone)
 	loader.Request(uriC, 96, onDone)
+	close(releaseA)
 
-	var got []string
-	deadline := time.After(2 * time.Second)
-	for len(got) < 2 {
-		select {
-		case uri := <-delivered:
-			got = append(got, uri)
-		case <-deadline:
-			t.Fatalf("delivered = %v, want [%s %s]", got, uriA, uriC)
+	select {
+	case uri := <-delivered:
+		if uri != uriC {
+			t.Fatalf("delivered %q, want only %q", uri, uriC)
 		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no coalesced delivery")
 	}
-	if got[0] != uriA || got[1] != uriC {
-		t.Fatalf("delivered = %v, want [%s %s] (the pending slot must keep only the last call)", got, uriA, uriC)
+	select {
+	case uri := <-delivered:
+		t.Fatalf("unexpected extra delivery %q (superseded requests must be suppressed)", uri)
+	case <-time.After(100 * time.Millisecond):
 	}
 }
 

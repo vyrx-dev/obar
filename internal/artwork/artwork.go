@@ -1,14 +1,15 @@
 // Package artwork turns an MPRIS mpris:artUrl into one square album cover for
-// the media card. It accepts local file:// paths and data: URIs, decodes with
-// the standard library, crops the centre square and scales it to the requested
-// thumbnail size. One cover is cached per URL and size, so an open card, a
-// paused player and a reopened track cost no work. Remote http(s) art is
-// deliberately deferred: linking the TLS/HTTP stack costs about 4.9 MB of binary
-// for a thumbnail that most players on this host publish as a local temp file.
+// the media card and opill. It accepts local file:// paths, data: URIs and
+// secure public HTTPS artwork (including legacy Spotify image URLs rewritten
+// to the public CDN), decodes JPEG/PNG/GIF/WebP with the standard library and
+// golang.org/x/image/webp, centre-crops and scales to the requested thumbnail
+// size. One successful thumbnail is cached per loader; remote failure
+// cooldowns are bounded and expiry is checked only on later requests.
 package artwork
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"image"
@@ -16,181 +17,554 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"net"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"golang.org/x/image/draw"
+	_ "golang.org/x/image/webp"
 )
 
 const (
 	// ThumbnailSize is the default logical edge of the cover in the card.
 	ThumbnailSize = 96
-	// A source image is capped at 2 MB and 16 megapixels, so a hostile or
-	// accidental huge file cannot exhaust memory before it is scaled.
-	maxSourceBytes  = 2 << 20
-	maxSourcePixels = 16 << 20
+	// A source image is capped at 2 MiB and 16 megapixels locally; remote
+	// HTTPS sources use a tighter 4 megapixel and 4096 px dimension cap.
+	maxSourceBytes     = 2 << 20
+	maxSourcePixels    = 16 << 20
+	maxRemotePixels    = 4 << 20
+	maxRemoteDimension = 4096
+	maxThumbnailSize   = 512
+	maxFailureEntries  = 4
 	// A base64 data URI never needs more encoded bytes than this for a source
 	// under maxSourceBytes; the length is checked before decoding.
 	maxEncodedDataBytes = (maxSourceBytes+2)/3*4 + 4
 )
 
 var (
-	errUnsupported = errors.New("artwork: unsupported URI")
-	errTooLarge    = errors.New("artwork: image over the size cap")
+	errUnsupported  = errors.New("artwork: unsupported URI")
+	errTooLarge     = errors.New("artwork: image over the size cap")
+	errInvalidImage = errors.New("artwork: invalid image")
 )
 
-// Loader caches one cover. Release drops the cache when the card closes or the
-// track changes. Request is the asynchronous, coalesced form the card uses: one
-// worker and one pending slot, so a rapid track change never spawns one
-// goroutine per URL.
-type Loader struct {
-	mu         sync.Mutex
-	key        string
-	image      *image.NRGBA
-	ok         bool
-	generation uint64
-	// pending is the one in-flight request waiting behind the running worker;
-	// a newer Request overwrites it.
-	pending *artRequest
-	// running is true while the single worker goroutine is alive.
-	running bool
+type cacheKey struct {
+	uri  string
+	size int
 }
 
-// artRequest is one Request queued behind the running worker.
+type cacheEntry struct {
+	key   cacheKey
+	image *image.NRGBA
+}
+
+type failureEntry struct {
+	key     cacheKey
+	retryAt time.Time
+}
+
 type artRequest struct {
-	uri        string
-	size       int
+	key        cacheKey
+	original   string
 	generation uint64
-	onDone     func(uri string, cover *image.NRGBA, ok bool)
+	onDone     func(string, *image.NRGBA, bool)
+}
+
+// Loader caches one successful thumbnail and up to four remote HTTPS failure
+// cooldowns. Request is asynchronous and coalesced: one worker and one
+// pending slot, and a superseding request cancels the active fetch instead of
+// spawning a goroutine per URL.
+type Loader struct {
+	mu                 sync.Mutex
+	cache              *cacheEntry
+	failures           []failureEntry
+	networkCooldownEnd time.Time
+	generation         uint64
+	active             *artRequest
+	activeCancel       context.CancelFunc
+	pending            *artRequest
+	running            bool
+	fetch              func(context.Context, string) ([]byte, error)
+	now                func() time.Time
 }
 
 func NewLoader() *Loader { return &Loader{} }
 
-// Release drops the cached cover and invalidates any load still in flight, so
-// it cannot repopulate the slot afterwards.
+func (l *Loader) clock() time.Time {
+	if l != nil && l.now != nil {
+		return l.now()
+	}
+	return time.Now()
+}
+
+func (l *Loader) fetcher() func(context.Context, string) ([]byte, error) {
+	if l != nil && l.fetch != nil {
+		return l.fetch
+	}
+	return fetchHTTPS
+}
+
+func normalizeSize(size int) int {
+	if size <= 0 {
+		return ThumbnailSize
+	}
+	if size > maxThumbnailSize {
+		return maxThumbnailSize
+	}
+	return size
+}
+
+// Release cancels active and pending work and discards every retained cache
+// entry, failure cooldown and source reference.
 func (l *Loader) Release() {
 	l.mu.Lock()
 	l.generation++
-	l.key, l.image, l.ok = "", nil, false
+	if l.activeCancel != nil {
+		l.activeCancel()
+		l.activeCancel = nil
+	}
+	l.active = nil
+	l.pending = nil
+	l.cache = nil
+	l.failures = nil
+	l.networkCooldownEnd = time.Time{}
+	l.mu.Unlock()
+}
+
+// Cancel invalidates active and pending requests immediately while preserving
+// completed cache entries.
+func (l *Loader) Cancel() {
+	l.mu.Lock()
+	l.generation++
+	if l.activeCancel != nil {
+		l.activeCancel()
+		l.activeCancel = nil
+	}
+	l.active = nil
 	l.pending = nil
 	l.mu.Unlock()
 }
 
+func (l *Loader) pruneFailuresLocked(now time.Time) {
+	keep := l.failures[:0]
+	for _, entry := range l.failures {
+		if entry.retryAt.After(now) {
+			keep = append(keep, entry)
+		}
+	}
+	for i := len(keep); i < len(l.failures); i++ {
+		l.failures[i] = failureEntry{}
+	}
+	l.failures = keep
+}
+
+func (l *Loader) failureForLocked(key cacheKey) (time.Time, bool) {
+	for i := range l.failures {
+		if l.failures[i].key == key {
+			return l.failures[i].retryAt, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func (l *Loader) addFailureLocked(key cacheKey, retryAt, now time.Time) {
+	l.pruneFailuresLocked(now)
+	for i := range l.failures {
+		if l.failures[i].key == key {
+			l.failures[i].retryAt = retryAt
+			return
+		}
+	}
+	if len(l.failures) >= maxFailureEntries {
+		copy(l.failures, l.failures[len(l.failures)-maxFailureEntries+1:])
+		l.failures[len(l.failures)-1] = failureEntry{key: key, retryAt: retryAt}
+		return
+	}
+	l.failures = append(l.failures, failureEntry{key: key, retryAt: retryAt})
+}
+
+func (l *Loader) removeFailureLocked(key cacheKey) {
+	keep := l.failures[:0]
+	for _, entry := range l.failures {
+		if entry.key != key {
+			keep = append(keep, entry)
+		}
+	}
+	for i := len(keep); i < len(l.failures); i++ {
+		l.failures[i] = failureEntry{}
+	}
+	l.failures = keep
+}
+
+// RetryAt returns the failure cooldown deadline for a matching normalized key
+// (or 0 when eligible). Expired entries are not retained and no timer is
+// created.
+func (l *Loader) RetryAt(uri string, size int) time.Time {
+	normalized, ok := NormalizeURI(uri)
+	if !ok {
+		return time.Time{}
+	}
+	key := cacheKey{uri: normalized, size: normalizeSize(size)}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.clock()
+	l.pruneFailuresLocked(now)
+	var deadline time.Time
+	if retryAt, found := l.failureForLocked(key); found && retryAt.After(now) {
+		deadline = retryAt
+	}
+	if isRemoteURI(normalized) && l.networkCooldownEnd.After(now) && l.networkCooldownEnd.After(deadline) {
+		deadline = l.networkCooldownEnd
+	}
+	return deadline
+}
+
 // Request loads a square thumbnail asynchronously and calls onDone with the
-// result once it is ready. At most one worker goroutine and one pending request
-// exist at a time: a burst of Requests overwrites the pending slot instead of
-// spawning a goroutine per URL, so the last URL wins and the dropped ones never
-// fire their callback. Release clears the pending slot and invalidates the
-// running load.
+// caller's original URI. Invalid or empty URIs cancel obsolete work and
+// deliver a fallback synchronously. Cache hits also complete synchronously.
 func (l *Loader) Request(uri string, size int, onDone func(uri string, cover *image.NRGBA, ok bool)) {
-	if strings.TrimSpace(uri) == "" {
+	size = normalizeSize(size)
+	normalized, ok := NormalizeURI(uri)
+	if !ok {
+		l.mu.Lock()
+		l.generation++
+		if l.activeCancel != nil {
+			l.activeCancel()
+			l.activeCancel = nil
+		}
+		l.active = nil
+		l.pending = nil
+		l.mu.Unlock()
 		if onDone != nil {
 			onDone(uri, nil, false)
 		}
 		return
 	}
-	if size <= 0 {
-		size = ThumbnailSize
-	}
-	key := uri + "@" + strconv.Itoa(size)
+	key := cacheKey{uri: normalized, size: size}
+	now := l.clock()
 
 	l.mu.Lock()
-	if l.key == key {
-		cover, ok := l.image, l.ok
+	if l.cache != nil && l.cache.key == key {
+		cover := l.cache.image
+		if l.active != nil || l.pending != nil {
+			l.generation++
+			if l.activeCancel != nil {
+				l.activeCancel()
+				l.activeCancel = nil
+			}
+			l.active = nil
+			l.pending = nil
+		}
 		l.mu.Unlock()
 		if onDone != nil {
-			onDone(uri, cover, ok)
+			onDone(uri, cover, true)
 		}
+		return
+	}
+	l.pruneFailuresLocked(now)
+	if isRemoteURI(normalized) {
+		if retryAt, found := l.failureForLocked(key); found && now.Before(retryAt) {
+			l.mu.Unlock()
+			if onDone != nil {
+				onDone(uri, nil, false)
+			}
+			return
+		}
+		if l.networkCooldownEnd.After(now) {
+			l.mu.Unlock()
+			if onDone != nil {
+				onDone(uri, nil, false)
+			}
+			return
+		}
+	}
+	if l.active != nil && l.active.key == key {
+		l.generation++
+		l.active.generation = l.generation
+		l.active.original = uri
+		l.active.onDone = onDone
+		l.mu.Unlock()
+		return
+	}
+	if l.pending != nil && l.pending.key == key {
+		l.generation++
+		l.pending.generation = l.generation
+		l.pending.original = uri
+		l.pending.onDone = onDone
+		l.mu.Unlock()
 		return
 	}
 	l.generation++
 	generation := l.generation
+	if l.activeCancel != nil {
+		l.activeCancel()
+		l.activeCancel = nil
+	}
+	l.active = nil
+	request := &artRequest{
+		key:        key,
+		original:   uri,
+		generation: generation,
+		onDone:     onDone,
+	}
 	if l.running {
-		l.pending = &artRequest{uri: uri, size: size, generation: generation, onDone: onDone}
+		l.pending = request
 		l.mu.Unlock()
 		return
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	l.active = request
+	l.activeCancel = cancel
 	l.running = true
 	l.mu.Unlock()
 
-	go l.runWorker(uri, size, generation, onDone)
+	go l.runWorker(ctx, request)
 }
 
-// runWorker decodes one request then drains the pending slot, one at a time,
-// until nothing is waiting. It stores a result only while its generation is
-// still current, so a Release or a newer Request cannot be overwritten by a
-// stale decode.
-func (l *Loader) runWorker(uri string, size int, generation uint64, onDone func(uri string, cover *image.NRGBA, ok bool)) {
+func (l *Loader) runWorker(ctx context.Context, req *artRequest) {
 	for {
-		key := uri + "@" + strconv.Itoa(size)
-		thumbnail, ok := load(uri, size)
+		cover, err := l.loadWithContext(ctx, req.key.uri, req.key.size)
+		now := l.clock()
 
 		l.mu.Lock()
-		if l.generation == generation {
-			l.key, l.image, l.ok = key, thumbnail, ok
+		current := l.active == req && req.generation == l.generation
+		deliverURI := ""
+		var deliver func(string, *image.NRGBA, bool)
+		deliverCover := cover
+		deliverOK := false
+		if current {
+			if err == nil && cover != nil {
+				if l.cache == nil {
+					l.cache = &cacheEntry{key: req.key, image: cover}
+				} else {
+					l.cache.key = req.key
+					l.cache.image = cover
+				}
+				l.removeFailureLocked(req.key)
+				deliverURI = req.original
+				deliver = req.onDone
+				deliverOK = true
+			} else {
+				if err == nil {
+					err = errInvalidImage
+				}
+				if isRemoteURI(req.key.uri) && !isCancellation(err, ctx) {
+					if cooldown, network := classifyArtFailure(err); cooldown > 0 {
+						l.addFailureLocked(req.key, now.Add(cooldown), now)
+						if network {
+							until := now.Add(networkCooldown)
+							if until.After(l.networkCooldownEnd) {
+								l.networkCooldownEnd = until
+							}
+						}
+					}
+				}
+				deliverURI = req.original
+				deliver = req.onDone
+				deliverOK = false
+				deliverCover = nil
+			}
 		}
-		pending := l.pending
+		next := l.pending
 		l.pending = nil
-		if pending == nil {
+		var nextCtx context.Context
+		if next != nil {
+			var cancel context.CancelFunc
+			nextCtx, cancel = context.WithCancel(context.Background())
+			l.active = next
+			l.activeCancel = cancel
+		} else {
+			l.active = nil
+			l.activeCancel = nil
 			l.running = false
 		}
 		l.mu.Unlock()
 
-		if onDone != nil {
-			onDone(uri, thumbnail, ok)
+		if current && deliver != nil {
+			deliver(deliverURI, deliverCover, deliverOK)
 		}
-
-		if pending == nil {
+		if next == nil {
 			return
 		}
-		uri, size, generation, onDone = pending.uri, pending.size, pending.generation, pending.onDone
+		ctx = nextCtx
+		req = next
 	}
 }
 
-func load(uri string, size int) (*image.NRGBA, bool) {
-	data, err := read(uri)
-	if err != nil || len(data) == 0 {
-		return nil, false
+func isCancellation(err error, ctx context.Context) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled)
+}
+
+func classifyArtFailure(err error) (time.Duration, bool) {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return 0, false
+	}
+	if errors.Is(err, errTooLarge) || errors.Is(err, errInvalidImage) ||
+		errors.Is(err, errInvalidResponse) || errors.Is(err, errUnsupported) ||
+		errors.Is(err, errBlockedDestination) {
+		return 5 * time.Minute, false
+	}
+	var status *httpStatusError
+	if errors.As(err, &status) {
+		switch {
+		case status.code == 429:
+			if status.retryAfter > 0 {
+				return status.retryAfter, false
+			}
+			return 60 * time.Second, false
+		case status.code >= 500 && status.code <= 599:
+			return 30 * time.Second, false
+		default:
+			return 5 * time.Minute, false
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return 30 * time.Second, true
+	}
+	if errors.Is(err, errNetworkFailure) {
+		return 30 * time.Second, true
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return 30 * time.Second, true
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return 30 * time.Second, true
+	}
+	if errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) ||
+		errors.Is(err, syscall.ENETDOWN) || errors.Is(err, syscall.EHOSTDOWN) ||
+		errors.Is(err, syscall.ECONNREFUSED) {
+		return 30 * time.Second, true
+	}
+	// Unknown fetch failures still cool down briefly; cancellation handled
+	// separately and content/decode errors are wrapped above.
+	return 30 * time.Second, false
+}
+
+func (l *Loader) loadWithContext(ctx context.Context, normalized string, size int) (*image.NRGBA, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var data []byte
+	var err error
+	remote := isRemoteURI(normalized)
+	if remote {
+		data, err = l.fetcher()(ctx, normalized)
+	} else {
+		data, err = read(ctx, normalized)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return decodeThumbnail(ctx, data, size, remote)
+}
+
+func load(ctx context.Context, uri string, size int) (*image.NRGBA, error) {
+	normalized, ok := NormalizeURI(uri)
+	if !ok {
+		return nil, errUnsupported
+	}
+	size = normalizeSize(size)
+	var data []byte
+	var err error
+	remote := isRemoteURI(normalized)
+	if remote {
+		data, err = fetchHTTPS(ctx, normalized)
+	} else {
+		data, err = read(ctx, normalized)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return decodeThumbnail(ctx, data, size, remote)
+}
+
+// decodeThumbnail validates encoded bytes and dimensions before decoding,
+// crops/scales to size×size, and retains only the output thumbnail. The
+// optional remote flag applies the tighter remote pixel and dimension limits.
+func decodeThumbnail(ctx context.Context, data []byte, size int, remote ...bool) (*image.NRGBA, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(data) == 0 {
+		return nil, errInvalidImage
+	}
+	if len(data) > maxSourceBytes {
+		return nil, errTooLarge
 	}
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || config.Width <= 0 || config.Height <= 0 {
-		return nil, false
+		return nil, errInvalidImage
 	}
-	if int64(config.Width)*int64(config.Height) > maxSourcePixels {
-		return nil, false
+	remoteLimits := len(remote) > 0 && remote[0]
+	maxPixels := maxSourcePixels
+	if remoteLimits {
+		maxPixels = maxRemotePixels
+		if config.Width > maxRemoteDimension || config.Height > maxRemoteDimension {
+			return nil, errTooLarge
+		}
 	}
-	source, _, err := image.Decode(bytes.NewReader(data))
+	if config.Width > maxPixels/config.Height {
+		return nil, errTooLarge
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	decoded, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, false
+		return nil, errInvalidImage
 	}
-	return thumbnail(source, size), true
+	bounds := decoded.Bounds()
+	if bounds.Dx() != config.Width || bounds.Dy() != config.Height {
+		return nil, errInvalidImage
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return thumbnail(decoded, normalizeSize(size)), nil
 }
 
-// read returns the raw bytes behind uri. Local files and data URIs are read
-// directly; anything else, including an http(s) URL, is unsupported in v1.
-func read(uri string) ([]byte, error) {
-	lower := strings.ToLower(uri)
-	switch {
-	case strings.HasPrefix(lower, "data:"):
-		return readDataURI(uri)
-	case strings.HasPrefix(lower, "file:"):
-		return readFileURI(uri)
-	default:
+func read(ctx context.Context, uri string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	normalized, ok := NormalizeURI(uri)
+	if !ok || isRemoteURI(normalized) {
 		return nil, errUnsupported
 	}
+	var data []byte
+	var err error
+	if len(normalized) >= 5 && normalized[:5] == "data:" {
+		data, err = readDataURI(normalized)
+	} else {
+		data, err = readFileURI(ctx, normalized)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
-func readFileURI(uri string) ([]byte, error) {
+func readFileURI(ctx context.Context, uri string) ([]byte, error) {
 	parsed, err := url.Parse(uri)
 	if err != nil {
 		return nil, err
 	}
 	if parsed.Host != "" && parsed.Host != "localhost" {
 		return nil, errUnsupported
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	// O_NONBLOCK keeps the open from blocking on a FIFO or device; O_CLOEXEC
 	// keeps the descriptor from leaking to any child. The regular-file check
@@ -217,13 +591,13 @@ func readFileURI(uri string) ([]byte, error) {
 }
 
 func readDataURI(uri string) ([]byte, error) {
-	comma := strings.Index(uri, ",")
+	comma := strings.IndexByte(uri, ',')
 	if comma < 0 {
 		return nil, errUnsupported
 	}
 	header := uri[len("data:"):comma]
 	payload := uri[comma+1:]
-	if strings.HasSuffix(strings.ToLower(header), ";base64") {
+	if len(header) >= len(";base64") && strings.EqualFold(header[len(header)-len(";base64"):], ";base64") {
 		if len(payload) > maxEncodedDataBytes {
 			return nil, errTooLarge
 		}

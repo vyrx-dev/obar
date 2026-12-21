@@ -2,7 +2,6 @@ package main
 
 import (
 	"image"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -14,11 +13,6 @@ import (
 	"github.com/vyrx-dev/obar/internal/mpris"
 	"github.com/vyrx-dev/obar/internal/theme"
 )
-
-// maxArtURILength bounds the URI before any lowercasing, parsing, copying or
-// cache-key construction. It covers the artwork loader's 2 MiB source cap even
-// as a base64 data URI.
-const maxArtURILength = 3 << 20
 
 type mediaArtKey struct {
 	trackGeneration uint64
@@ -48,6 +42,8 @@ type mediaArtCoordinator struct {
 	requesting        bool
 	loaded            bool
 	failed            bool
+	retryAt           time.Time
+	current           *island.Artwork
 	closed            bool
 	result            *mediaArtResult
 	wake              chan struct{}
@@ -64,34 +60,19 @@ func newMediaArtCoordinator(scale int32) *mediaArtCoordinator {
 	}
 }
 
-// validArtURI bounds and validates a local file:// or data: artwork URI before
-// requesting any loader work or constructing cache keys.
-func validArtURI(uri string) bool {
-	if uri == "" || len(uri) > maxArtURILength {
-		return false
-	}
-	if len(uri) >= 5 && strings.EqualFold(uri[:5], "data:") {
-		return true
-	}
-	if len(uri) < 7 || !strings.EqualFold(uri[:7], "file://") {
-		return false
-	}
-	parsed, err := url.Parse(uri)
-	if err != nil {
-		return false
-	}
-	return parsed.Host == "" || strings.EqualFold(parsed.Host, "localhost")
+func isRemoteArtwork(uri string) bool {
+	return strings.HasPrefix(uri, "https://")
 }
 
-// Sync reconciles the selected track's artwork key with effective visibility.
-// It returns true when the key changed and the main loop should clear the
-// island cover immediately. A paused track resting on the clock never starts a
-// decode; an already prepared current-track cover is retained across pause,
-// collapse and temporary OSD/workspace coverage.
-func (c *mediaArtCoordinator) Sync(trackGeneration uint64, uri string, visible bool) (clear bool) {
-	// Bound the URI before constructing or storing the cache key so an oversized
-	// MPRIS art URL can never be retained in coordinator state.
-	if len(uri) > maxArtURILength {
+// Sync reconciles the selected track's normalized artwork key with effective
+// visibility. It returns true when the rendered key changed and the main loop
+// should clear the island cover immediately; a prepared same-album cover is
+// republished for the new track generation. A paused track resting on the
+// clock never starts a decode; an already prepared current-track cover is
+// retained across pause, collapse and temporary OSD/workspace coverage.
+func (c *mediaArtCoordinator) Sync(trackGeneration uint64, rawURI string, visible bool) (clear bool) {
+	uri, valid := artwork.NormalizeURI(rawURI)
+	if !valid {
 		uri = ""
 	}
 	key := mediaArtKey{trackGeneration: trackGeneration, uri: uri, scale: c.scale}
@@ -101,20 +82,88 @@ func (c *mediaArtCoordinator) Sync(trackGeneration uint64, uri string, visible b
 		return false
 	}
 	if !c.hasKey || c.key != key {
+		oldKey := c.key
+		oldHasKey := c.hasKey
+		sameRemote := oldHasKey && oldKey.scale == key.scale &&
+			oldKey.uri == key.uri && key.uri != "" && isRemoteArtwork(key.uri)
+		if sameRemote && c.loaded && c.current != nil {
+			// Same album artwork on a new track generation: reuse the prepared
+			// cover without touching the loader cache or starting a fetch.
+			c.key = key
+			c.hasKey = true
+			c.requestGeneration++
+			c.requesting = false
+			c.loaded = true
+			c.failed = false
+			c.retryAt = time.Time{}
+			c.result = &mediaArtResult{
+				requestGeneration: c.requestGeneration,
+				trackGeneration:   key.trackGeneration,
+				key:               key,
+				artwork:           c.current,
+				ok:                true,
+			}
+			wake := c.wake
+			c.mu.Unlock()
+			select {
+			case wake <- struct{}{}:
+			default:
+			}
+			return true
+		}
+		if sameRemote && c.requesting {
+			// Rebind the in-flight same-URL fetch to the new track generation
+			// instead of cancelling and starting a second network request.
+			c.key = key
+			c.hasKey = true
+			c.requestGeneration++
+			c.requesting = false
+			c.loaded = false
+			c.failed = false
+			c.retryAt = time.Time{}
+			c.result = nil
+			c.current = nil
+			generation := c.requestGeneration
+			c.mu.Unlock()
+			c.beginVisible(key, generation)
+			return true
+		}
+		if !isRemoteArtwork(uri) {
+			// Local and data sources release so a reused local temp path is
+			// reread on a track change; clearing also cancels obsolete work.
+			c.loader.Release()
+		}
 		c.key = key
 		c.hasKey = true
 		c.requestGeneration++
 		c.requesting = false
 		c.loaded = false
 		c.failed = false
+		c.retryAt = time.Time{}
 		c.result = nil
+		c.current = nil
 		generation := c.requestGeneration
-		c.loader.Release()
 		c.mu.Unlock()
-		if visible {
+		if isRemoteArtwork(uri) {
+			if visible {
+				c.beginVisible(key, generation)
+			} else {
+				// Hidden view: cancel the superseded fetch but keep completed
+				// cache entries for a later return to the same album.
+				c.loader.Cancel()
+			}
+		} else if visible {
 			c.beginVisible(key, generation)
 		}
 		return true
+	}
+	// Same key: a remote failure becomes eligible again once its bounded
+	// cooldown deadline passes. No retry timers are created.
+	if c.failed && !c.retryAt.IsZero() && !time.Now().Before(c.retryAt) {
+		c.failed = false
+		c.loaded = false
+		c.requesting = false
+		c.retryAt = time.Time{}
 	}
 	failed := c.failed
 	requesting := c.requesting
@@ -129,15 +178,32 @@ func (c *mediaArtCoordinator) Sync(trackGeneration uint64, uri string, visible b
 }
 
 func (c *mediaArtCoordinator) beginVisible(key mediaArtKey, requestGeneration uint64) {
-	if !validArtURI(key.uri) {
+	if key.uri == "" {
 		c.mu.Lock()
 		if !c.closed && c.requestGeneration == requestGeneration {
 			c.requesting = false
 			c.loaded = true
 			c.failed = true
+			c.retryAt = time.Time{}
+			c.current = nil
 		}
 		c.mu.Unlock()
 		return
+	}
+	size := int(theme.IslandMediaArtSize) * int(c.scale)
+	if isRemoteArtwork(key.uri) {
+		if deadline := c.loader.RetryAt(key.uri, size); !deadline.IsZero() {
+			c.mu.Lock()
+			if !c.closed && c.requestGeneration == requestGeneration {
+				c.requesting = false
+				c.loaded = true
+				c.failed = true
+				c.retryAt = deadline
+				c.current = nil
+			}
+			c.mu.Unlock()
+			return
+		}
 	}
 	c.mu.Lock()
 	if c.closed || c.requestGeneration != requestGeneration || c.requesting || c.loaded || c.failed {
@@ -146,7 +212,6 @@ func (c *mediaArtCoordinator) beginVisible(key mediaArtKey, requestGeneration ui
 	}
 	c.requesting = true
 	c.mu.Unlock()
-	size := int(theme.IslandMediaArtSize) * int(c.scale)
 	c.loader.Request(key.uri, size, func(uri string, cover *image.NRGBA, ok bool) {
 		var prepared *island.Artwork
 		if ok && cover != nil {
@@ -184,8 +249,9 @@ func (c *mediaArtCoordinator) publishResult(requestGeneration uint64, key mediaA
 func (c *mediaArtCoordinator) Wake() <-chan struct{} { return c.wake }
 
 // Accept consumes the latest prepared result only when its request and track
-// generations still match. On acceptance it releases the loader's temporary
-// cached source so only the immutable cover views remain.
+// generations still match. The shared loader keeps its one-entry positive
+// cache (same-album reuse) and bounded remote failure cooldown; the immutable
+// prepared island views are retained here.
 func (c *mediaArtCoordinator) Accept(trackGeneration uint64) (art *island.Artwork, accepted, ok bool) {
 	c.mu.Lock()
 	if c.closed || c.result == nil {
@@ -208,10 +274,18 @@ func (c *mediaArtCoordinator) Accept(trackGeneration uint64) (art *island.Artwor
 	c.loaded = true
 	if result.ok && result.artwork != nil {
 		c.failed = false
+		c.retryAt = time.Time{}
+		c.current = result.artwork
 	} else {
 		c.failed = true
+		c.current = nil
+		if isRemoteArtwork(result.key.uri) {
+			size := int(theme.IslandMediaArtSize) * int(c.scale)
+			c.retryAt = c.loader.RetryAt(result.key.uri, size)
+		} else {
+			c.retryAt = time.Time{}
+		}
 	}
-	c.loader.Release()
 	c.mu.Unlock()
 	return result.artwork, true, result.ok && result.artwork != nil
 }
@@ -227,6 +301,8 @@ func (c *mediaArtCoordinator) Reset() {
 	c.requesting = false
 	c.loaded = false
 	c.failed = false
+	c.retryAt = time.Time{}
+	c.current = nil
 	c.result = nil
 	c.mu.Unlock()
 	c.loader.Release()
@@ -243,6 +319,8 @@ func (c *mediaArtCoordinator) Close() {
 	c.requesting = false
 	c.loaded = false
 	c.failed = false
+	c.retryAt = time.Time{}
+	c.current = nil
 	c.result = nil
 	c.mu.Unlock()
 	c.loader.Release()

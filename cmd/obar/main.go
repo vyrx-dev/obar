@@ -3350,14 +3350,17 @@ func main() {
 	}
 	// requestMediaArt loads the current cover once per URL, off the dispatch
 	// path. A failed or missing cover leaves the placeholder and is not retried
-	// until the track or the card changes.
+	// until the track or the card changes. Remote requests keep the shared
+	// loader's positive cache and let Request supersede stale in-flight work;
+	// only an empty URL or card teardown releases the cache so local reused
+	// temp files reload on the next track.
 	requestMediaArt := func(track mpris.NowPlaying, scale int32) {
 		if track.ArtURL == mediaArtURL {
 			return
 		}
 		mediaArt, mediaArtURL = nil, track.ArtURL
-		artLoader.Release()
 		if track.ArtURL == "" {
+			artLoader.Release()
 			return
 		}
 		url := track.ArtURL
