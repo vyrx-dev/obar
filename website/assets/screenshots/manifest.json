@@ -1,0 +1,369 @@
+{
+  "wallpaper_version": "alpine-dusk-v1",
+  "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+  "capture_scale": 2,
+  "images": [
+    {
+      "file": "bar-center.png",
+      "logical_width": 288,
+      "logical_height": 64,
+      "physical_width": 576,
+      "physical_height": 128,
+      "capture_scale": 2,
+      "fixture": "bar-detail-center",
+      "crop_origin": [
+        212,
+        0
+      ],
+      "annotations": [],
+      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "wallpaper_version": "alpine-dusk-v1",
+      "sha256": "2a0a4fae12ba9af4f660a0f460a4d7d4dbe5cf0547b054051a65154327caa13d"
+    },
+    {
+      "file": "bar-left.png",
+      "logical_width": 288,
+      "logical_height": 64,
+      "physical_width": 576,
+      "physical_height": 128,
+      "capture_scale": 2,
+      "fixture": "bar-detail-left",
+      "crop_origin": [
+        0,
+        0
+      ],
+      "annotations": [],
+      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "wallpaper_version": "alpine-dusk-v1",
+      "sha256": "9c843e3ca73747895171a0745ee207e5705a7d1fffafbb8759d327e82afd00cd"
+    },
+    {
+      "file": "bar-right.png",
+      "logical_width": 288,
+      "logical_height": 64,
+      "physical_width": 576,
+      "physical_height": 128,
+      "capture_scale": 2,
+      "fixture": "bar-detail-right",
+      "crop_origin": [
+        424,
+        0
+      ],
+      "annotations": [],
+      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "wallpaper_version": "alpine-dusk-v1",
+      "sha256": "a3fee2e06d6b918ad2cff3d917fb5277cb5334a368dc34c5243b10d4d1c6382a"
+    },
+    {
+      "file": "bar.png",
+      "logical_width": 712,
+      "logical_height": 64,
+      "physical_width": 1424,
+      "physical_height": 128,
+      "capture_scale": 2,
+      "fixture": "bar-anatomy",
+      "crop_origin": [
+        0,
+        0
+      ],
+      "annotations": [
+        {
+          "id": "workspaces",
+          "label": "Workspaces",
+          "x": 0.0449,
+          "y": 0.2188
+        },
+        {
+          "id": "media",
+          "label": "Media",
+          "x": 0.5,
+          "y": 0.2188
+        },
+        {
+          "id": "system",
+          "label": "System",
+          "x": 0.9003,
+          "y": 0.2188
+        }
+      ],
+      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "wallpaper_version": "alpine-dusk-v1",
+      "sha256": "94128f92077d735d20d53da7c11296606322fa34df4d6ba014aa712a194a8fc0"
+    },
+    {
+      "file": "hero-battery-mobile.png",
+      "logical_width": 288,
+      "logical_height": 214,
+      "physical_width": 576,
+      "physical_height": 428,
+      "capture_scale": 2,
+      "fixture": "hero-battery-mobile",
+      "crop_origin": [
+        312,
+        0
+      ],
+      "annotations": [],
+      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "wallpaper_version": "alpine-dusk-v1",
+      "sha256": "7c11ccde3f76a20bb4ad1f74cc8025a8e2adefdbea6259e454be9ec5a4440982"
+    },
+    {
+      "file": "hero-battery.png",
+      "logical_width": 712,
+      "logical_height": 214,
+      "physical_width": 1424,
+      "physical_height": 428,
+      "capture_scale": 2,
+      "fixture": "hero-battery",
+      "crop_origin": [
+        0,
+        0
+      ],
+      "annotations": [],
+      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "wallpaper_version": "alpine-dusk-v1",
+      "sha256": "b7ef77405cc7002dc2a6b5c82b0ddabf466a005e14242c7be85534176c038ac4"
+    },
+    {
+      "file": "menu-battery.png",
+      "logical_width": 312,
+      "logical_height": 214,
+      "physical_width": 624,
+      "physical_height": 428,
+      "capture_scale": 2,
+      "fixture": "menu-battery",
+      "crop_origin": [
+        360,
+        0
+      ],
+      "annotations": [
+        {
+          "id": "charge",
+          "label": "Charge",
+          "x": 0.7244,
+          "y": 0.243
+        },
+        {
+          "id": "power-mode",
+          "label": "Power mode",
+          "x": 0.5,
+          "y": 0.5327
+        },
+        {
+          "id": "charge-limit",
+          "label": "Charge limit",
+          "x": 0.5,
+          "y": 0.8037
+        }
+      ],
+      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "wallpaper_version": "alpine-dusk-v1",
+      "sha256": "7a676bdbf334a45e8f2f7d9cf6644ad4b33f8e9a7772de452a92f17b9fcc2969"
+    },
+    {
+      "file": "menu-layout.png",
+      "logical_width": 492,
+      "logical_height": 457,
+      "physical_width": 984,
+      "physical_height": 914,
+      "capture_scale": 2,
+      "fixture": "menu-layout",
+      "crop_origin": [
+        300,
+        0
+      ],
+      "annotations": [
+        {
+          "id": "left",
+          "label": "Left",
+          "x": 0.1992,
+          "y": 0.1094
+        },
+        {
+          "id": "center",
+          "label": "Center",
+          "x": 0.5,
+          "y": 0.1094
+        },
+        {
+          "id": "right",
+          "label": "Right",
+          "x": 0.8008,
+          "y": 0.1094
+        }
+      ],
+      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "wallpaper_version": "alpine-dusk-v1",
+      "sha256": "36554e887d5563c9b04473869b93ec0c459270a040ff745b4591722e944daf83"
+    },
+    {
+      "file": "menu-media.png",
+      "logical_width": 492,
+      "logical_height": 244,
+      "physical_width": 984,
+      "physical_height": 488,
+      "capture_scale": 2,
+      "fixture": "menu-media",
+      "crop_origin": [
+        300,
+        0
+      ],
+      "annotations": [],
+      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "wallpaper_version": "alpine-dusk-v1",
+      "sha256": "72d79f3bd62cf8987afc3b4c43802cf16e105bd7abf15d019582ccb29403abf1"
+    },
+    {
+      "file": "menu-volume.png",
+      "logical_width": 472,
+      "logical_height": 288,
+      "physical_width": 944,
+      "physical_height": 576,
+      "capture_scale": 2,
+      "fixture": "menu-volume",
+      "crop_origin": [
+        310,
+        0
+      ],
+      "annotations": [
+        {
+          "id": "output",
+          "label": "Output",
+          "x": 0.2856,
+          "y": 0.2778
+        },
+        {
+          "id": "input",
+          "label": "Input",
+          "x": 0.7144,
+          "y": 0.2778
+        },
+        {
+          "id": "applications",
+          "label": "Applications",
+          "x": 0.5,
+          "y": 0.5174
+        }
+      ],
+      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "wallpaper_version": "alpine-dusk-v1",
+      "sha256": "e0c9d907bdb4c09cd926c594873efc2e6fa67b0656c1a19cd38a668f8ee39b76"
+    },
+    {
+      "file": "menu-wifi.png",
+      "logical_width": 492,
+      "logical_height": 334,
+      "physical_width": 984,
+      "physical_height": 668,
+      "capture_scale": 2,
+      "fixture": "menu-wifi",
+      "crop_origin": [
+        300,
+        0
+      ],
+      "annotations": [],
+      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "wallpaper_version": "alpine-dusk-v1",
+      "sha256": "d7bc66db1df8b768fabbc86d08161fdbf938d609f1b3154a76a402c00e97d3d7"
+    },
+    {
+      "file": "notification-strip.png",
+      "logical_width": 372,
+      "logical_height": 206,
+      "physical_width": 744,
+      "physical_height": 412,
+      "capture_scale": 2,
+      "fixture": "notification-strip",
+      "crop_origin": [
+        320,
+        0
+      ],
+      "annotations": [],
+      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "wallpaper_version": "alpine-dusk-v1",
+      "sha256": "ec21218cc80ab7a35187429dc0e4f2df89e219199f35e90d7d24c51dff4f72b5"
+    },
+    {
+      "file": "osd-states.png",
+      "logical_width": 288,
+      "logical_height": 350,
+      "physical_width": 576,
+      "physical_height": 700,
+      "capture_scale": 2,
+      "fixture": "osd-states",
+      "crop_origin": [
+        340,
+        0
+      ],
+      "annotations": [
+        {
+          "id": "volume-60",
+          "label": "Volume 60%",
+          "x": 0.9167,
+          "y": 0.2029
+        },
+        {
+          "id": "brightness-60",
+          "label": "Brightness 60%",
+          "x": 0.9167,
+          "y": 0.3714
+        },
+        {
+          "id": "muted-volume-60",
+          "label": "Muted volume 60%",
+          "x": 0.9167,
+          "y": 0.54
+        },
+        {
+          "id": "volume-0",
+          "label": "Volume 0%",
+          "x": 0.9167,
+          "y": 0.7086
+        },
+        {
+          "id": "amplified-volume-200",
+          "label": "Amplified volume 200%",
+          "x": 0.9167,
+          "y": 0.8771
+        }
+      ],
+      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "wallpaper_version": "alpine-dusk-v1",
+      "sha256": "b77a2c48d04773473cb4cd07a6a0732256de5308c6b6f778d2c48e1d2e47db8e"
+    },
+    {
+      "file": "pill-expanded.png",
+      "logical_width": 376,
+      "logical_height": 134,
+      "physical_width": 752,
+      "physical_height": 268,
+      "capture_scale": 2,
+      "fixture": "pill-expanded",
+      "crop_origin": [
+        300,
+        0
+      ],
+      "annotations": [],
+      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "wallpaper_version": "alpine-dusk-v1",
+      "sha256": "7f74d3865ec39db7bbbbbc4c4ae6d53897576518cc7b1e979916ed94928be6b8"
+    },
+    {
+      "file": "pill-media.png",
+      "logical_width": 288,
+      "logical_height": 50,
+      "physical_width": 576,
+      "physical_height": 100,
+      "capture_scale": 2,
+      "fixture": "pill-media",
+      "crop_origin": [
+        360,
+        0
+      ],
+      "annotations": [],
+      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "wallpaper_version": "alpine-dusk-v1",
+      "sha256": "ea0f23f05780505b15a3177b187268d1be0ccc2497d716f3a3fa343287c69a66"
+    }
+  ]
+}

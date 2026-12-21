@@ -276,6 +276,9 @@ type Bar struct {
 	// surface around while the bar is gone.
 	dragPreviews       map[theme.BarPosition]previewSurface
 	previewFailureOnce sync.Once
+	// drawNow optionally pins the clock and transition sample time for
+	// deterministic offscreen captures; nil keeps the live wall clock.
+	drawNow func() time.Time
 }
 
 // previewSurface is the part of a drag preview the bar drives. It keeps the
@@ -1255,7 +1258,15 @@ func (d *moduleDraw) mediaLabel(leftBound, rightBound, reserved int32) (string, 
 // drawClock renders the plain HH:MM clock. The timer lives on the
 // desktop-facing progress line instead of shifting the clock or its hit box.
 func (d *moduleDraw) drawClock(canvas *render.Canvas, rightLimit int32) (int32, int32) {
-	return modules.DrawClock(canvas, d.bar.faces, d.scale, rightLimit)
+	return modules.DrawClockAt(canvas, d.bar.faces, d.scale, rightLimit, d.bar.now())
+}
+
+// now returns the draw-time clock sample, or the live wall clock in production.
+func (b *Bar) now() time.Time {
+	if b.drawNow != nil {
+		return b.drawNow()
+	}
+	return time.Now()
 }
 
 func (d *moduleDraw) storeBox(id ModuleID, left, right int32) {
@@ -1503,7 +1514,7 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	d.workspaceStyle = b.WorkspaceStyle()
 	settled := true
 	if enabled[ModuleWorkspaces] {
-		d.workspaceCells, settled = b.workspaceTransition.Advance(d.state.workspaces, d.workspaceStyle, time.Now())
+		d.workspaceCells, settled = b.workspaceTransition.Advance(d.state.workspaces, d.workspaceStyle, b.now())
 	} else {
 		b.workspaceTransition.Reset()
 	}
