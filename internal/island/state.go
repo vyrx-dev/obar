@@ -168,6 +168,8 @@ type RecordingState struct {
 	Active     bool
 	PID        int
 	StartTicks uint64
+	StartBoot  time.Duration
+	StartKnown bool
 }
 
 // State is the deterministic priority state machine. Every mutator takes an
@@ -376,7 +378,15 @@ func (s *State) SetWorkspaces(workspaces []Workspace, now time.Time) bool {
 	s.Workspaces = append(s.Workspaces[:0], workspaces...)
 
 	selectedIndex := selectedWorkspaceIndex(workspaces)
-	if selectedIndex >= 0 {
+	if selectedIndex < 0 {
+		// Losing selection clears any active pulse and seeds the next valid
+		// baseline silently instead of pulsing spuriously.
+		s.workspaceActive = false
+		s.workspaceUntil = time.Time{}
+		s.workspaceSeen = false
+		s.focusedWorkspaceID = 0
+		s.focusedWorkspaceLabel = ""
+	} else {
 		focused := workspaces[selectedIndex]
 		if !s.workspaceSeen {
 			s.workspaceSeen = true

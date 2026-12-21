@@ -492,8 +492,8 @@ func targetFrame(mode Mode, now time.Time) Frame {
 func TestDrawHitTestingRecordingDotAndExpandedControls(t *testing.T) {
 	now := testBase
 	clockTarget := targetPillForPanel(ModeClock, PanelNone, 4, true, 0)
-	if clockTarget.w != 94 || clockTarget.h != 28 {
-		t.Fatalf("recording clock target = %.0fx%.0f, want 94x28", clockTarget.w, clockTarget.h)
+	if clockTarget.w != 76 || clockTarget.h != 28 {
+		t.Fatalf("recording clock target = %.0fx%.0f, want 76x28", clockTarget.w, clockTarget.h)
 	}
 	for _, scale := range []int32{1, 2} {
 		faces := testFaces(t, scale)
@@ -645,14 +645,18 @@ func TestCompactRecordingDotClickIdentityReplacementAndNoExtraTimer(t *testing.T
 	cx := hits.Recording.X + hits.Recording.Width/2
 	cy := hits.Recording.Y + hits.Recording.Height/2
 	island.onPress(cx, cy, wl.BtnLeft, 1)
-	if len(calls) != 1 || calls[0] != (stopCall{77, 999}) {
-		t.Fatalf("dot press calls = %+v, want one targeted request", calls)
+	if len(calls) != 0 {
+		t.Fatalf("dot press stopped before release: %+v", calls)
 	}
 	if island.Panel() != PanelNone {
 		t.Fatalf("dot press expanded panel %v", island.Panel())
 	}
 	island.onRelease(cx, cy, wl.BtnLeft, 1)
+	if len(calls) != 1 || calls[0] != (stopCall{77, 999}) {
+		t.Fatalf("dot release calls = %+v, want one targeted request", calls)
+	}
 	island.onCancel(1)
+	island.onRelease(cx, cy, wl.BtnLeft, 1)
 	if len(calls) != 1 {
 		t.Fatalf("release/cancel repeated dot stop: %+v", calls)
 	}
@@ -663,6 +667,7 @@ func TestCompactRecordingDotClickIdentityReplacementAndNoExtraTimer(t *testing.T
 		t.Fatal("replacement identity did not report a change")
 	}
 	island.onPress(cx, cy, wl.BtnLeft, 2)
+	island.onRelease(cx, cy, wl.BtnLeft, 2)
 	if len(calls) != 1 {
 		t.Fatalf("stale painted identity dispatched: %+v", calls)
 	}
@@ -674,6 +679,7 @@ func TestCompactRecordingDotClickIdentityReplacementAndNoExtraTimer(t *testing.T
 		t.Fatalf("repainted hit identity = %+v", hits)
 	}
 	island.onPress(hits.Recording.X+hits.Recording.Width/2, hits.Recording.Y+hits.Recording.Height/2, wl.BtnLeft, 3)
+	island.onRelease(hits.Recording.X+hits.Recording.Width/2, hits.Recording.Y+hits.Recording.Height/2, wl.BtnLeft, 3)
 	if len(calls) != 2 || calls[1] != (stopCall{88, 1000}) {
 		t.Fatalf("replacement dot press calls = %+v", calls)
 	}
@@ -690,6 +696,7 @@ func TestCompactRecordingDotClickIdentityReplacementAndNoExtraTimer(t *testing.T
 		t.Fatal("unknown identity hid the recording dot")
 	}
 	island.onPress(hits.Recording.X+hits.Recording.Width/2, hits.Recording.Y+hits.Recording.Height/2, wl.BtnLeft, 4)
+	island.onRelease(hits.Recording.X+hits.Recording.Width/2, hits.Recording.Y+hits.Recording.Height/2, wl.BtnLeft, 4)
 	if len(calls) != 2 {
 		t.Fatalf("unknown identity dispatched stop: %+v", calls)
 	}

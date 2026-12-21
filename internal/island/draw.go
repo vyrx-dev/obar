@@ -117,36 +117,46 @@ func containsPoint(rect wl.InputRect, x, y int32) bool {
 
 // Frame is the immutable input to Draw. Geometry values are logical pixels.
 type Frame struct {
-	Mode                 Mode
-	Panel                PanelKind
-	Now                  time.Time
-	Recording            bool
-	OSD                  OSDLevel
-	Workspaces           []Workspace
-	WorkspaceDots        [maxCompactWorkspaces]WorkspaceDot
-	WorkspaceDotCount    int
-	WorkspaceSelected    int
-	Media                MediaInfo
-	Artwork              *Artwork
-	PreparedMediaText    bool
-	PreparedClockText    string
-	PreparedCompactTitle string
-	PreparedCardTitle    string
-	PreparedCardSubtitle string
-	PreparedElapsedText  string
-	PreparedTotalText    string
-	PreparedTitleEmpty   bool
-	EQElapsed            time.Duration
-	RecordingPID         int
-	RecordingStartTicks  uint64
-	MediaPosition        time.Duration
-	MediaPosKnown        bool
-	MediaScrubbing       bool
-	Hover                HitTarget
-	PillW                float64
-	PillH                float64
-	PillRadius           float64
-	Wallpaper            wallpaperFrame
+	Mode                        Mode
+	Panel                       PanelKind
+	Now                         time.Time
+	Recording                   bool
+	OSD                         OSDLevel
+	Workspaces                  []Workspace
+	WorkspaceDots               [maxCompactWorkspaces]WorkspaceDot
+	WorkspaceDotCount           int
+	WorkspaceSelected           int
+	Media                       MediaInfo
+	Artwork                     *Artwork
+	PreparedMediaText           bool
+	PreparedClockText           string
+	RecordingElapsed            time.Duration
+	RecordingElapsedKnown       bool
+	PreparedRecordingElapsed    string
+	PreparedRecordingElapsedBuf [20]byte
+	PreparedRecordingElapsedLen uint8
+	PreparedWorkspaceIndex      string
+	PreparedOSDText             string
+	PreparedDateText            string
+	WorkspaceWindow             WorkspaceWindowInfo
+	PreparedCompactTitle        string
+	PreparedCompactTruncated    bool
+	PreparedCardTitle           string
+	PreparedCardSubtitle        string
+	PreparedElapsedText         string
+	PreparedTotalText           string
+	PreparedTitleEmpty          bool
+	EQElapsed                   time.Duration
+	RecordingPID                int
+	RecordingStartTicks         uint64
+	MediaPosition               time.Duration
+	MediaPosKnown               bool
+	MediaScrubbing              bool
+	Hover                       HitTarget
+	PillW                       float64
+	PillH                       float64
+	PillRadius                  float64
+	Wallpaper                   wallpaperFrame
 }
 
 // Glyph constants keep the icon strings allocation-free in the hot draw loop.
@@ -168,8 +178,6 @@ var (
 )
 
 const (
-	compactPadX = 12.0
-
 	expandedPadX         = 20.0
 	expandedTopInset     = 10.0
 	expandedTopRowHeight = 22.0
@@ -231,22 +239,6 @@ func metricsFor(frame Frame, width, scale int32) pillMetrics {
 	}
 }
 
-func compactContentRight(m pillMetrics) float64 {
-	return m.pillX + m.pillW - compactPadX
-}
-
-// compactPrimaryMetrics derives the compact content width once: the full shell
-// width minus the trailing recording dot slot while recording.
-func compactPrimaryMetrics(m pillMetrics, recording bool) pillMetrics {
-	if recording {
-		m.pillW -= float64(theme.IslandCompactRecordingSlot)
-		if m.pillW < 0 {
-			m.pillW = 0
-		}
-	}
-	return m
-}
-
 // Draw paints one floating-pill island frame into an ARGB8888 buffer and
 // returns its exact hit rectangles. A cold standalone call uses a stack text
 // cache; warmed callers can supply a caller-owned cache via drawWithCache.
@@ -262,7 +254,7 @@ func drawWithCache(pixels []byte, width, height, stride, scale int32, frame Fram
 		scale = 1
 	}
 	if frame.PillW <= 0 || frame.PillH <= 0 {
-		target := targetPillForPanel(frame.Mode, effectivePanel(frame), len(frame.Workspaces), frame.Recording, 0)
+		target := frameTargetPill(frame, 0)
 		frame.PillW, frame.PillH, frame.PillRadius = target.w, target.h, target.r
 	}
 	if !frame.PreparedMediaText {
@@ -293,23 +285,25 @@ func drawWithCache(pixels []byte, width, height, stride, scale int32, frame Fram
 		return hits
 	}
 	if frame.Mode != ModeExpanded {
-		primaryM := compactPrimaryMetrics(m, frame.Recording)
-		if frame.Recording {
-			contentWidth := int32(math.Round(primaryM.pillW * float64(scale)))
-			if contentWidth < 0 {
-				contentWidth = 0
+		layout := compactLayoutForMetrics(frame.Mode, m, frameCompactStatus(frame))
+		primaryM := m
+		primaryM.pillW = layout.primaryWidth
+		if layout.recording {
+			primaryWidth := physicalPill.Width - int32(layout.clearance)*scale
+			if primaryWidth < 0 {
+				primaryWidth = 0
 			}
-			canvas.SetClip(physicalPill.X, physicalPill.Y, contentWidth, physicalPill.Height)
+			canvas.SetClip(physicalPill.X, physicalPill.Y, primaryWidth, physicalPill.Height)
 		}
 		switch frame.Mode {
 		case ModeWorkspace:
-			drawCompactWorkspaces(canvas, faces, scale, primaryM, frame)
+			drawCompactWorkspaces(canvas, faces, scale, m, physicalPill, frame)
 		case ModeMedia:
 			drawCompactMedia(canvas, faces, scale, primaryM, frame)
 		case ModeOSD:
-			drawCompactOSD(canvas, faces, scale, primaryM, frame)
+			drawCompactOSD(canvas, faces, scale, m, frame)
 		default:
-			drawCompactClock(canvas, faces, scale, primaryM, frame)
+			drawCompactClock(canvas, faces, scale, m, frame)
 		}
 		canvas.ClearClip()
 		canvas.SetClip(physicalPill.X, physicalPill.Y, physicalPill.Width, physicalPill.Height)
@@ -386,7 +380,7 @@ func mediaTimelineTexts(frame Frame) (elapsed, total string) {
 }
 
 func expandedMediaGeometrySettled(frame Frame) bool {
-	target := targetPillForPanel(frame.Mode, effectivePanel(frame), len(frame.Workspaces), frame.Recording, 0)
+	target := frameTargetPill(frame, 0)
 	const epsilon = 0.01
 	return math.Abs(frame.PillW-target.w) < epsilon &&
 		math.Abs(frame.PillH-target.h) < epsilon &&
@@ -423,7 +417,7 @@ func computeHits(m pillMetrics, frame Frame, physicalPill wl.InputRect, width, h
 		}
 		return hits
 	}
-	if frame.Recording {
+	if frame.Recording && frame.Panel == PanelNone {
 		centerX, centerY := compactRecordingCenter(m)
 		half := float64(theme.IslandCompactRecordingHitSize) / 2
 		hits.HasRecording = true
@@ -439,81 +433,435 @@ func computeHits(m pillMetrics, frame Frame, physicalPill wl.InputRect, width, h
 	return hits
 }
 
+func tabularAdvance(faces *render.FaceSet, r rune, cell int32) int32 {
+	if r >= '0' && r <= '9' {
+		return cell
+	}
+	if w := measureRuneBold(faces, r); w > 0 {
+		return w
+	}
+	return 0
+}
+
+func tabularDigitCell(faces *render.FaceSet) int32 {
+	var cell int32
+	for r := rune('0'); r <= '9'; r++ {
+		if w := measureRuneBold(faces, r); w > cell {
+			cell = w
+		}
+	}
+	return cell
+}
+
+func tabularTextWidth(faces *render.FaceSet, text string, cell int32) int32 {
+	var width int32
+	for _, r := range text {
+		width += tabularAdvance(faces, r, cell)
+	}
+	return width
+}
+
+// drawTabularBold paints text with fixed digit columns so changing digits never
+// jitter. It only emits ASCII digit/colon slices and allocates nothing.
+func drawTabularBold(canvas *render.Canvas, faces *render.FaceSet, x, baseline int32, text string, fg color.RGBA, cell int32) int32 {
+	pen := x
+	for index := 0; index < len(text); index++ {
+		b := text[index]
+		var r rune
+		if b < utf8.RuneSelf {
+			r = rune(b)
+		} else {
+			rr, size := utf8.DecodeRuneInString(text[index:])
+			r = rr
+			canvas.DrawStringBold(faces, pen, baseline, text[index:index+size], fg)
+			pen += tabularAdvance(faces, r, cell)
+			index += size - 1
+			continue
+		}
+		canvas.DrawStringBold(faces, pen, baseline, text[index:index+1], fg)
+		pen += tabularAdvance(faces, r, cell)
+	}
+	return pen
+}
+
+func drawTabularBoldRight(canvas *render.Canvas, faces *render.FaceSet, rightX, baseline int32, text string, fg color.RGBA, cell int32) {
+	width := tabularTextWidth(faces, text, cell)
+	drawTabularBold(canvas, faces, rightX-width, baseline, text, fg, cell)
+}
+
+func tabularBytesWidth(faces *render.FaceSet, text []byte, cell int32) int32 {
+	var width int32
+	for _, b := range text {
+		width += tabularAdvance(faces, rune(b), cell)
+	}
+	return width
+}
+
+func drawTabularBoldBytes(canvas *render.Canvas, faces *render.FaceSet, x, baseline int32, text []byte, fg color.RGBA, cell int32) int32 {
+	pen := x
+	for _, b := range text {
+		if b < utf8.RuneSelf {
+			canvas.DrawStringBold(faces, pen, baseline, asciiGlyphStrings[b], fg)
+			pen += tabularAdvance(faces, rune(b), cell)
+		}
+	}
+	return pen
+}
+
+func drawTabularBoldRightBytes(canvas *render.Canvas, faces *render.FaceSet, rightX, baseline int32, text []byte, fg color.RGBA, cell int32) {
+	width := tabularBytesWidth(faces, text, cell)
+	drawTabularBoldBytes(canvas, faces, rightX-width, baseline, text, fg, cell)
+}
+
+func clockBaseline(faces *render.FaceSet, top, height int32) int32 {
+	return centeredBaseline(faces, top, height, "0123456789:")
+}
+
 func drawCompactClock(canvas *render.Canvas, faces *render.FaceSet, scale int32, m pillMetrics, frame Frame) {
 	text := frame.PreparedClockText
 	if text == "" {
 		text = clockText(frame.Now)
 	}
-	width := int32(faces.MeasureStringBold(text))
-	centerX := px(m.pillX+m.pillW/2, scale) - width/2
 	top := px(m.pillY, scale)
 	height := px(m.pillH, scale)
-	baseline := centeredBaseline(faces, top, height, text)
-	canvas.DrawStringBold(faces, centerX, baseline, text, theme.ClockForeground)
-}
-
-func drawCompactWorkspaces(canvas *render.Canvas, faces *render.FaceSet, scale int32, m pillMetrics, frame Frame) {
-	var dots [maxCompactWorkspaces]WorkspaceDot
-	count := frame.WorkspaceDotCount
-	if count > maxCompactWorkspaces {
-		count = maxCompactWorkspaces
-	}
-	selected := frame.WorkspaceSelected
-	if count > 0 {
-		dots = frame.WorkspaceDots
-	} else {
-		window, selectedSlot := workspaceWindow(frame.Workspaces)
-		count = len(window)
-		selected = selectedSlot
-		for i := 0; i < count; i++ {
-			dots[i] = workspaceDotTargetFor(window[i], i == selected)
+	baseline := clockBaseline(faces, top, height)
+	cell := tabularDigitCell(faces)
+	minLeft := px(m.pillX+4, scale)
+	if frame.Recording && frame.RecordingElapsedKnown {
+		primaryRight := px(m.pillX+m.pillW-float64(theme.IslandCompactPrimaryClearance), scale)
+		clockW := tabularTextWidth(faces, text, cell)
+		clockCenter := px(m.pillX+float64(theme.IslandCompactElapsedClockCX), scale)
+		clockLeft := clockCenter - clockW/2
+		if clockLeft >= minLeft && clockLeft+clockW <= primaryRight {
+			drawTabularBold(canvas, faces, clockLeft, baseline, text, theme.ClockForeground, cell)
+			targetWidth := float64(theme.IslandCompactElapsedWidth)
+			elapsedRight := float64(theme.IslandCompactElapsedRight)
+			if frame.RecordingElapsed >= time.Hour {
+				targetWidth = float64(theme.IslandCompactElapsedHourWidth)
+				elapsedRight = float64(theme.IslandCompactElapsedHourRight)
+			}
+			// Omit divider and elapsed cleanly until the widened shell fits.
+			if m.pillW+0.01 >= targetWidth {
+				hasElapsedBytes := frame.PreparedRecordingElapsedLen > 0
+				hasElapsedStr := !hasElapsedBytes && frame.PreparedRecordingElapsed != ""
+				if hasElapsedBytes || hasElapsedStr {
+					divX := px(m.pillX+float64(theme.IslandCompactElapsedDividerX), scale)
+					divY := px(m.pillY+float64(theme.IslandCompactElapsedDividerY), scale)
+					divH := px(m.pillY+float64(theme.IslandCompactElapsedDividerY+theme.IslandCompactElapsedDividerH), scale) - divY
+					divW := scale
+					if divW < 1 {
+						divW = 1
+					}
+					canvas.FillRect(divX, divY, divW, divH, theme.MenuDivider)
+					right := px(m.pillX+elapsedRight, scale)
+					if hasElapsedBytes {
+						drawTabularBoldRightBytes(canvas, faces, right, baseline,
+							frame.PreparedRecordingElapsedBuf[:frame.PreparedRecordingElapsedLen],
+							theme.MenuSecondaryForeground, cell)
+					} else {
+						drawTabularBoldRight(canvas, faces, right, baseline,
+							frame.PreparedRecordingElapsed, theme.MenuSecondaryForeground, cell)
+					}
+				}
+			}
+			return
 		}
-	}
-	if count == 0 {
+		// Narrow morphs (e.g. 58 px entry): keep HH:MM right-aligned to W-22
+		// only when the full string clears the left pill edge cleanly.
+		if left := primaryRight - clockW; left >= minLeft {
+			drawTabularBold(canvas, faces, left, baseline, text, theme.ClockForeground, cell)
+		}
 		return
 	}
-	if selected < 0 || selected >= count {
-		selected = 0
+	if frame.Recording {
+		// Dot-only fallback: keep 76x28 and right-align HH:MM to W-22,
+		// omitting clipped digits on ultra-narrow morph frames.
+		right := px(m.pillX+m.pillW-float64(theme.IslandCompactPrimaryClearance), scale)
+		clockW := tabularTextWidth(faces, text, cell)
+		if left := right - clockW; left >= minLeft {
+			drawTabularBold(canvas, faces, left, baseline, text, theme.ClockForeground, cell)
+		}
+		return
 	}
-	total := 0.0
-	for index := 0; index < count; index++ {
-		total += dots[index].W
-		if index < count-1 {
-			total += wsDotGap
+	width := int32(faces.MeasureStringBold(text))
+	centerX := px(m.pillX+m.pillW/2, scale) - width/2
+	if centerX >= minLeft {
+		canvas.DrawStringBold(faces, centerX, baseline, text, theme.ClockForeground)
+	}
+}
+
+func drawPlainActiveCapsule(canvas *render.Canvas, scale int32, physicalPill wl.InputRect, rowW int32, primaryEnd int32, recording bool, pad int32) {
+	activeW := int32(math.Round(wsActiveWidth * float64(scale)))
+	activeH := int32(math.Round(wsActiveHeight * float64(scale)))
+	if activeW <= 0 || activeH <= 0 {
+		return
+	}
+	X := physicalPill.X
+	padNow := pad
+	left, right := int32(0), int32(0)
+	for {
+		left = X + padNow
+		right = X + rowW - padNow
+		if recording && right > primaryEnd {
+			right = primaryEnd
+		}
+		if right-left >= activeW || padNow == 0 {
+			break
+		}
+		padNow--
+	}
+	inner := right - left
+	if inner <= 0 {
+		return
+	}
+	if activeW > inner {
+		activeW = inner
+	}
+	centerY := physicalPill.Y + physicalPill.Height/2
+	x := left + (inner-activeW)/2
+	y := centerY - activeH/2
+	radius := activeH / 2
+	if radius > activeW/2 {
+		radius = activeW / 2
+	}
+	canvas.FillRoundRect(x, y, activeW, activeH, radius, theme.AccentForeground)
+}
+
+func drawCompactWorkspaces(canvas *render.Canvas, faces *render.FaceSet, scale int32, m pillMetrics, physicalPill wl.InputRect, frame Frame) {
+	info := frame.WorkspaceWindow
+	count := frame.WorkspaceDotCount
+	var dots [maxCompactWorkspaces]WorkspaceDot
+	windowReady := false
+	var window []Workspace
+	if count > 0 && info.Count == count && info.Start >= 0 && info.Start+info.Count <= len(frame.Workspaces) {
+		window = frame.Workspaces[info.Start : info.Start+info.Count]
+		windowReady = true
+	}
+	if count == 0 || info.Count != count {
+		info = workspaceWindowInfoFor(frame.Workspaces)
+		count = info.Count
+		if count == 0 {
+			return
+		}
+		window = frame.Workspaces[info.Start : info.Start+info.Count]
+		windowReady = true
+	}
+	overflow := info.Total > maxCompactWorkspaces
+	if windowReady {
+		// Raw frames and overflow rows use settled targets directly.
+		if frame.WorkspaceDotCount == 0 || overflow {
+			for i := 0; i < count; i++ {
+				dots[i] = workspaceDotTargetForLayout(window[i], i == info.Selected, overflow, true)
+			}
+		} else {
+			dots = frame.WorkspaceDots
+		}
+	} else {
+		dots = frame.WorkspaceDots
+	}
+
+	// Physical row interior derived from the actual painted pill rectangle.
+	pillX := physicalPill.X
+	pillW := physicalPill.Width
+	rowW := pillW
+	if frame.Recording {
+		rowW -= int32(10) * scale
+	}
+	if rowW < 0 {
+		rowW = 0
+	}
+	primaryEnd := pillX + pillW
+	if frame.Recording {
+		primaryEnd = pillX + maxInt32(pillW-int32(theme.IslandCompactPrimaryClearance)*scale, 0)
+	}
+	pad := int32(math.Round(wsPadX * float64(scale)))
+	if pad < 0 {
+		pad = 0
+	}
+
+	// Capacity is computed in scaled integer units, never from interpolated
+	// float widths.
+	activeW := int32(math.Round(wsActiveWidth * float64(scale)))
+	dotW := int32(math.Round(wsInactiveDiameter * float64(scale)))
+	gap := int32(math.Round(wsDotGap * float64(scale)))
+	if overflow {
+		activeW = int32(math.Round(wsOverflowActiveW * float64(scale)))
+		dotW = int32(math.Round(wsInactiveDiameter * float64(scale)))
+		gap = int32(math.Round(wsOverflowGap * float64(scale)))
+	}
+	if info.Selected < 0 {
+		activeW = dotW
+	}
+	padNow := pad
+	innerFor := func(p int32) (int32, int32, int32) {
+		left := pillX + p
+		right := pillX + rowW - p
+		if frame.Recording && right > primaryEnd {
+			right = primaryEnd
+		}
+		inner := right - left
+		if inner < 0 {
+			inner = 0
+		}
+		return left, right, inner
+	}
+	left, right, inner := innerFor(padNow)
+	if overflow && info.Selected >= 0 && inner < activeW {
+		// Narrow entry: keep the plain 14x6 active capsule alone until the
+		// 34 px numbered capsule fits.
+		drawPlainActiveCapsule(canvas, scale, physicalPill, rowW, primaryEnd, frame.Recording, pad)
+		return
+	}
+	if inner < activeW {
+		// Pathological widths: reduce horizontal padding before shrinking the
+		// active mark.
+		for padNow > 0 && inner < activeW {
+			padNow--
+			left, right, inner = innerFor(padNow)
+		}
+		if activeW > inner {
+			activeW = inner
+		}
+		if activeW <= 0 || inner <= 0 {
+			return
 		}
 	}
-	left := m.pillX + compactPadX
-	right := compactContentRight(m)
-	available := right - left
+
+	capacity := 1
+	if activeW > 0 {
+		if extra := (inner - activeW) / (dotW + gap); extra > 0 {
+			capacity += int(extra)
+		}
+	}
+	if capacity > count {
+		capacity = count
+	}
+	if capacity < 1 {
+		capacity = 1
+	}
+
 	first, last := 0, count
-	for last-first > 1 && total > available {
-		leftDistance := selected - first
-		rightDistance := (last - 1) - selected
+	anchor := info.Selected
+	if anchor < 0 || anchor >= count {
+		anchor = first
+	}
+	for last-first > capacity {
+		leftDistance := anchor - first
+		rightDistance := (last - 1) - anchor
 		if rightDistance >= leftDistance {
 			last--
-			total -= dots[last].W + wsDotGap
 		} else {
-			total -= dots[first].W + wsDotGap
 			first++
 		}
 	}
-	start := left
-	if available > total {
-		start = left + (available-total)/2
+	// If animation became constrained mid-morph, snap the visible row to its
+	// settled targets before fitting.
+	if windowReady && frame.WorkspaceDotCount != 0 && capacity < count {
+		for i := 0; i < count; i++ {
+			dots[i] = workspaceDotTargetForLayout(window[i], i == info.Selected, overflow, true)
+		}
 	}
-	centerY := m.pillY + m.pillH/2
-	for index := first; index < last; index++ {
-		dot := dots[index]
-		rect := (floatRect{x: start, y: centerY - dot.H/2, w: dot.W, h: dot.H}).physical(scale)
-		radius := px(dot.H/2, scale)
-		if radius > rect.Height/2 {
-			radius = rect.Height / 2
+
+	leftHidden := overflow && info.Start+first > 0
+	rightHidden := overflow && info.Start+last < info.Total
+	leftMarker := leftHidden && first < last
+	rightMarker := rightHidden && first < last
+	if leftMarker && windowReady {
+		if first == info.Selected || dots[first].Color == theme.WorkspaceUrgentForeground {
+			leftMarker = false
 		}
-		if radius > rect.Width/2 {
-			radius = rect.Width / 2
+	}
+	if rightMarker && windowReady {
+		lastIndex := last - 1
+		if lastIndex == info.Selected || dots[lastIndex].Color == theme.WorkspaceUrgentForeground {
+			rightMarker = false
 		}
-		canvas.FillRoundRect(rect.X, rect.Y, rect.Width, rect.Height, radius, dot.Color)
-		start += dot.W + wsDotGap
+	}
+	if leftMarker && rightMarker && last-first == 1 {
+		leftMarker, rightMarker = false, false
+	}
+
+	// Clip to the actual interior used for layout.
+	canvas.SetClip(left, physicalPill.Y, right-left, physicalPill.Height)
+
+	visibleGaps := last - first - 1
+	totalLogical := 0.0
+	for i := first; i < last; i++ {
+		totalLogical += dots[i].W
+	}
+	if visibleGaps > 0 {
+		gapLogical := wsDotGap
+		if overflow {
+			gapLogical = wsOverflowGap
+		}
+		totalLogical += gapLogical * float64(visibleGaps)
+	}
+	totalPhysical := int32(math.Round(totalLogical * float64(scale)))
+	startPhysical := left + (inner-totalPhysical)/2
+	if startPhysical < left {
+		startPhysical = left
+	}
+	gapLogical := wsDotGap
+	if overflow {
+		gapLogical = wsOverflowGap
+	}
+	centerY := physicalPill.Y + physicalPill.Height/2
+	cumulative := 0.0
+	for i := first; i < last; i++ {
+		dot := dots[i]
+		before := cumulative
+		after := cumulative + dot.W
+		edgeBefore := startPhysical + int32(math.Round(before*float64(scale)))
+		edgeAfter := startPhysical + int32(math.Round(after*float64(scale)))
+		widthPx := edgeAfter - edgeBefore
+		heightPx := int32(math.Round(dot.H * float64(scale)))
+		if widthPx > 0 && heightPx > 0 {
+			y := centerY - heightPx/2
+			replaced := (leftMarker && i == first) || (rightMarker && i == last-1)
+			if replaced {
+				markerW := int32(math.Round(wsOverflowDot * float64(scale)))
+				markerH := markerW
+				if markerW < 1 {
+					markerW = 1
+				}
+				if markerH < 1 {
+					markerH = 1
+				}
+				slotCenterX := edgeBefore + widthPx/2
+				mx := slotCenterX - markerW/2
+				my := centerY - markerH/2
+				radius := markerW / 2
+				if radius > markerH/2 {
+					radius = markerH / 2
+				}
+				canvas.FillRoundRect(mx, my, markerW, markerH, radius, workspaceInactiveDotColor)
+			} else {
+				radius := heightPx / 2
+				if overflow && i == info.Selected {
+					radius = int32(math.Round(theme.IslandWorkspaceOverflowRadius * float64(scale)))
+				}
+				if radius > heightPx/2 {
+					radius = heightPx / 2
+				}
+				if radius > widthPx/2 {
+					radius = widthPx / 2
+				}
+				canvas.FillRoundRect(edgeBefore, y, widthPx, heightPx, radius, dot.Color)
+				if overflow && i == info.Selected && info.SelectedIdx > 0 {
+					label := frame.PreparedWorkspaceIndex
+					if label != "" {
+						maxWidth := int32(theme.IslandCompactMaxElapsedIndexW) * scale
+						if int32(faces.MeasureStringBold(label)) <= maxWidth {
+							baseline := centeredBaseline(faces, y, heightPx, "0123456789")
+							labelWidth := int32(faces.MeasureStringBold(label))
+							textX := edgeBefore + (widthPx-labelWidth)/2
+							canvas.DrawStringBold(faces, textX, baseline, label, theme.AccentOnStrong)
+						}
+					}
+				}
+			}
+		}
+		cumulative = after + gapLogical
 	}
 }
 
@@ -528,19 +876,36 @@ func drawCompactMedia(canvas *render.Canvas, faces *render.FaceSet, scale int32,
 	}
 	if layout.showTitle {
 		title := frame.PreparedCompactTitle
+		truncated := frame.PreparedCompactTruncated
 		titleColor := theme.MediaForeground
 		if frame.PreparedTitleEmpty {
 			titleColor = theme.MenuDimForeground
 		} else if frame.Media.Paused {
 			titleColor = theme.MenuSecondaryForeground
 		}
-		if title != "" {
-			width := int32(faces.MeasureStringBold(title))
+		if title != "" || truncated {
+			titleW := int32(faces.MeasureStringBold(title))
+			var ellipsisW int32
+			if truncated {
+				ellipsisW = int32(faces.MeasureStringBold("…"))
+			}
+			totalW := titleW + ellipsisW
 			centerX := px(layout.title.x+layout.title.w/2, scale)
 			top := px(layout.title.y, scale)
 			height := px(layout.title.h, scale)
-			baseline := centeredBaseline(faces, top, height, title)
-			canvas.DrawStringBold(faces, centerX-width/2, baseline, title, titleColor)
+			sample := title
+			if sample == "" {
+				sample = "…"
+			}
+			baseline := centeredBaseline(faces, top, height, sample)
+			x := centerX - totalW/2
+			if title != "" {
+				canvas.DrawStringBold(faces, x, baseline, title, titleColor)
+				x += titleW
+			}
+			if truncated {
+				canvas.DrawStringBold(faces, x, baseline, "…", titleColor)
+			}
 		}
 	}
 	if layout.showEQ {
@@ -612,27 +977,17 @@ func drawCompactOSD(canvas *render.Canvas, faces *render.FaceSet, scale int32, m
 	level := frame.OSD.clamped()
 	fillColor, foreground := osdPalette(level)
 	trackHeight := theme.OSDTrackHeight * scale
-	trackX := m.pillX + float64(theme.OSDTrackLeftInset)
-	contentRight := compactContentRight(m)
-	trackWidth := math.Min(float64(theme.OSDTrackWidth), contentRight-trackX-46)
-	if trackWidth < 16 {
-		trackWidth = math.Max(contentRight-trackX-46, 0)
+	label := frame.PreparedOSDText
+	if label == "" {
+		label = formatPercent(level.Percent)
 	}
-	trackY := px(m.pillY+m.pillH/2, scale) - trackHeight/2
-	trackXPixel := px(trackX, scale)
-	trackWidthPixel := px(trackWidth, scale)
-	canvas.FillRoundRect(trackXPixel, trackY, trackWidthPixel, trackHeight, trackHeight/2, theme.OSDTrackBackground)
-	percent := level.Percent
-	if percent < 0 {
-		percent = 0
-	} else if percent > 100 {
-		percent = 100
+	textWidth := int32(faces.MeasureStringBold(label))
+	rightInset := float64(theme.IslandCompactRecordingInset)
+	if frame.Recording {
+		rightInset = float64(theme.IslandCompactPrimaryClearance)
 	}
-	fillWidth := int32(math.Round(float64(trackWidthPixel) * float64(percent) / 100))
-	if fillWidth > 0 {
-		canvas.FillRoundRectCorners(trackXPixel, trackY, fillWidth, trackHeight,
-			trackHeight/2, 0, 0, trackHeight/2, fillColor)
-	}
+	contentRight := m.pillX + m.pillW - rightInset
+	contentRightPixel := px(contentRight, scale)
 
 	glyph := osdBrightnessGlyph
 	if level.Kind == OSDVolume {
@@ -642,20 +997,46 @@ func drawCompactOSD(canvas *render.Canvas, faces *render.FaceSet, scale int32, m
 			glyph = osdVolumeGlyph
 		}
 	}
+	iconLeft := px(m.pillX+float64(theme.OSDTrackInset), scale)
+	iconRight := iconLeft
 	if bounds, ok := faces.IconBounds(glyph.r); ok {
-		iconX := px(m.pillX+float64(theme.OSDTrackInset), scale) - int32(bounds.Min.X)
-		iconY := px(m.pillY+m.pillH/2, scale) - int32(bounds.Min.Y+bounds.Max.Y)/2
-		canvas.DrawStringIcon(faces, iconX, iconY, glyph.s, foreground)
+		iconW := int32(bounds.Dx())
+		if iconLeft+iconW <= contentRightPixel {
+			iconX := iconLeft - int32(bounds.Min.X)
+			iconY := px(m.pillY+m.pillH/2, scale) - int32(bounds.Min.Y+bounds.Max.Y)/2
+			canvas.DrawStringIcon(faces, iconX, iconY, glyph.s, foreground)
+			iconRight = iconLeft + iconW
+		}
 	}
-	label := formatPercent(level.Percent)
-	textWidth := int32(faces.MeasureStringBold(label))
-	textX := px(contentRight, scale) - textWidth
-	minimum := trackXPixel + trackWidthPixel + int32(theme.OSDTrackTextGap)*scale
-	if textX < minimum {
-		textX = minimum
+
+	gapPixel := int32(theme.OSDTrackTextGap) * scale
+	textX := contentRightPixel - textWidth
+	minLabelX := iconRight + gapPixel
+	if textX >= minLabelX {
+		trackXPixel := px(m.pillX+float64(theme.OSDTrackLeftInset), scale)
+		maxTrackWidth := textX - gapPixel - trackXPixel
+		trackWidthPixel := px(float64(theme.OSDTrackWidth), scale)
+		if trackWidthPixel > maxTrackWidth {
+			trackWidthPixel = maxTrackWidth
+		}
+		if minimum := px(16, scale); trackWidthPixel >= minimum {
+			trackY := px(m.pillY+m.pillH/2, scale) - trackHeight/2
+			canvas.FillRoundRect(trackXPixel, trackY, trackWidthPixel, trackHeight, trackHeight/2, theme.OSDTrackBackground)
+			percent := level.Percent
+			if percent < 0 {
+				percent = 0
+			} else if percent > 100 {
+				percent = 100
+			}
+			fillWidth := int32(math.Round(float64(trackWidthPixel) * float64(percent) / 100))
+			if fillWidth > 0 {
+				canvas.FillRoundRectCorners(trackXPixel, trackY, fillWidth, trackHeight,
+					trackHeight/2, 0, 0, trackHeight/2, fillColor)
+			}
+		}
+		baseline := centeredBaseline(faces, px(m.pillY, scale), px(m.pillH, scale), label)
+		canvas.DrawStringBold(faces, textX, baseline, label, foreground)
 	}
-	baseline := centeredBaseline(faces, px(m.pillY, scale), px(m.pillH, scale), label)
-	canvas.DrawStringBold(faces, textX, baseline, label, foreground)
 }
 
 func panelPlaceholderTitle(panel PanelKind) string {
@@ -766,7 +1147,10 @@ func drawDateInfo(canvas *render.Canvas, faces *render.FaceSet, scale int32, lay
 		h: float64(theme.IslandDateInfoTimeHeight),
 	}, timeText, theme.MediaForeground)
 
-	dateText := frame.Now.Weekday().String() + ", " + strconv.Itoa(frame.Now.Day()) + " " + frame.Now.Month().String() + " " + strconv.Itoa(frame.Now.Year())
+	dateText := frame.PreparedDateText
+	if dateText == "" {
+		dateText = frame.Now.Weekday().String() + ", " + strconv.Itoa(frame.Now.Day()) + " " + frame.Now.Month().String() + " " + strconv.Itoa(frame.Now.Year())
+	}
 	dateSet := primaryFaceSet(faces)
 	dateBox := floatRect{
 		x: layout.art.x + float64(theme.IslandDateInfoTimeX-theme.IslandMediaArtX),
@@ -984,18 +1368,17 @@ func px(logical float64, scale int32) int32 {
 }
 
 func clockText(now time.Time) string {
-	var buf [5]byte
-	hour := now.Hour()
-	minute := now.Minute()
-	buf[0] = byte('0' + hour/10)
-	buf[1] = byte('0' + hour%10)
-	buf[2] = ':'
-	buf[3] = byte('0' + minute/10)
-	buf[4] = byte('0' + minute%10)
-	return string(buf[:])
+	index := now.Hour()*60 + now.Minute()
+	if index >= 0 && index < len(clockTextTable) {
+		return clockTextTable[index]
+	}
+	return clockTextTable[0]
 }
 
 func formatPercent(percent int) string {
+	if percent >= 0 && percent < len(percentTextTable) {
+		return percentTextTable[percent]
+	}
 	var buf [8]byte
 	out := strconv.AppendInt(buf[:0], int64(percent), 10)
 	out = append(out, '%')
@@ -1021,21 +1404,21 @@ func measureRuneBold(faces *render.FaceSet, r rune) int32 {
 	return 0
 }
 
-func ellipsizeBold(faces *render.FaceSet, text string, maxWidth int32) string {
+func ellipsizeBoldParts(faces *render.FaceSet, text string, maxWidth int32) (string, bool) {
 	if text == "" || maxWidth <= 0 {
-		return ""
+		return "", false
 	}
 	const ellipsis = "…"
 	ellipsisWidth := int32(faces.MeasureStringBold(ellipsis))
 	if ellipsisWidth > maxWidth {
-		return ""
+		return "", false
 	}
 	total := int32(0)
 	cut := 0
 	for index, r := range text {
 		runeWidth := measureRuneBold(faces, r)
 		if total+runeWidth > maxWidth {
-			return text[:cut] + ellipsis
+			return text[:cut], true
 		}
 		total += runeWidth
 		end := index + utf8.RuneLen(r)
@@ -1043,7 +1426,15 @@ func ellipsizeBold(faces *render.FaceSet, text string, maxWidth int32) string {
 			cut = end
 		}
 	}
-	return text
+	return text, false
+}
+
+func ellipsizeBold(faces *render.FaceSet, text string, maxWidth int32) string {
+	prefix, truncated := ellipsizeBoldParts(faces, text, maxWidth)
+	if truncated {
+		return prefix + "…"
+	}
+	return prefix
 }
 
 // ellipsizeFace truncates text rune-safely using the exact face set that will

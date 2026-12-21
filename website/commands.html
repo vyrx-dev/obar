@@ -270,7 +270,7 @@ opill --recording stop</code></pre>
         </tbody>
       </table>
     </div>
-    <p>Set <code>OBAR_RECORD_CMD</code> to override the recording module's click action, the compact pill dot's targeted stop and <code>opill --recording stop</code> with a custom command. Without it, they use the native stop helper for <code>gpu-screen-recorder</code>, <code>wf-recorder</code> and <code>wl-screenrec</code>; the compact dot targets only the displayed recorder instance after identity revalidation, while the bar click and <code>--recording stop</code> stop matching owned recorders globally.</p>
+    <p>Set <code>OBAR_RECORD_CMD</code> to override the recording module's click action, the compact pill dot's targeted stop and <code>opill --recording stop</code> with a custom command. Without it, they use the native stop helper for <code>gpu-screen-recorder</code>, <code>wf-recorder</code> and <code>wl-screenrec</code>; the compact dot targets only the displayed recorder instance after identity revalidation and requires a matching release inside the unchanged dot after a settled press, while the bar click and <code>--recording stop</code> stop matching owned recorders globally.</p>
 
     <h3 id="developer-benchmarks">Developer benchmarking</h3>
     <p>These two <code>opill</code> flags drive synthetic morph cycles in a standalone benchmark run. They are real runtime flags, not shipped features, and cannot be combined with one-shot commands.</p>

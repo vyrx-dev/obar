@@ -3,21 +3,95 @@ package system
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
-// RecordingInfo carries the raw /proc identity of one detected recorder.
+// RecordingInfo carries the identity and boot-relative start time of one
+// detected recorder. StartKnown is false when the start timestamp could not be
+// parsed or converted safely; the recording indicator still stays active.
 type RecordingInfo struct {
 	PID        int
 	StartTicks uint64
+	StartBoot  time.Duration
+	StartKnown bool
 }
 
 // ErrRecordingIdentityUnavailable reports that a targeted stop was requested
 // without a usable, validated recorder identity.
 var ErrRecordingIdentityUnavailable = errors.New("recording identity unavailable")
+
+const maxClockTicksPerSecond uint64 = 1 << 20
+
+var (
+	ticksCacheMu sync.Mutex
+	ticksLoaded  bool
+	ticksValue   int64
+	ticksOK      bool
+	// auxvReader is a package-private seam for hermetic tests; production
+	// reads the ELF auxiliary vector once and caches AT_CLKTCK.
+	auxvReader = unix.Auxv
+)
+
+// clockTicksPerSecond lazily reads AT_CLKTCK from the ELF auxiliary vector and
+// caches the validated result. Unknown or invalid tick rates fail closed.
+func clockTicksPerSecond() (int64, bool) {
+	ticksCacheMu.Lock()
+	defer ticksCacheMu.Unlock()
+	if ticksLoaded {
+		return ticksValue, ticksOK
+	}
+	ticksLoaded = true
+	vec, err := auxvReader()
+	if err != nil {
+		return 0, false
+	}
+	for _, pair := range vec {
+		if pair[0] != uintptr(unix.AT_CLKTCK) {
+			continue
+		}
+		value := uint64(pair[1])
+		if value == 0 || value > maxClockTicksPerSecond {
+			return 0, false
+		}
+		ticksValue, ticksOK = int64(value), true
+		return ticksValue, ticksOK
+	}
+	return 0, false
+}
+
+// resetClockTicksCache is used by tests that swap auxvReader.
+func resetClockTicksCache() {
+	ticksCacheMu.Lock()
+	ticksLoaded, ticksValue, ticksOK = false, 0, false
+	ticksCacheMu.Unlock()
+}
+
+// recordingStartBoot converts /proc/<pid>/stat starttime ticks since boot into
+// a boot-relative duration with overflow and tick-rate bounds checks.
+func recordingStartBoot(startTicks uint64, ticksPerSecond int64) (time.Duration, bool) {
+	if ticksPerSecond <= 0 || uint64(ticksPerSecond) > maxClockTicksPerSecond {
+		return 0, false
+	}
+	ticks := uint64(ticksPerSecond)
+	seconds := startTicks / ticks
+	remainder := startTicks % ticks
+	maxSeconds := uint64(math.MaxInt64-1_000_000_000) / uint64(time.Second)
+	if seconds > maxSeconds {
+		return 0, false
+	}
+	nanos := remainder * 1_000_000_000 / ticks
+	if nanos >= 1_000_000_000 {
+		nanos = 999_999_999
+	}
+	return time.Duration(seconds)*time.Second + time.Duration(nanos), true
+}
 
 // inspectRecorder reads one matched recorder's /proc/<pid>/stat start time.
 func (c *Client) inspectRecorder(root, pidText string) RecordingInfo {
@@ -39,6 +113,16 @@ func (c *Client) inspectRecorder(root, pidText string) RecordingInfo {
 		return info
 	}
 	info.StartTicks = proc.startTime
+	ticks, ok := clockTicksPerSecond()
+	if !ok {
+		return info
+	}
+	startBoot, ok := recordingStartBoot(proc.startTime, ticks)
+	if !ok {
+		return info
+	}
+	info.StartBoot = startBoot
+	info.StartKnown = true
 	return info
 }
 

@@ -158,9 +158,14 @@ func TestWorkspacePillWidthDynamicAndCompactClock(t *testing.T) {
 		{11, false, 138},
 		{12, false, 138}, // clamped to 11
 		{30, false, 138},
-		{4, true, 86},
-		{11, true, 156},
-		{12, true, 156},
+		{0, true, 58},
+		{1, true, 58},
+		{2, true, 58},
+		{3, true, 68},
+		{4, true, 78},
+		{11, true, 148},
+		{12, true, 148},
+		{30, true, 148},
 	}
 	for _, tc := range cases {
 		if got := WorkspacePillWidthFor(tc.count, tc.recording); got != tc.want {
@@ -178,8 +183,18 @@ func TestWorkspacePillWidthDynamicAndCompactClock(t *testing.T) {
 	}
 	g.SetTarget(ModeClock, 4, true, testBase)
 	g.StepAt(testBase.Add(MorphDuration))
-	if g.W != 94 {
-		t.Fatalf("recording clock pill width = %.1f, want 94", g.W)
+	if g.W != 76 {
+		t.Fatalf("recording dot-only clock pill width = %.1f, want 76", g.W)
+	}
+	g.SetTargetPanelStatus(ModeClock, PanelNone, 4, CompactStatus{Recording: true, ElapsedKnown: true}, testBase.Add(MorphDuration))
+	g.StepAt(testBase.Add(2 * MorphDuration))
+	if g.W != 128 {
+		t.Fatalf("recording elapsed clock pill width = %.1f, want 128", g.W)
+	}
+	g.SetTargetPanelStatus(ModeClock, PanelNone, 4, CompactStatus{Recording: true, ElapsedKnown: true, ElapsedHour: true}, testBase.Add(2*MorphDuration))
+	g.StepAt(testBase.Add(3 * MorphDuration))
+	if g.W != 152 {
+		t.Fatalf("recording hour elapsed clock pill width = %.1f, want 152", g.W)
 	}
 }
 
@@ -251,23 +266,15 @@ func TestWorkspaceDotAnimationMorphsSmoothlyAndSettles(t *testing.T) {
 		t.Fatalf("combined dot width = %.6f, want constant %.6f", dot0.W+dot1.W, wsActiveWidth+wsInactiveDiameter)
 	}
 
-	// Mid-flight retarget back to workspace 1 starts from the current width with zero jump.
-	if !g.SetWorkspaces(first, mid) {
-		t.Fatal("mid-flight retarget did not restart animation")
-	}
-	if math.Abs(g.WorkspaceDots[0].W-dot0.W) > 1e-9 {
-		t.Fatalf("retarget jumped dot0 from %.3f to %.3f", dot0.W, g.WorkspaceDots[0].W)
-	}
-
-	// Settles cleanly at WorkspaceMorphDuration with zero lingering animation.
-	if g.StepAt(mid.Add(WorkspaceMorphDuration)) {
-		t.Fatal("workspace animation did not settle at WorkspaceMorphDuration")
+	// An interrupted focus move snaps immediately to the new targets.
+	if g.SetWorkspaces(first, mid) {
+		t.Fatal("interrupted focus move restarted animation instead of snapping")
 	}
 	if g.Animating() {
-		t.Fatal("settled workspace animation still reports Animating")
+		t.Fatal("interrupted focus move left animation active")
 	}
 	if g.WorkspaceDots[0].W != wsActiveWidth || g.WorkspaceDots[1].W != wsInactiveDiameter {
-		t.Fatalf("settled dot widths = %.2f/%.2f, want 14/4", g.WorkspaceDots[0].W, g.WorkspaceDots[1].W)
+		t.Fatalf("snapped dot widths = %.2f/%.2f, want 14/4", g.WorkspaceDots[0].W, g.WorkspaceDots[1].W)
 	}
 }
 
@@ -446,8 +453,12 @@ func TestWorkspaceWindowCountsSelectionActiveOnlyAndUrgency(t *testing.T) {
 				t.Fatal("hidden snap left animation active")
 			}
 			active := 0
+			wantActiveW := wsActiveWidth
+			if count > maxCompactWorkspaces {
+				wantActiveW = wsOverflowActiveW
+			}
 			for i := 0; i < g.WorkspaceDotCount; i++ {
-				if g.WorkspaceDots[i].W == wsActiveWidth {
+				if g.WorkspaceDots[i].W == wantActiveW {
 					active++
 				}
 			}
@@ -595,10 +606,11 @@ func TestWorkspaceRawDrawFallbackParityAndNarrowMorphTrim(t *testing.T) {
 		PillRadius: CompactPillRadius,
 	}
 	hits := Draw(pixelsRaw, width, height, stride, 1, narrow, faces)
-	// pillX = (320-100)/2 = 110, primary width 82, available 58.
-	// Symmetric trimming leaves indices 3..7 (total 54), recentered start x = 124:
-	// selected index 5 capsule spans x=144..158, centre 151.
-	off := 20*stride + 151*4
+	// pillX = (320-100)/2 = 110, workspace row width 90, interior 66.
+	// Physical capacity trims the farther endpoint on ties, leaving slots
+	// 2..7 (total 64), recentered start x = 123: selected slot 5 capsule spans
+	// x=153..167, centre 160.
+	off := 20*stride + 160*4
 	accent := theme.AccentForeground
 	if pixelsRaw[off] != accent.B || pixelsRaw[off+1] != accent.G || pixelsRaw[off+2] != accent.R {
 		t.Fatalf("selected capsule pixel at narrow morph = BGRA %v, want accent %v", pixelsRaw[off:off+4], accent)
