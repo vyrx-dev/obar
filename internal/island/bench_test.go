@@ -25,6 +25,195 @@ func benchBuffer(scale int32, mode Mode) ([]byte, int32, int32, int32) {
 	return make([]byte, int(stride*height)), width, height, stride
 }
 
+func compactTimerBenchFrame(phase TimerPhase, remaining time.Duration, done, recording bool) Frame {
+	status := CompactStatus{Recording: recording}
+	target := targetPillForPanelStatus(ModeTimer, PanelNone, 0, status, 0)
+	frame := Frame{
+		Mode:       ModeTimer,
+		Now:        testBase,
+		Recording:  recording,
+		Timer:      TimerInfo{Phase: phase, Remaining: remaining, Total: remaining},
+		TimerDone:  done,
+		PillW:      target.w,
+		PillH:      target.h,
+		PillRadius: target.r,
+	}
+	if recording {
+		frame.RecordingPID = 42
+		frame.RecordingStartTicks = 99
+	}
+	return frame
+}
+
+func timerPanelBenchFrame(phase TimerPhase, remaining time.Duration, done bool) Frame {
+	target := targetPillForPanel(ModeExpanded, PanelTimer, 0, false, 0)
+	return Frame{
+		Mode:       ModeExpanded,
+		Panel:      PanelTimer,
+		Now:        testBase,
+		Timer:      TimerInfo{Phase: phase, Remaining: remaining, Total: remaining},
+		TimerDone:  done,
+		PillW:      target.w,
+		PillH:      target.h,
+		PillRadius: target.r,
+	}
+}
+
+func benchmarkDrawTimerFrame(b *testing.B, scale int32, frame Frame, ticking bool) {
+	b.Helper()
+	faces := testFaces(b, scale)
+	pixels, width, height, stride := benchBuffer(scale, ModeClock)
+	if frame.Mode == ModeExpanded {
+		pixels, width, height, stride = benchBuffer(scale, ModeExpanded)
+	}
+	var cache mediaTextCache
+	benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for iteration := 0; iteration < b.N; iteration++ {
+		if ticking {
+			frame.Timer.Remaining = 5*time.Minute - time.Duration(iteration%300)*time.Second
+		}
+		benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
+	}
+}
+
+func BenchmarkDrawCompactTimerIdle1x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 1, compactTimerBenchFrame(TimerIdle, 0, false, false), false)
+}
+
+func BenchmarkDrawCompactTimerIdleRecording1x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 1, compactTimerBenchFrame(TimerIdle, 0, false, true), false)
+}
+
+func BenchmarkDrawCompactTimerTicking1x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 1, compactTimerBenchFrame(TimerRunning, 5*time.Minute, false, false), true)
+}
+
+func BenchmarkDrawCompactTimerTicking2x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 2, compactTimerBenchFrame(TimerRunning, 5*time.Minute, false, false), true)
+}
+
+func BenchmarkDrawCompactTimerTicking3x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 3, compactTimerBenchFrame(TimerRunning, 5*time.Minute, false, false), true)
+}
+
+func BenchmarkDrawCompactTimerTickingRecording1x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 1, compactTimerBenchFrame(TimerRunning, 5*time.Minute, false, true), true)
+}
+
+func BenchmarkDrawCompactTimerTickingRecording2x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 2, compactTimerBenchFrame(TimerRunning, 5*time.Minute, false, true), true)
+}
+
+func BenchmarkDrawCompactTimerTickingRecording3x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 3, compactTimerBenchFrame(TimerRunning, 5*time.Minute, false, true), true)
+}
+
+func BenchmarkDrawCompactTimerPaused1x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 1, compactTimerBenchFrame(TimerPaused, 5*time.Minute, false, false), false)
+}
+
+func BenchmarkDrawCompactTimerPausedRecording1x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 1, compactTimerBenchFrame(TimerPaused, 5*time.Minute, false, true), false)
+}
+
+func BenchmarkDrawCompactTimerDone1x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 1, compactTimerBenchFrame(TimerIdle, 0, true, false), false)
+}
+
+func BenchmarkDrawCompactTimerDoneRecording1x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 1, compactTimerBenchFrame(TimerIdle, 0, true, true), false)
+}
+
+func BenchmarkDrawTimerPanelIdle1x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 1, timerPanelBenchFrame(TimerIdle, 0, false), false)
+}
+
+func BenchmarkDrawTimerPanelIdle2x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 2, timerPanelBenchFrame(TimerIdle, 0, false), false)
+}
+
+func BenchmarkDrawTimerPanelIdle3x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 3, timerPanelBenchFrame(TimerIdle, 0, false), false)
+}
+
+func BenchmarkDrawTimerPanelTicking1x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 1, timerPanelBenchFrame(TimerRunning, 5*time.Minute, false), true)
+}
+
+func BenchmarkDrawTimerPanelTicking2x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 2, timerPanelBenchFrame(TimerRunning, 5*time.Minute, false), true)
+}
+
+func BenchmarkDrawTimerPanelTicking3x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 3, timerPanelBenchFrame(TimerRunning, 5*time.Minute, false), true)
+}
+
+func BenchmarkDrawTimerPanelPaused1x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 1, timerPanelBenchFrame(TimerPaused, 5*time.Minute, false), false)
+}
+
+func BenchmarkDrawTimerPanelPaused2x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 2, timerPanelBenchFrame(TimerPaused, 5*time.Minute, false), false)
+}
+
+func BenchmarkDrawTimerPanelPaused3x(b *testing.B) {
+	benchmarkDrawTimerFrame(b, 3, timerPanelBenchFrame(TimerPaused, 5*time.Minute, false), false)
+}
+
+func BenchmarkMorphClockToTimer144Hz1x(b *testing.B) {
+	benchmarkMorphClockTimer(b, 1, time.Second/144)
+}
+
+func BenchmarkMorphClockToTimer144Hz2x(b *testing.B) {
+	benchmarkMorphClockTimer(b, 2, time.Second/144)
+}
+
+func benchmarkMorphClockTimer(b *testing.B, scale int32, interval time.Duration) {
+	b.Helper()
+	faces := testFaces(b, scale)
+	pixels, width, height, stride := benchBuffer(scale, ModeClock)
+	frames := morphFrameCount(interval)
+	base := testBase
+	clockFrame := targetFrame(ModeClock, base)
+	timerFrame := compactTimerBenchFrame(TimerRunning, 5*time.Minute, false, false)
+	var cache mediaTextCache
+	var geometry Geometry
+	for iteration := -1; iteration < b.N; iteration++ {
+		if iteration == 0 {
+			b.ReportAllocs()
+			b.ResetTimer()
+		}
+		geometry = Geometry{duration: MorphDuration, wsDuration: WorkspaceMorphDuration}
+		geometry.SetMode(ModeClock, base)
+		geometry.SetMode(ModeTimer, base)
+		for frameIndex := 1; frameIndex <= frames; frameIndex++ {
+			now := base.Add(time.Duration(frameIndex) * interval)
+			geometry.StepAt(now)
+			frame := timerFrame
+			frame.Now = now
+			frame.PillW = geometry.W
+			frame.PillH = geometry.H
+			frame.PillRadius = geometry.Radius
+			benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
+		}
+		geometry = Geometry{duration: MorphDuration, wsDuration: WorkspaceMorphDuration}
+		geometry.SetMode(ModeTimer, base)
+		geometry.SetMode(ModeClock, base)
+		for frameIndex := 1; frameIndex <= frames; frameIndex++ {
+			now := base.Add(time.Duration(frameIndex) * interval)
+			geometry.StepAt(now)
+			frame := clockFrame
+			frame.Now = now
+			frame.PillW = geometry.W
+			frame.PillH = geometry.H
+			frame.PillRadius = geometry.Radius
+			benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
+		}
+	}
+}
+
 func clockBenchFrame() Frame {
 	status := CompactStatus{Recording: true}
 	target := targetPillForPanelStatus(ModeClock, PanelNone, 0, status, 0)

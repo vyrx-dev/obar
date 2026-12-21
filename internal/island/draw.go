@@ -28,6 +28,11 @@ const (
 	HitWallpaperField
 	HitWallpaperClear
 	HitWallpaperCard
+	HitTimerPreset5
+	HitTimerPreset15
+	HitTimerPreset25
+	HitTimerPauseResume
+	HitTimerCancel
 )
 
 // Aliases keep the search field target name readable at call sites.
@@ -65,10 +70,23 @@ type HitRects struct {
 	WallpaperClear     wl.InputRect
 	WallpaperCards     [5]wl.InputRect
 	WallpaperPaths     [5]string
+
+	// Expanded timer control hits. TimerPanel is true only while the settled
+	// timer card exposes actionable buttons in this frame.
+	TimerPanel         bool
+	TimerGeneration    uint64
+	TimerPhase         TimerPhase
+	TimerDone          bool
+	TimerPreset5       wl.InputRect
+	TimerPreset15      wl.InputRect
+	TimerPreset25      wl.InputRect
+	TimerPrimary       wl.InputRect
+	TimerPrimaryResume bool
+	TimerCancel        wl.InputRect
 }
 
 // TargetAt resolves one surface-local logical point to its interactive target.
-// Priority is recording, seek, transport, then the pill itself.
+// Priority is recording, seek, transport, wallpaper, timer, then the pill.
 func (h HitRects) TargetAt(x, y int32) HitTarget {
 	if h.HasRecording && containsPoint(h.Recording, x, y) {
 		return HitRecording
@@ -100,6 +118,20 @@ func (h HitRects) TargetAt(x, y int32) HitTarget {
 			if containsPoint(card, x, y) {
 				return HitWallpaperCard
 			}
+		}
+	}
+	if h.TimerPanel {
+		switch {
+		case containsPoint(h.TimerPreset5, x, y):
+			return HitTimerPreset5
+		case containsPoint(h.TimerPreset15, x, y):
+			return HitTimerPreset15
+		case containsPoint(h.TimerPreset25, x, y):
+			return HitTimerPreset25
+		case containsPoint(h.TimerPrimary, x, y):
+			return HitTimerPauseResume
+		case containsPoint(h.TimerCancel, x, y):
+			return HitTimerCancel
 		}
 	}
 	if !containsPoint(h.Pill, x, y) {
@@ -146,6 +178,9 @@ type Frame struct {
 	PreparedElapsedText         string
 	PreparedTotalText           string
 	PreparedTitleEmpty          bool
+	PreparedTimerTextBuf        [20]byte
+	PreparedTimerTextLen        uint8
+	PreparedTimerPauseBars      bool
 	EQElapsed                   time.Duration
 	RecordingPID                int
 	RecordingStartTicks         uint64
@@ -157,6 +192,8 @@ type Frame struct {
 	PillH                       float64
 	PillRadius                  float64
 	Wallpaper                   wallpaperFrame
+	Timer                       TimerInfo
+	TimerDone                   bool
 }
 
 // Glyph constants keep the icon strings allocation-free in the hot draw loop.
@@ -302,6 +339,8 @@ func drawWithCache(pixels []byte, width, height, stride, scale int32, frame Fram
 			drawCompactMedia(canvas, faces, scale, primaryM, frame)
 		case ModeOSD:
 			drawCompactOSD(canvas, faces, scale, m, frame)
+		case ModeTimer:
+			drawCompactTimer(canvas, faces, scale, m, layout, frame)
 		default:
 			drawCompactClock(canvas, faces, scale, m, frame)
 		}
@@ -310,11 +349,16 @@ func drawWithCache(pixels []byte, width, height, stride, scale int32, frame Fram
 		if frame.Recording {
 			drawRecordingDot(canvas, scale, m)
 		}
+		if frame.TimerDone && (frame.Mode == ModeClock || frame.Mode == ModeMedia) && frame.Panel == PanelNone {
+			drawTimerDoneCue(canvas, scale, m)
+		}
 	} else {
 		panel := effectivePanel(frame)
 		switch panel {
 		case PanelWallpaper:
 			drawWallpaperPanel(canvas, faces, scale, m, frame, width, height)
+		case PanelTimer:
+			drawTimerPanel(canvas, faces, scale, m, frame, width, height)
 		case PanelQuick, PanelNotifications:
 			drawPlaceholderPanel(canvas, faces, scale, m, frame, panel)
 		default:
@@ -414,6 +458,8 @@ func computeHits(m pillMetrics, frame Frame, physicalPill wl.InputRect, width, h
 		case PanelWallpaper:
 			surfaceLogical := float64(width) / float64(maxInt32(scale, 1))
 			computeWallpaperHits(&hits, frame, surfaceLogical, scale)
+		case PanelTimer:
+			computeTimerHits(&hits, frame, m, width, height, scale)
 		}
 		return hits
 	}

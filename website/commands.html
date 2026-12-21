@@ -117,7 +117,7 @@
 
     <h2 id="ipc">Commands for a running shell</h2>
     <p>These are one-shot IPC requests. <code>obar</code> listens on <code>$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock</code> and <code>opill</code> listens on <code>$XDG_RUNTIME_DIR/opill-$WAYLAND_DISPLAY.sock</code>. Each socket enforces a 4096-byte line cap, at most 16 concurrent handlers and read/write deadlines. Opening a card works even when its module is hidden, and closing the card releases backends used only by that card. The browser shortcuts <code>--wiki</code> and <code>--support</code> work without a running bar.</p>
-    <p>Only <code>--osd brightness</code> exists; there is no <code>--osd volume</code> command. <code>--menu</code>, <code>--bar</code>, <code>--notify</code>, <code>--wiki</code> and <code>--support</code> belong to <code>obar</code>. <code>--pill</code>, <code>--media</code> and <code>--recording stop</code> belong to <code>opill</code>. Shell switching, the shared wallpaper change verbs (<code>next</code>, <code>prev</code>, <code>random</code>, <code>set &lt;index&gt;</code>) and <code>--osd brightness</code> work with either shell.</p>
+    <p>Only <code>--osd brightness</code> exists; there is no <code>--osd volume</code> command. <code>--menu</code>, <code>--bar</code>, <code>--notify</code>, <code>--wiki</code> and <code>--support</code> belong to <code>obar</code>. <code>--pill</code>, <code>--timer</code>, <code>--media</code> and <code>--recording stop</code> belong to <code>opill</code>. Shell switching, the shared wallpaper change verbs (<code>next</code>, <code>prev</code>, <code>random</code>, <code>set &lt;index&gt;</code>) and <code>--osd brightness</code> work with either shell.</p>
 
     <div id="obar-ipc">
     <h3 id="shell-switch">Switch between obar and opill</h3>
@@ -230,7 +230,7 @@ opill --osd brightness 70</code></pre>
     </div>
 
     <h3 id="opill">Companion pill commands</h3>
-    <p>These commands control a running pill over its IPC socket. <code>opill --wall [open|next|prev|random|set &lt;index&gt;]</code> and <code>opill --osd brightness &lt;0..100&gt;</code> are shared with <code>obar</code> and fall back only when the primary shell is unavailable before delivery. <code>--pill</code>, <code>--media</code> and <code>--recording stop</code> are pill-only.</p>
+    <p>These commands control a running pill over its IPC socket. <code>opill --wall [open|next|prev|random|set &lt;index&gt;]</code> and <code>opill --osd brightness &lt;0..100&gt;</code> are shared with <code>obar</code> and fall back only when the primary shell is unavailable before delivery. <code>--pill</code>, <code>--timer</code>, <code>--media</code> and <code>--recording stop</code> are pill-only.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">opill --pill toggle
@@ -240,6 +240,12 @@ opill --pill wallpaper
 opill --pill clock
 opill --pill media
 opill --pill player
+opill --pill timer
+opill --timer open
+opill --timer start 5m
+opill --timer pause
+opill --timer resume
+opill --timer cancel
 opill --media play-pause
 opill --media next
 opill --media prev
@@ -255,13 +261,19 @@ opill --recording stop</code></pre>
     <h4 id="media">Media and seek</h4>
     <p><code>opill --media seek</code> accepts either a signed base-10 integer number of seconds with an explicit <code>+</code> or <code>-</code> sign and no trailing <code>s</code>, such as <code>+10</code> or <code>-10</code>, or an unsigned integer percentage from <code>0%</code> through <code>100%</code> with a mandatory <code>%</code> suffix, such as <code>50%</code>. A bare number, a fractional value, a signed percentage or a value above 100% is rejected. Negative operands work without a <code>--</code> separator. <code>playpause</code> is accepted as an alias for <code>play-pause</code>.</p>
 
+    <h4 id="timer">Timer</h4>
+    <p><code>opill --timer start &lt;duration&gt;</code> uses the shared countdown grammar: a bare minute count such as <code>15</code>, Go durations such as <code>5m</code>, <code>90s</code>, or <code>1h30m</code>, or <code>MM:SS</code>. Starting selects the compact Timer view beneath any active OSD, workspace pulse or panel and rejects replacing an already running or paused timer with <code>error timer already active</code>. <code>pause</code> requires a running timer, <code>resume</code> requires a paused timer, and <code>cancel</code> stops a running or paused timer or clears a latched completion; idle cancel replies <code>error timer idle</code>. The timer is session-local to <code>opill</code>. Its compact pill is <code>124×28</code> (<code>138×28</code> with the recording dot) and shows <code>Timer</code>, <code>Timer 05:00</code>, <code>Paused 05:00</code>, or <code>Timer done</code>. One horizontal flick moves one adjacent step with no wrap: Media to Clock, Clock to Timer, and Clock back to eligible playing Media, or Timer back to Clock. The timer card is <code>252×108</code> with <code>5m</code>, <code>15m</code>, and <code>25m</code> presets, <code>Pause</code>/<code>Resume</code> and <code>Cancel</code> controls, and an 8 s idle expiry refreshed only by explicit pointer interaction. Completion latches once: <code>Timer done</code> appears on compact Timer, or an <code>18×2</code> amber cue above the bottom edge on Clock or Media. Opening the timer card acknowledges a prior latch; if the card is already open when the countdown finishes it shows <code>Done</code> above the presets until acknowledged, closed, or restarted.</p>
+
     <div class="table-wrap" id="opill-ipc">
       <table>
         <thead><tr><th>Command</th><th>Effect</th></tr></thead>
         <tbody>
-          <tr><td><code>opill --pill [toggle|expand|collapse|wallpaper]</code></td><td>Toggle, expand or collapse the pill, or idempotently open its wallpaper carousel. Bare <code>--pill</code> toggles. Expand and collapse are idempotent and preserve any higher-priority active OSD.</td></tr>
-          <tr><td><code>opill --pill clock</code>, <code>opill --pill media</code></td><td>Choose the resting compact Clock or Media view and reply <code>ok clock</code> or <code>ok media</code>. Choosing Clock while nothing plays succeeds without pinning future tracks; choosing Media requires visible playing media with a label and otherwise replies <code>error no playing media</code>. A covering panel, OSD or workspace pulse stays visible until it ends, then reveals the chosen view.</td></tr>
+          <tr><td><code>opill --pill [toggle|expand|collapse|wallpaper]</code></td><td>Toggle, expand or collapse the pill, or idempotently open its wallpaper carousel. Bare <code>--pill</code> toggles. Expand and collapse are idempotent and preserve any higher-priority active OSD; expanding while resting on Timer opens the timer card instead of Media.</td></tr>
+          <tr><td><code>opill --pill clock</code>, <code>opill --pill media</code>, <code>opill --pill timer</code></td><td>Choose the resting compact Clock, Media, or Timer view and reply <code>ok clock</code>, <code>ok media</code>, or <code>ok timer</code>. Choosing Clock while nothing plays succeeds without pinning future tracks; choosing Media requires visible playing media with a label and otherwise replies <code>error no playing media</code>. A covering panel, OSD or workspace pulse stays visible until it ends, then reveals the chosen view. Only explicit Clock or accepted Media clears an explicitly selected Timer.</td></tr>
           <tr><td><code>opill --pill player</code></td><td>Open the media card directly and reply <code>ok expanded</code>, including the Date/Info fallback when no player is present. Use <code>--pill media</code> to choose the compact Media resting view instead.</td></tr>
+          <tr><td><code>opill --timer open</code></td><td>Open the timer control card and reply <code>ok open</code>. Opening after a finished countdown acknowledges its latched cue and shows the presets.</td></tr>
+          <tr><td><code>opill --timer start &lt;duration&gt;</code></td><td>Start a standard countdown (<code>5m</code>, <code>90s</code>, <code>1h30m</code>, <code>15</code>, or <code>MM:SS</code>), select compact Timer beneath covers, and reply <code>ok start</code>. Rejects replacing an active timer.</td></tr>
+          <tr><td><code>opill --timer pause</code>, <code>resume</code>, <code>cancel</code></td><td>Pause a running timer, resume a paused timer, or cancel an active timer or latched completion, replying <code>ok pause</code>, <code>ok resume</code>, or <code>ok cancel</code>; invalid transitions reply with a clear error.</td></tr>
           <tr><td><code>opill --media &lt;play-pause|next|prev&gt;</code></td><td>Send transport control to the selected MPRIS player. <code>playpause</code> is accepted as an alias. Reports a clear error when no player is active.</td></tr>
           <tr><td><code>opill --media seek &lt;±seconds|percent&gt;</code></td><td>Seek relative to the current position by signed whole seconds or jump to an absolute percentage from 0% to 100% when the player allows it.</td></tr>
           <tr><td><code>opill --wall [open|next|prev|random|set &lt;index&gt;]</code></td><td>Open the wallpaper carousel or change the shared wallpaper across outputs. Bare <code>--wall</code> and <code>--wall open</code> both idempotently open; <code>next</code>, <code>prev</code>, <code>random</code> and <code>set</code> apply without creating thumbnail caches or workers.</td></tr>

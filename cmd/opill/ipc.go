@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/vyrx-dev/obar/internal/ipc"
+	"github.com/vyrx-dev/obar/internal/timer"
 )
 
 const (
@@ -21,6 +22,7 @@ const (
 	ipcKindWallpaper = "wallpaper"
 	ipcKindOSD       = "osd"
 	ipcKindRecording = "recording"
+	ipcKindTimer     = "timer"
 
 	ipcPillVerb      = "pill"
 	ipcMediaVerb     = "media"
@@ -28,6 +30,7 @@ const (
 	ipcOSDVerb       = "osd"
 	ipcOSDBrightness = "brightness"
 	ipcRecordingVerb = "recording"
+	ipcTimerVerb     = "timer"
 
 	// ipcMediaTimeout leaves headroom over mpris's 2 s D-Bus call timeout.
 	ipcMediaTimeout = 3 * time.Second
@@ -144,6 +147,33 @@ func parseIPCRequest(line string) (ipcRequest, string) {
 			return ipcRequest{}, fmt.Sprintf("error unknown recording command %q (want stop)", fields[1])
 		}
 		return ipcRequest{kind: ipcKindRecording, verb: "stop", reply: make(chan string, 1)}, ""
+	case ipcTimerVerb:
+		if len(fields) < 2 {
+			return ipcRequest{}, "error timer needs open, start <duration>, pause, resume or cancel"
+		}
+		verb := strings.ToLower(fields[1])
+		request := ipcRequest{kind: ipcKindTimer, verb: verb, reply: make(chan string, 1)}
+		switch verb {
+		case "open", "pause", "resume", "cancel":
+			if len(fields) > 2 {
+				return ipcRequest{}, fmt.Sprintf("error %s takes no argument", verb)
+			}
+		case "start":
+			if len(fields) < 3 {
+				return ipcRequest{}, "error start needs a duration"
+			}
+			if len(fields) > 3 {
+				return ipcRequest{}, "error too many arguments"
+			}
+			duration := strings.TrimSpace(fields[2])
+			if _, err := timer.ParseDuration(duration); err != nil {
+				return ipcRequest{}, "error " + err.Error()
+			}
+			request.arg = duration
+		default:
+			return ipcRequest{}, fmt.Sprintf("error unknown timer command %q (want open, start <duration>, pause, resume or cancel)", fields[1])
+		}
+		return request, ""
 	default:
 		return ipcRequest{}, fmt.Sprintf("error unknown command %q", line)
 	}
@@ -284,6 +314,16 @@ func recordingIPCCommand(verb string) string {
 	return ipcRecordingVerb + " " + verb
 }
 
+func timerIPCCommand(verb, arg string) string {
+	if verb == "" {
+		verb = "open"
+	}
+	if verb == "start" && arg != "" {
+		return ipcTimerVerb + " start " + arg
+	}
+	return ipcTimerVerb + " " + verb
+}
+
 // commandSocketPaths resolves the opill socket and the sibling obar fallback
 // socket for the current runtime directory and display.
 func commandSocketPaths() (opillPath, obarPath string, err error) {
@@ -386,6 +426,16 @@ func runRecordingCommand(path, verb string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func runTimerCommand(path, verb, arg string, stdout, stderr io.Writer) int {
+	ack, err := sendIPCCommand(path, timerIPCCommand(verb, arg), ipc.DefaultReplyTimeout)
+	if err != nil {
+		fmt.Fprintf(stderr, "opill: timer: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, ack)
+	return 0
+}
+
 func runPillCLI(action string, stdout, stderr io.Writer) int {
 	primary, _, err := commandSocketPaths()
 	if err != nil {
@@ -429,4 +479,13 @@ func runRecordingCLI(verb string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return runRecordingCommand(primary, verb, stdout, stderr)
+}
+
+func runTimerCLI(verb, arg string, stdout, stderr io.Writer) int {
+	primary, _, err := commandSocketPaths()
+	if err != nil {
+		fmt.Fprintf(stderr, "opill: timer: %v\n", err)
+		return 1
+	}
+	return runTimerCommand(primary, verb, arg, stdout, stderr)
 }

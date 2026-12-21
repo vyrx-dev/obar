@@ -46,9 +46,12 @@ const (
 const (
 	ClockPillWidth     float64 = 76
 	WorkspacePillWidth float64 = 68 // canonical 4-workspace width (38 + 10*(4-1))
+	TimerPillWidth     float64 = float64(theme.IslandCompactTimerWidth)
 	MediaPillWidth     float64 = 220
 	OSDPillWidth       float64 = 232
 	ExpandedPillWidth  float64 = float64(theme.IslandMediaWidth)
+	TimerCardWidth     float64 = float64(theme.IslandTimerCardWidth)
+	TimerCardHeight    float64 = float64(theme.IslandTimerCardHeight)
 
 	CompactPillHeight  float64 = 28
 	CompactPillRadius  float64 = 14
@@ -307,6 +310,11 @@ func compactPillWidth(mode Mode, workspaceCount int, status CompactStatus) float
 			return float64(theme.IslandCompactOSDRecWidth)
 		}
 		return OSDPillWidth
+	case ModeTimer:
+		if status.Recording {
+			return float64(theme.IslandCompactTimerRecWidth)
+		}
+		return TimerPillWidth
 	default:
 		if status.Recording && status.ElapsedKnown {
 			if status.ElapsedHour {
@@ -372,6 +380,12 @@ func targetPillForPanelStatus(mode Mode, panel PanelKind, workspaceCount int, st
 	status = status.normalized()
 	if mode == ModeExpanded {
 		switch panel {
+		case PanelTimer:
+			return pillSize{
+				w: TimerCardWidth,
+				h: TimerCardHeight,
+				r: float64(theme.IslandPanelRadius),
+			}
 		case PanelQuick, PanelNotifications:
 			return pillSize{
 				w: float64(theme.IslandPanelWidth),

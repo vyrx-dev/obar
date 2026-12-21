@@ -272,9 +272,9 @@ func TestCLIFlagParsingForms(t *testing.T) {
 
 func TestCommandConflict(t *testing.T) {
 	for _, tc := range []struct {
-		pill, media, wall, osd, recording, switchCmd bool
-		config, opacity, output, benchMorph, benchHz bool
-		want                                         string
+		pill, media, wall, osd, recording, timerCmd, switchCmd bool
+		config, opacity, output, benchMorph, benchHz           bool
+		want                                                   string
 	}{
 		{want: ""},
 		{pill: true, want: ""},
@@ -283,6 +283,9 @@ func TestCommandConflict(t *testing.T) {
 		{media: true, osd: true, want: "cannot combine --media and --osd"},
 		{wall: true, recording: true, want: "cannot combine --wall and --recording"},
 		{recording: true, switchCmd: true, want: "cannot combine --recording and --switch"},
+		{pill: true, timerCmd: true, want: "cannot combine --pill and --timer"},
+		{timerCmd: true, media: true, want: "cannot combine --media and --timer"},
+		{timerCmd: true, config: true, want: "cannot combine --timer and --config"},
 		{osd: true, switchCmd: true, want: "cannot combine --osd and --switch"},
 		{pill: true, config: true, want: "cannot combine --pill and --config"},
 		{media: true, opacity: true, want: "cannot combine --media and --opacity"},
@@ -293,7 +296,7 @@ func TestCommandConflict(t *testing.T) {
 		{config: true, opacity: true, output: true, benchMorph: true, benchHz: true, want: ""},
 	} {
 		got := commandConflict(
-			tc.pill, tc.media, tc.wall, tc.osd, tc.recording, tc.switchCmd,
+			tc.pill, tc.media, tc.wall, tc.osd, tc.recording, tc.timerCmd, tc.switchCmd,
 			tc.config, tc.opacity, tc.output, tc.benchMorph, tc.benchHz,
 		)
 		if got != tc.want {
@@ -410,7 +413,7 @@ func TestNegativeMediaSeekOperandThroughRealFlagSet(t *testing.T) {
 	raw := []string{"--media", "seek", "-10", "--pill", "toggle"}
 	if conflict := commandConflict(
 		explicitFlags(raw)["pill"], explicitFlags(raw)["media"], explicitFlags(raw)["wall"], explicitFlags(raw)["osd"],
-		explicitFlags(raw)["recording"], explicitFlags(raw)["switch"], explicitFlags(raw)["config"],
+		explicitFlags(raw)["recording"], explicitFlags(raw)["timer"], explicitFlags(raw)["switch"], explicitFlags(raw)["config"],
 		explicitFlags(raw)["opacity"], explicitFlags(raw)["output"], explicitFlags(raw)["bench-morph"], explicitFlags(raw)["bench-hz"],
 	); conflict != "cannot combine --pill and --media" {
 		t.Fatalf("conflict after normalization = %q", conflict)
@@ -899,9 +902,10 @@ func TestCLIHelpConflictAndOneShotDispatch(t *testing.T) {
 		t.Errorf("--help exit = %d, want 0", code)
 	}
 	for _, want := range []string{
-		"opill --pill [toggle|expand|collapse|wallpaper|clock|media|player]",
-		"clock/media choose the resting view",
+		"opill --pill [toggle|expand|collapse|wallpaper|clock|media|player|timer]",
+		"clock/media/timer choose the resting view",
 		"player opens the media card",
+		"opill --timer <open|start <duration>|pause|resume|cancel>",
 		"opill --media <play-pause|next|prev|seek ±seconds|percent>",
 		"opill --wall [open|next|prev|random|set <index>]",
 		"opill --osd brightness <0..100>",

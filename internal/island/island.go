@@ -41,6 +41,10 @@ type Callbacks struct {
 	OnWallpaperStep         func(notches int)
 	OnWallpaperApply        func(session, revision, applyID uint64, path string)
 	OnNotificationScroll    func(notches int)
+	OnTimerPreset           func(duration time.Duration, session, generation uint64)
+	OnTimerPause            func(session, generation uint64)
+	OnTimerResume           func(session, generation uint64)
+	OnTimerCancel           func(session, generation uint64)
 	OnPanelChange           func(previous, current PanelKind)
 }
 
@@ -101,7 +105,7 @@ func tierSizeFor(tier Tier, outputLogicalWidth int32) (int32, int32) {
 
 func tierForPanel(panel PanelKind) Tier {
 	switch panel {
-	case PanelMedia:
+	case PanelMedia, PanelTimer:
 		return TierExpanded
 	case PanelQuick, PanelNotifications:
 		return TierPanel
@@ -160,6 +164,11 @@ type Island struct {
 	closed              bool
 	geomEpoch           uint64
 	stopArm             recordingStopArm
+	timerArm            timerActionArm
+	timerSession        uint64
+	lastTimerPanel      PanelKind
+	timerViewCompact    bool
+	timerViewPanel      bool
 	outputLogicalWidth  int32
 	enabledPanels       PanelMask
 
@@ -191,6 +200,9 @@ type Island struct {
 	wallpaperViewChanges chan struct{}
 	wallpaperDemand      WallpaperDemand
 	wallpaperDemandSet   bool
+	// Effective timer visibility changes are coalesced for the timer wake
+	// coordinator so it can rearm between per-second and completion-only wakes.
+	timerViewChanges chan struct{}
 
 	// Five-bar equalizer frame scheduling. Every media paint clears any armed
 	// deadline and marks mediaFramePending so the next compositor frame
@@ -285,6 +297,7 @@ func NewWithOptions(client *wl.Client, output *wl.Output, info wl.OutputInfo, fa
 		expiries:             make(chan struct{}, 1),
 		mediaViewChanges:     make(chan struct{}, 1),
 		wallpaperViewChanges: make(chan struct{}, 1),
+		timerViewChanges:     make(chan struct{}, 1),
 		paintScale:           scale,
 	}
 	exclusiveZone := int32(0)
@@ -336,6 +349,7 @@ func NewHeadless(now time.Time) *Island {
 		expiries:             make(chan struct{}, 1),
 		mediaViewChanges:     make(chan struct{}, 1),
 		wallpaperViewChanges: make(chan struct{}, 1),
+		timerViewChanges:     make(chan struct{}, 1),
 		paintScale:           1,
 	}
 }
@@ -482,6 +496,11 @@ func (i *Island) Close() {
 	i.recordingElapsedKey = 0
 	i.recordingElapsedKnown = false
 	i.stopArm = recordingStopArm{}
+	i.timerArm = timerActionArm{}
+	i.lastTimerPanel = PanelNone
+	i.timerViewCompact = false
+	i.timerViewPanel = false
+	i.timerSession++
 	i.mediaCardSession++
 	i.discardWallpaperLocked()
 	i.notifyWallpaperDemandLocked()
@@ -726,6 +745,47 @@ func (i *Island) notifyMediaViewLocked() bool {
 	return true
 }
 
+func (i *Island) notifyTimerViewLocked() bool {
+	compact := i.state != nil && i.state.Mode == ModeTimer
+	panel := i.state != nil && i.state.Mode == ModeExpanded && i.state.Panel() == PanelTimer
+	changed := compact != i.timerViewCompact || panel != i.timerViewPanel
+	if !changed {
+		return false
+	}
+	i.timerViewCompact = compact
+	i.timerViewPanel = panel
+	if i.timerViewChanges != nil {
+		select {
+		case i.timerViewChanges <- struct{}{}:
+		default:
+		}
+	}
+	return true
+}
+
+func (i *Island) syncTimerPanelLocked(now time.Time) bool {
+	panel := PanelNone
+	if i.state != nil {
+		panel = i.state.Panel()
+	}
+	if panel == i.lastTimerPanel {
+		return false
+	}
+	prev := i.lastTimerPanel
+	i.lastTimerPanel = panel
+	if prev != PanelTimer && panel != PanelTimer {
+		return false
+	}
+	i.timerSession++
+	i.cancelTimerArmLocked()
+	force := false
+	if i.state != nil && i.state.timerDone {
+		i.state.ClearTimerDone(now)
+		force = true
+	}
+	return force
+}
+
 func (i *Island) cancelScrubCaptureLocked(now time.Time) bool {
 	if !i.scrub.active && !i.scrub.pending {
 		return false
@@ -769,6 +829,12 @@ func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
 		if i.state.Mode != prevMode || i.state.Panel() != prevPanel {
 			force = true
 		}
+		if i.syncTimerPanelLocked(now) {
+			force = true
+		}
+		if i.timerArm.active && (i.state.Mode != ModeExpanded || i.state.Panel() != PanelTimer) {
+			i.cancelTimerArmLocked()
+		}
 		elapsedChanged := i.updateRecordingElapsedLocked()
 		if elapsedChanged && i.recordingElapsedVisibleLocked() {
 			force = true
@@ -799,6 +865,7 @@ func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
 		(i.state.Mode != i.stopArm.mode || i.state.Panel() != i.stopArm.panel)) {
 		i.geomEpoch++
 		i.cancelStopArmLocked()
+		i.cancelTimerArmLocked()
 	}
 	if i.stopArm.active && i.state != nil {
 		info := i.state.RecordingInfo
@@ -809,6 +876,7 @@ func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
 	animating := i.geom.StepAt(now)
 	syncTier := i.resolveTierLocked(animating)
 	i.notifyMediaViewLocked()
+	i.notifyTimerViewLocked()
 	i.notifyWallpaperDemandLocked()
 	scrubChanged := i.cleanupScrubLocked(now)
 
@@ -1350,6 +1418,227 @@ func (i *Island) SetRecording(info RecordingState, now time.Time) bool {
 	return changed
 }
 
+func (i *Island) syncExpiredTimerPanelLocked(now time.Time) bool {
+	if i.state == nil {
+		return false
+	}
+	prevMode, prevPanel := i.state.Mode, i.state.Panel()
+	i.state.Tick(now)
+	changed := i.state.Mode != prevMode || i.state.Panel() != prevPanel
+	if i.syncTimerPanelLocked(now) {
+		changed = true
+	}
+	return changed
+}
+
+// SetTimer installs one countdown snapshot from the timer coordinator. Repaints
+// only when the timer is effectively visible (including the compact completion
+// cue); hidden updates stay stored without forcing a frame.
+func (i *Island) SetTimer(info TimerInfo, now time.Time) bool {
+	if i == nil {
+		return false
+	}
+	i.mu.Lock()
+	if i.closed || i.state == nil {
+		i.mu.Unlock()
+		return false
+	}
+	expired := i.syncExpiredTimerPanelLocked(now)
+	oldMode := i.state.Mode
+	changed := i.state.SetTimer(info, now)
+	force := expired || (changed && (i.timerUiVisibleLocked() || oldMode == ModeTimer))
+	action := i.finishUpdateLocked(now, force)
+	i.mu.Unlock()
+	i.applyAction(action)
+	return changed
+}
+
+// CompleteTimer latches one finished countdown and clears the active readout.
+func (i *Island) CompleteTimer(now time.Time) bool {
+	if i == nil {
+		return false
+	}
+	i.mu.Lock()
+	if i.closed || i.state == nil {
+		i.mu.Unlock()
+		return false
+	}
+	changed, action := i.completeTimerLocked(i.state.Timer.Generation, now)
+	i.mu.Unlock()
+	i.applyAction(action)
+	return changed
+}
+
+// CompleteTimerGeneration latches one finished countdown with an explicit
+// coordinator lifecycle generation.
+func (i *Island) CompleteTimerGeneration(generation uint64, now time.Time) bool {
+	if i == nil {
+		return false
+	}
+	i.mu.Lock()
+	if i.closed || i.state == nil {
+		i.mu.Unlock()
+		return false
+	}
+	changed, action := i.completeTimerLocked(generation, now)
+	i.mu.Unlock()
+	i.applyAction(action)
+	return changed
+}
+
+func (i *Island) completeTimerLocked(generation uint64, now time.Time) (bool, islandAction) {
+	expired := i.syncExpiredTimerPanelLocked(now)
+	changed := i.state.CompleteTimerGeneration(generation, now)
+	force := expired || (changed && i.timerUiVisibleLocked())
+	return changed, i.finishUpdateLocked(now, force)
+}
+
+// ClearTimerDone acknowledges and clears the latched completion cue.
+func (i *Island) ClearTimerDone(now time.Time) bool {
+	if i == nil {
+		return false
+	}
+	i.mu.Lock()
+	if i.closed || i.state == nil {
+		i.mu.Unlock()
+		return false
+	}
+	expired := i.syncExpiredTimerPanelLocked(now)
+	changed := i.state.ClearTimerDone(now)
+	force := expired || (changed && i.timerUiVisibleLocked())
+	action := i.finishUpdateLocked(now, force)
+	i.mu.Unlock()
+	i.applyAction(action)
+	return changed
+}
+
+// TimerSnapshot returns the latest countdown snapshot and completion latch.
+func (i *Island) TimerSnapshot() (TimerInfo, bool) {
+	if i == nil {
+		return TimerInfo{}, false
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.state == nil {
+		return TimerInfo{}, false
+	}
+	return i.state.Timer, i.state.TimerDone()
+}
+
+// TimerDone reports whether the completion cue is currently latched.
+func (i *Island) TimerDone() bool {
+	if i == nil {
+		return false
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.state != nil && i.state.TimerDone()
+}
+
+func (i *Island) timerUiVisibleLocked() bool {
+	if i.state == nil || i.closed {
+		return false
+	}
+	switch i.state.Mode {
+	case ModeTimer:
+		return true
+	case ModeExpanded:
+		return i.state.Panel() == PanelTimer
+	case ModeClock, ModeMedia:
+		return i.state.Panel() == PanelNone
+	default:
+		return false
+	}
+}
+
+// TimerVisible reports whether the running timer is effectively visible either
+// as the compact Timer pill or as an uncovered Timer control card.
+func (i *Island) TimerVisible() bool {
+	if i == nil {
+		return false
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.closed || i.state == nil {
+		return false
+	}
+	return i.timerVisibleLocked()
+}
+
+func (i *Island) timerVisibleLocked() bool {
+	if i.state == nil {
+		return false
+	}
+	return i.state.Mode == ModeTimer ||
+		(i.state.Mode == ModeExpanded && i.state.Panel() == PanelTimer)
+}
+
+// TimerVisibleOnSelect reports whether selecting compact Timer right now would
+// leave the running countdown visible after that selection.
+func (i *Island) TimerVisibleOnSelect() bool {
+	if i == nil {
+		return false
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.closed || i.state == nil {
+		return false
+	}
+	if i.state.osdActive {
+		return false
+	}
+	if i.state.panel != PanelNone {
+		return i.state.panel == PanelTimer
+	}
+	return !i.state.workspaceActive
+}
+
+// TimerViewChanges is a coalesced wake channel signaled when effective compact
+// or Timer-card visibility changes, so the timer coordinator re-arms between
+// per-second and completion-only wakes.
+func (i *Island) TimerViewChanges() <-chan struct{} {
+	if i == nil {
+		return nil
+	}
+	return i.timerViewChanges
+}
+
+// TimerPanelSession returns the current Timer panel session token and whether
+// the Timer panel is open at the island's current time. Pointer intents carry
+// this token to reject stale queued actions after close, expiry, switch or
+// reopen.
+func (i *Island) TimerPanelSession() (uint64, bool) {
+	if i == nil {
+		return 0, false
+	}
+	return i.TimerPanelSessionAt(i.currentTime())
+}
+
+// TimerPanelSessionAt returns the current Timer panel session token and whether
+// the Timer panel is open and unexpired at now. If PanelTimer has reached its
+// inactivity deadline at now, it expires and reconciles the panel first so
+// queued intents cannot act on an expired session.
+func (i *Island) TimerPanelSessionAt(now time.Time) (uint64, bool) {
+	if i == nil {
+		return 0, false
+	}
+	i.mu.Lock()
+	if i.closed || i.state == nil || i.state.Panel() != PanelTimer {
+		i.mu.Unlock()
+		return 0, false
+	}
+	if i.timerPanelExpiredAtLocked(now) {
+		expired := i.syncExpiredTimerPanelLocked(now)
+		action := i.finishUpdateLocked(now, expired)
+		i.mu.Unlock()
+		i.applyAction(action)
+		return 0, false
+	}
+	session := i.timerSession
+	i.mu.Unlock()
+	return session, true
+}
+
 // Panel returns the active panel kind, or PanelNone while resting.
 func (i *Island) Panel() PanelKind {
 	if i == nil {
@@ -1378,10 +1667,10 @@ func (i *Island) SetPanel(kind PanelKind, now time.Time) PanelKind {
 		i.mu.Unlock()
 		return p
 	}
-	i.state.Tick(now)
+	expired := i.syncExpiredTimerPanelLocked(now)
 	previous := i.state.Panel()
 	next := i.state.SetPanel(kind, now)
-	action := i.finishUpdateLocked(now, previous != next)
+	action := i.finishUpdateLocked(now, expired || previous != next)
 	i.mu.Unlock()
 	i.applyAction(action)
 	return next
@@ -1399,10 +1688,16 @@ func (i *Island) TogglePanel(kind PanelKind, now time.Time) PanelKind {
 		i.mu.Unlock()
 		return p
 	}
-	i.state.Tick(now)
+	expired := i.syncExpiredTimerPanelLocked(now)
 	current := i.state.Panel()
 	opening := kind != PanelNone && current != kind
 	if opening && !i.panelEnabled(kind) {
+		if expired {
+			action := i.finishUpdateLocked(now, true)
+			i.mu.Unlock()
+			i.applyAction(action)
+			return current
+		}
 		i.mu.Unlock()
 		return current
 	}
@@ -1423,8 +1718,9 @@ func (i *Island) TouchPanel(now time.Time) bool {
 		i.mu.Unlock()
 		return false
 	}
+	expired := i.syncExpiredTimerPanelLocked(now)
 	changed := i.state.TouchPanel(now)
-	action := i.finishUpdateLocked(now, false)
+	action := i.finishUpdateLocked(now, expired)
 	i.mu.Unlock()
 	i.applyAction(action)
 	return changed
@@ -1441,8 +1737,9 @@ func (i *Island) SetPanelIdlePaused(paused bool, now time.Time) bool {
 		i.mu.Unlock()
 		return false
 	}
+	expired := i.syncExpiredTimerPanelLocked(now)
 	changed := i.state.SetPanelIdlePaused(paused, now)
-	action := i.finishUpdateLocked(now, false)
+	action := i.finishUpdateLocked(now, expired)
 	i.mu.Unlock()
 	i.applyAction(action)
 	return changed
@@ -1458,8 +1755,18 @@ func (i *Island) ToggleExpanded(now time.Time) bool {
 		i.mu.Unlock()
 		return false
 	}
-	i.state.Tick(now)
-	if i.state.Panel() == PanelNone && !i.panelEnabled(PanelMedia) {
+	expired := i.syncExpiredTimerPanelLocked(now)
+	defaultPanel := PanelMedia
+	if i.state.TimerSelected() || i.state.Mode == ModeTimer {
+		defaultPanel = PanelTimer
+	}
+	if i.state.Panel() == PanelNone && !i.panelEnabled(defaultPanel) {
+		if expired {
+			action := i.finishUpdateLocked(now, true)
+			i.mu.Unlock()
+			i.applyAction(action)
+			return false
+		}
 		i.mu.Unlock()
 		return false
 	}
@@ -1481,14 +1788,24 @@ func (i *Island) SetExpanded(expanded bool, now time.Time) bool {
 		i.mu.Unlock()
 		return false
 	}
-	i.state.Tick(now)
-	if expanded && i.state.Panel() == PanelNone && !i.panelEnabled(PanelMedia) {
+	expired := i.syncExpiredTimerPanelLocked(now)
+	defaultPanel := PanelMedia
+	if i.state.TimerSelected() || i.state.Mode == ModeTimer {
+		defaultPanel = PanelTimer
+	}
+	if expanded && i.state.Panel() == PanelNone && !i.panelEnabled(defaultPanel) {
+		if expired {
+			action := i.finishUpdateLocked(now, true)
+			i.mu.Unlock()
+			i.applyAction(action)
+			return false
+		}
 		i.mu.Unlock()
 		return false
 	}
 	wasExpanded := i.state.Expanded()
 	nowExpanded := i.state.SetExpanded(expanded, now)
-	action := i.finishUpdateLocked(now, wasExpanded != nowExpanded)
+	action := i.finishUpdateLocked(now, expired || wasExpanded != nowExpanded)
 	i.mu.Unlock()
 	i.applyAction(action)
 	return nowExpanded
@@ -2173,6 +2490,8 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 		WorkspaceSelected:     i.paintedGeom.WorkspaceSelected,
 		WorkspaceWindow:       i.paintedGeom.WorkspaceWindow,
 		Media:                 i.state.Media,
+		Timer:                 i.state.Timer,
+		TimerDone:             i.state.TimerDone(),
 		Artwork:               i.artwork,
 		EQElapsed:             eqTime,
 		MediaPosition:         mediaPosition,
@@ -2198,6 +2517,20 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 			i.geomEpoch++
 		}
 		i.cancelStopArmLocked()
+		i.cancelTimerArmLocked()
+	}
+	timerHitsChanged := prevHits.TimerPanel != hits.TimerPanel ||
+		prevHits.TimerPreset5 != hits.TimerPreset5 ||
+		prevHits.TimerPreset15 != hits.TimerPreset15 ||
+		prevHits.TimerPreset25 != hits.TimerPreset25 ||
+		prevHits.TimerPrimary != hits.TimerPrimary ||
+		prevHits.TimerPrimaryResume != hits.TimerPrimaryResume ||
+		prevHits.TimerCancel != hits.TimerCancel
+	if timerHitsChanged {
+		if !shellChanged {
+			i.geomEpoch++
+		}
+		i.cancelTimerArmLocked()
 	}
 	if mediaAnimationAllowed(i.state, i.closed, i.externalPacing.Load()) {
 		i.lastMediaPaint = now
@@ -2311,6 +2644,12 @@ func (i *Island) onHover(x, y int32, inside bool) {
 			i.cancelStopArmLocked()
 		}
 	}
+	if i.timerArm.active {
+		arm := i.timerArm
+		if !inside || !i.timerArmValidLocked(arm, x, y, i.currentTime()) {
+			i.cancelTimerArmLocked()
+		}
+	}
 	if i.state != nil && i.state.Panel() == PanelWallpaper {
 		changed := i.wallpaperHoverLocked(x, y, inside)
 		i.mu.Unlock()
@@ -2327,6 +2666,15 @@ func (i *Island) onHover(x, y int32, inside bool) {
 		}
 		if (target == HitPrev || target == HitPlayPause || target == HitNext || target == HitSeek) &&
 			(!i.mediaCardHitsActiveLocked() || i.hits.MediaGeneration != i.state.Media.TrackGeneration) {
+			target = HitNone
+		}
+		if (target == HitTimerPreset5 || target == HitTimerPreset15 || target == HitTimerPreset25 ||
+			target == HitTimerPauseResume || target == HitTimerCancel) &&
+			(!i.timerPanelHitsActiveLocked() || func() bool {
+				action := i.timerActionForTargetLocked(target)
+				_, ok := i.timerHitRectLocked(action)
+				return !ok
+			}()) {
 			target = HitNone
 		}
 	}
@@ -2447,7 +2795,15 @@ func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
 					}
 				}
 			case HitPill:
-				if i.panelEnabled(PanelMedia) {
+				if i.hits.Panel != PanelNone || i.hits.Mode != i.state.Mode {
+					break
+				}
+				if i.state.Mode == ModeTimer {
+					if i.panelEnabled(PanelTimer) {
+						i.state.SetPanel(PanelTimer, now)
+						action = i.finishUpdateLocked(now, true)
+					}
+				} else if i.panelEnabled(PanelMedia) {
 					i.state.SetPanel(PanelMedia, now)
 					action = i.finishUpdateLocked(now, true)
 				}
@@ -2466,6 +2822,12 @@ func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
 	} else {
 		switch button {
 		case wl.BtnLeft:
+			if panel == PanelTimer {
+				action = i.handleTimerPressLocked(target, x, y, pressID, now)
+				i.mu.Unlock()
+				i.applyAction(action)
+				return
+			}
 			if panel == PanelWallpaper {
 				handled, wallAction, wallApply := i.wallpaperPressLocked(target, x, y, now)
 				if handled {
@@ -2554,6 +2916,12 @@ func (i *Island) onMotion(x, y int32, pressID uint64) {
 			i.cancelStopArmLocked()
 		}
 	}
+	if i.timerArm.active {
+		arm := i.timerArm
+		if pressID != arm.pressID || !i.timerArmValidLocked(arm, x, y, now) {
+			i.cancelTimerArmLocked()
+		}
+	}
 	if !i.scrub.active || i.scrub.pressID != pressID {
 		i.mu.Unlock()
 		return
@@ -2585,6 +2953,44 @@ func (i *Island) onRelease(x, y int32, button uint32, pressID uint64) {
 	i.mu.Lock()
 	if i.closed {
 		i.mu.Unlock()
+		return
+	}
+	if i.timerArm.active {
+		arm := i.timerArm
+		i.cancelTimerArmLocked()
+		if pressID != arm.pressID {
+			i.mu.Unlock()
+			return
+		}
+		if i.timerPanelExpiredAtLocked(now) {
+			expired := i.syncExpiredTimerPanelLocked(now)
+			action := i.finishUpdateLocked(now, expired)
+			i.mu.Unlock()
+			i.applyAction(action)
+			return
+		}
+		commit := i.timerArmValidLocked(arm, x, y, now)
+		i.mu.Unlock()
+		if commit {
+			switch arm.action {
+			case timerActionPreset5, timerActionPreset15, timerActionPreset25:
+				if cb := i.callbacks.OnTimerPreset; cb != nil {
+					cb(arm.action.presetDuration(), arm.session, arm.generation)
+				}
+			case timerActionPause:
+				if cb := i.callbacks.OnTimerPause; cb != nil {
+					cb(arm.session, arm.generation)
+				}
+			case timerActionResume:
+				if cb := i.callbacks.OnTimerResume; cb != nil {
+					cb(arm.session, arm.generation)
+				}
+			case timerActionCancel:
+				if cb := i.callbacks.OnTimerCancel; cb != nil {
+					cb(arm.session, arm.generation)
+				}
+			}
+		}
 		return
 	}
 	if i.stopArm.active {
@@ -2662,6 +3068,9 @@ func (i *Island) onCancel(pressID uint64) {
 	if i.stopArm.active && (pressID == i.stopArm.pressID || pressID == 0) {
 		i.cancelStopArmLocked()
 	}
+	if i.timerArm.active && (pressID == i.timerArm.pressID || pressID == 0) {
+		i.cancelTimerArmLocked()
+	}
 	if !i.scrub.active || i.scrub.pressID != pressID {
 		i.mu.Unlock()
 		return
@@ -2713,20 +3122,42 @@ func (i *Island) onHorizontalScroll(x, y int32, notches int, first bool) {
 		i.mu.Unlock()
 		return
 	}
-	if i.state.Mode != ModeClock && i.state.Mode != ModeMedia {
+	mode := i.state.Mode
+	if mode != ModeClock && mode != ModeMedia && mode != ModeTimer {
 		i.mu.Unlock()
 		return
 	}
-	if i.hits.Mode != i.state.Mode || i.hits.Panel != PanelNone ||
+	if i.hits.Mode != mode || i.hits.Panel != PanelNone ||
 		!containsPoint(i.hits.Pill, x, y) {
 		i.mu.Unlock()
 		return
 	}
-	destination := ModeClock
-	if notches < 0 {
-		destination = ModeMedia
+	var destination Mode
+	switch mode {
+	case ModeMedia:
+		if notches < 0 {
+			i.mu.Unlock()
+			return
+		}
+		destination = ModeClock
+	case ModeClock:
+		if notches >= 0 {
+			destination = ModeTimer
+		} else {
+			destination = ModeMedia
+		}
+	case ModeTimer:
+		if notches >= 0 {
+			i.mu.Unlock()
+			return
+		}
+		destination = ModeClock
 	}
-	_, changed := i.selectCompactPreferenceLocked(destination, now)
+	accepted, changed := i.selectCompactPreferenceLocked(destination, now)
+	if !accepted {
+		i.mu.Unlock()
+		return
+	}
 	action := i.finishUpdateLocked(now, changed)
 	i.mu.Unlock()
 	i.applyAction(action)
@@ -2764,6 +3195,10 @@ func (i *Island) onScroll(x, y int32, notches int) {
 			callback = i.callbacks.OnVolumeStep
 		case PanelQuick:
 			// Quick panel sliders are wired in a later phase; consume scroll.
+		case PanelTimer:
+			// Timer card consumes scroll and refreshes its idle deadline.
+			i.state.TouchPanel(now)
+			action = i.finishUpdateLocked(now, false)
 		case PanelWallpaper:
 			action = i.scrollWallpaperLocked(notches, now)
 		case PanelNotifications:

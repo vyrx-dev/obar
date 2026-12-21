@@ -1604,12 +1604,30 @@ func TestCompactPressExpansionScrollOnlyAndTailAfterPress(t *testing.T) {
 	pixels := make([]byte, int(CompactWidth*CompactHeight*4))
 
 	// Scroll-only on the compact clock never opens a panel or leaks sidebar
-	// callbacks; with no media, Media selection is rejected and Clock no-ops.
+	// callbacks: positive X advances to Timer, negative X returns to Clock, and
+	// negative X from Clock with no eligible media stays put.
 	island.hits = gestureHits(PanelNone, false, false)
 	island.onHorizontalScroll(50, 50, 1, true)
-	island.onHorizontalScroll(50, 50, -1, true)
+	if island.Panel() != PanelNone || island.Mode() != ModeTimer {
+		t.Fatalf("positive flick from clock panel=%v mode=%v, want timer", island.Panel(), island.Mode())
+	}
+	clock.now = clock.now.Add(MorphDuration)
+	island.Advance(clock.now)
+	island.draw(pixels, CompactWidth, CompactHeight, CompactWidth*4, 1)
+	timerCX := island.hits.Pill.X + island.hits.Pill.Width/2
+	timerCY := island.hits.Pill.Y + island.hits.Pill.Height/2
+	island.onHorizontalScroll(timerCX, timerCY, -1, true)
 	if island.Panel() != PanelNone || island.Mode() != ModeClock {
-		t.Fatalf("scroll-only clock panel=%v mode=%v", island.Panel(), island.Mode())
+		t.Fatalf("negative flick from timer panel=%v mode=%v, want clock", island.Panel(), island.Mode())
+	}
+	clock.now = clock.now.Add(MorphDuration)
+	island.Advance(clock.now)
+	island.draw(pixels, CompactWidth, CompactHeight, CompactWidth*4, 1)
+	clockCX := island.hits.Pill.X + island.hits.Pill.Width/2
+	clockCY := island.hits.Pill.Y + island.hits.Pill.Height/2
+	island.onHorizontalScroll(clockCX, clockCY, -1, true)
+	if island.Panel() != PanelNone || island.Mode() != ModeClock {
+		t.Fatalf("negative flick from ineligible clock panel=%v mode=%v, want clock", island.Panel(), island.Mode())
 	}
 	if counters.workspace != 0 || counters.volume != 0 || counters.brightness != 0 ||
 		counters.wallpaper != 0 || counters.notifications != 0 || counters.mediaNext != 0 ||

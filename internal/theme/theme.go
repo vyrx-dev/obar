@@ -722,6 +722,18 @@ var (
 	// WallpaperDimOverlay fades a side preview towards the card surface without
 	// copying the image, so the carousel keeps its 0.65 opacity rhythm.
 	WallpaperDimOverlay = color.RGBA{R: 0x14, G: 0x14, B: 0x14, A: 0x73}
+
+	// Island timer tones. Idle and running use the clock foreground, paused
+	// steps down to secondary, and completion uses the shared warning amber.
+	IslandTimerIdleForeground      = ClockForeground
+	IslandTimerRunningForeground   = ClockForeground
+	IslandTimerPausedForeground    = MenuSecondaryForeground
+	IslandTimerDoneForeground      = WarningForeground
+	IslandTimerButtonFill          = MenuPanelBackground
+	IslandTimerButtonHoverFill     = AccentSurface
+	IslandTimerButtonForeground    = MenuForeground
+	IslandTimerButtonHoverText     = MenuHoverForeground
+	IslandTimerPauseBarsForeground = MenuSecondaryForeground
 )
 
 // Opill panel logical dimensions and gutter bounds, shared between geometry,
@@ -894,4 +906,31 @@ const (
 	IslandWallpaperErrorPillHeight         int32 = 26
 	IslandWallpaperErrorPillRadius         int32 = 13
 	IslandWallpaperErrorTextInset          int32 = 10
+
+	// Compact timer pill (124x28, 138x28 with recording dot) and expanded
+	// timer control card (252x108, r28). All values are logical pixels relative
+	// to the pill's top-left corner unless noted.
+	IslandCompactTimerWidth      int32 = 124
+	IslandCompactTimerRecWidth   int32 = 138
+	IslandTimerTextInsetX        int32 = 4
+	IslandTimerCardWidth         int32 = 252
+	IslandTimerCardHeight        int32 = 108
+	IslandTimerHeaderCenterY     int32 = 30
+	IslandTimerHeaderHeight      int32 = 24
+	IslandTimerButtonY           int32 = 56
+	IslandTimerButtonHeight      int32 = 34
+	IslandTimerButtonMarginX     int32 = 16
+	IslandTimerButtonGap         int32 = 8
+	IslandTimerButtonPresetWidth int32 = 68
+	IslandTimerButtonActionWidth int32 = 106
+	IslandTimerButtonRadius      int32 = 17
+	IslandTimerPauseBarWidth     int32 = 2
+	IslandTimerPauseBarHeight    int32 = 8
+	IslandTimerPauseBarGap       int32 = 2
+	IslandTimerPauseBarRadius    int32 = 1
+	IslandTimerPauseTextGap      int32 = 4
+	IslandTimerDoneCueWidth      int32 = 18
+	IslandTimerDoneCueHeight     int32 = 2
+	IslandTimerDoneCueBottom     int32 = 6
+	IslandTimerDoneCueRadius     int32 = 1
 )
