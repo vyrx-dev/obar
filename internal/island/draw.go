@@ -423,9 +423,6 @@ func workspaceIsActive(workspace Workspace) bool {
 
 func drawCompactMedia(canvas *render.Canvas, faces *render.FaceSet, scale int32, m pillMetrics, frame Frame) {
 	layout := layoutCompactMedia(m)
-	if !layout.fits {
-		return
-	}
 	if layout.showArtwork {
 		drawArtworkView(canvas, faces, scale, layout.art, frame.Artwork, theme.IslandCompactArtSize, theme.IslandCompactArtRadius, true)
 	}
@@ -604,7 +601,13 @@ func drawExpandedMedia(canvas *render.Canvas, faces *render.FaceSet, scale int32
 	}
 	layout := content.layout
 	if !layout.fits {
-		return
+		insetX := px(6, scale)
+		insetY := px(4, scale)
+		pill := pillPhysicalRect(m.pillW, m.pillH, canvas.W, canvas.H, scale)
+		if pill.Width <= 2*insetX || pill.Height <= 2*insetY {
+			return
+		}
+		canvas.SetClip(pill.X+insetX, pill.Y+insetY, pill.Width-2*insetX, pill.Height-2*insetY)
 	}
 	if !frame.Media.Visible {
 		drawDateInfo(canvas, faces, scale, layout, frame)

@@ -993,3 +993,84 @@ func TestMediaSettledPositionAndTimelineRev(t *testing.T) {
 		}
 	})
 }
+
+func TestMediaMorphPaintsContentBeforeSettling(t *testing.T) {
+	faces := testFaces(t, 1)
+	countInteriorDiff := func(a, b []byte, rect wl.InputRect, stride int32) int {
+		diff := 0
+		for y := rect.Y + 4; y < rect.Y+rect.Height-4; y++ {
+			for x := rect.X + 6; x < rect.X+rect.Width-6; x++ {
+				off := int(y*stride + x*4)
+				if a[off] != b[off] || a[off+1] != b[off+1] || a[off+2] != b[off+2] || a[off+3] != b[off+3] {
+					diff++
+				}
+			}
+		}
+		return diff
+	}
+
+	t.Run("expanded media card and Date/Info fallback paint while morphing", func(t *testing.T) {
+		width, height := ExpandedWidth, ExpandedHeight
+		stride := width * 4
+		blank := make([]byte, int(stride*height))
+		painted := make([]byte, int(stride*height))
+
+		for _, tc := range []struct {
+			name    string
+			visible bool
+			pillW   float64
+			pillH   float64
+		}{
+			{"active media mid-morph", true, 260, 110},
+			{"active media near-settled", true, 350, 147},
+			{"date info fallback mid-morph", false, 260, 110},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				frame := targetFrame(ModeExpanded, testBase)
+				frame.PillW = tc.pillW
+				frame.PillH = tc.pillH
+				frame.PillRadius = ExpandedPillRadius
+				if tc.visible {
+					frame.Media = MediaInfo{
+						Title: "Midnight City", Artist: "M83", Album: "Hurry Up",
+						Playing: true, Visible: true, Length: 4 * time.Minute,
+						CanControl: true, CanPlay: true, CanPause: true, CanSeek: true,
+						TrackGeneration: 1,
+					}
+					frame.MediaPosKnown = true
+					frame.MediaPosition = time.Minute
+				}
+				// Paint bare pill shell (nil faces skips content) as baseline.
+				Draw(blank, width, height, stride, 1, frame, nil)
+				hits := Draw(painted, width, height, stride, 1, frame, faces)
+				if hits.HasTransport || hits.HasSeek || hits.HasRecording {
+					t.Fatalf("unsettled hits = %+v, want none until settled", hits)
+				}
+				pill := pillPhysicalRect(frame.PillW, frame.PillH, width, height, 1)
+				if diff := countInteriorDiff(blank, painted, pill, stride); diff == 0 {
+					t.Fatalf("%s drew an empty expanded canvas at %.0fx%.0f", tc.name, tc.pillW, tc.pillH)
+				}
+			})
+		}
+	})
+
+	t.Run("compact media paints artwork and title while widening", func(t *testing.T) {
+		width, height := CompactWidth, CompactHeight
+		stride := width * 4
+		blank := make([]byte, int(stride*height))
+		painted := make([]byte, int(stride*height))
+
+		frame := targetFrame(ModeMedia, testBase)
+		frame.PillW = 150
+		frame.PillH = CompactPillHeight
+		frame.PillRadius = CompactPillRadius
+		frame.Media = MediaInfo{Title: "Midnight City", Artist: "M83", Playing: true, Visible: true}
+
+		Draw(blank, width, height, stride, 1, frame, nil)
+		Draw(painted, width, height, stride, 1, frame, faces)
+		pill := pillPhysicalRect(frame.PillW, frame.PillH, width, height, 1)
+		if diff := countInteriorDiff(blank, painted, pill, stride); diff == 0 {
+			t.Fatalf("compact media drew an empty pill at %.0fx%.0f", frame.PillW, frame.PillH)
+		}
+	})
+}
