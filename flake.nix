@@ -11,7 +11,7 @@
         pname = "obar";
         version = "0.8.4";
         src = ./.;
-        vendorHash = "sha256-AW71pe0Ajl2b/A8DyOVuUZwD+s72Zh2Ho9YFShkDZPw=";
+        vendorHash = "sha256-WkQ6j8E5LMwyDbZCJSE6opuQhhTsfrwQ4tWQqxY4MFg=";
         subPackages = [ "cmd/obar" ];
         nativeBuildInputs = with pkgs; [ pkg-config ];
         buildInputs = with pkgs; [

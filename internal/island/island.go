@@ -83,10 +83,22 @@ type Island struct {
 	drawMaxNs      atomic.Uint64
 }
 
-// New creates the top-anchored opill layer surface, registers Draw, InputRegion,
-// BlurRegion and OnFrame, and realizes its initial frame. The surface starts in
-// the compact tier (320x44) with a resting Clock pill.
+// Options configures the visual style of an Island surface.
+type Options struct {
+	Style Style
+}
+
+// New creates the top-anchored opill layer surface with default floating-pill
+// styling, registers Draw, InputRegion, BlurRegion and OnFrame, and realizes
+// its initial frame.
 func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, faces *render.FaceSet, callbacks Callbacks, onFirstFrame func()) (*Island, error) {
+	return NewWithOptions(client, output, info, faces, callbacks, onFirstFrame, Options{Style: StyleFloating})
+}
+
+// NewWithOptions creates the top-anchored opill layer surface configured with
+// opts (floating pill or attached notch), registers Draw, InputRegion,
+// BlurRegion and OnFrame, and realizes its initial frame.
+func NewWithOptions(client *wl.Client, output *wl.Output, info wl.OutputInfo, faces *render.FaceSet, callbacks Callbacks, onFirstFrame func(), opts Options) (*Island, error) {
 	scale := info.Scale
 	if scale < 1 {
 		scale = 1
@@ -94,7 +106,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, faces *render
 	now := time.Now()
 	state := NewState()
 	state.Tick(now)
-	geom := NewGeometry()
+	geom := NewGeometryWithStyle(opts.Style)
 	geom.SetMode(ModeClock, now)
 	instance := &Island{
 		client:      client,
@@ -580,6 +592,7 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 	// LayerSurface.paint) commit regions for this exact frame.
 	i.paintedGeom = *i.geom
 	frame := Frame{
+		Style:      i.paintedGeom.Style,
 		Mode:       i.state.Mode,
 		Now:        now,
 		Recording:  i.state.Recording,
@@ -590,6 +603,7 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 		PillW:      i.paintedGeom.W,
 		PillH:      i.paintedGeom.H,
 		PillRadius: i.paintedGeom.Radius,
+		EarRadius:  i.paintedGeom.EarRadius,
 	}
 	hits := Draw(pixels, width, height, stride, scale, frame, i.faces)
 	i.hits = hits

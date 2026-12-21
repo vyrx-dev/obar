@@ -11,7 +11,7 @@ Grouped by what OBAR needs them for. `[optional]` means the bar still starts and
 
 The repo's `flake.nix` provides both a buildable package (`nix build`) and a full development shell (`nix develop`). On other Linux distributions, install the matching development packages (`freetype`, `fontconfig`, `libxkbcommon`, `pkg-config`, `gcc`; plus `wayland`, `wayland-protocols`, and `wlr-protocols` only if regenerating protocol bindings).
 
-`golang.org/x/image/{webp,bmp,tiff,draw}` and `github.com/srwiley/{oksvg,rasterx}` are compiled directly into the binary for wallpaper previews, media cover art, and SVG tray/provider icons. No external SVG rasteriser (`rsvg-convert`, `resvg`, `gdk-pixbuf`) is required.
+`golang.org/x/image/{webp,bmp,tiff,draw}`, `github.com/srwiley/{oksvg,rasterx}`, and `github.com/BurntSushi/toml` are compiled directly into the binary for wallpaper previews, media cover art, SVG tray/provider icons, and TOML configuration parsing. No external SVG rasteriser (`rsvg-convert`, `resvg`, `gdk-pixbuf`) is required.
 
 ## Core Runtime
 

@@ -68,6 +68,7 @@ func containsPoint(rect wl.InputRect, x, y int32) bool {
 
 // Frame is the immutable input to Draw. Geometry values are logical pixels.
 type Frame struct {
+	Style      Style
 	Mode       Mode
 	Now        time.Time
 	Recording  bool
@@ -78,6 +79,7 @@ type Frame struct {
 	PillW      float64
 	PillH      float64
 	PillRadius float64
+	EarRadius  float64
 }
 
 // Glyph constants keep the icon strings allocation-free in the hot draw loop.
@@ -161,7 +163,7 @@ func metricsFor(frame Frame, width, scale int32) pillMetrics {
 	surfaceW := float64(width) / float64(scale)
 	return pillMetrics{
 		pillX: (surfaceW - frame.PillW) / 2,
-		pillY: float64(TopMargin),
+		pillY: float64(topMarginForStyle(frame.Style)),
 		pillW: frame.PillW,
 		pillH: frame.PillH,
 		pillR: frame.PillRadius,
@@ -201,9 +203,10 @@ func layoutExpanded(m pillMetrics) expandedLayout {
 	return expandedLayout{topRowY: topRowY, stop: stop, prev: prev, playPause: playPause, next: next}
 }
 
-// Draw paints one pill frame into an ARGB8888 buffer and returns its exact hit
-// rectangles. The buffer is cleared first so a shrinking pill leaves zero ghost
-// pixels, and content is clipped to the morphing pill rectangle.
+// Draw paints one island frame (floating pill or attached notch) into an
+// ARGB8888 buffer and returns its exact hit rectangles. The buffer is cleared
+// first so a shrinking island leaves zero ghost pixels, and content is clipped
+// to the morphing body rectangle.
 func Draw(pixels []byte, width, height, stride, scale int32, frame Frame, faces *render.FaceSet) HitRects {
 	canvas := &render.Canvas{Pix: pixels, W: width, H: height, Stride: stride}
 	canvas.Clear()
@@ -211,20 +214,26 @@ func Draw(pixels []byte, width, height, stride, scale int32, frame Frame, faces 
 		scale = 1
 	}
 	if frame.PillW <= 0 || frame.PillH <= 0 {
-		target := targetPill(frame.Mode)
-		frame.PillW, frame.PillH, frame.PillRadius = target.w, target.h, target.r
+		target := targetPillForStyle(frame.Mode, frame.Style)
+		frame.PillW, frame.PillH, frame.PillRadius, frame.EarRadius = target.w, target.h, target.r, target.earR
 	}
 	m := metricsFor(frame, width, scale)
-	physicalPill := pillPhysicalRect(frame.PillW, frame.PillH, width, height, scale)
+	physicalPill := pillPhysicalRectForStyle(frame.Style, frame.PillW, frame.PillH, width, height, scale)
 	hits := computeHits(m, frame, physicalPill, scale)
 	if physicalPill.Width <= 0 || physicalPill.Height <= 0 {
 		return hits
 	}
 
 	radius := int32(math.Round(m.pillR * float64(scale)))
-	canvas.FillAndStrokeRoundRect(physicalPill.X, physicalPill.Y, physicalPill.Width, physicalPill.Height,
-		radius, radius, radius, radius, scale,
-		theme.WithSurfaceOpacity(theme.OSDCapsuleBackground), theme.MenuDivider)
+	bg := theme.WithSurfaceOpacity(theme.OSDCapsuleBackground)
+	if frame.Style == StyleNotch {
+		earR := int32(math.Round(frame.EarRadius * float64(scale)))
+		canvas.FillAndStrokeAttachedNotch(physicalPill.X, physicalPill.Y, physicalPill.Width, physicalPill.Height,
+			earR, radius, scale, bg, theme.MenuDivider)
+	} else {
+		canvas.FillAndStrokeRoundRect(physicalPill.X, physicalPill.Y, physicalPill.Width, physicalPill.Height,
+			radius, radius, radius, radius, scale, bg, theme.MenuDivider)
+	}
 	canvas.SetClip(physicalPill.X, physicalPill.Y, physicalPill.Width, physicalPill.Height)
 
 	if faces == nil || faces.Primary == nil {

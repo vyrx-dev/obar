@@ -37,15 +37,19 @@ const (
 
 func main() {
 	startedAt := time.Now()
+	configPath := flag.String("config", "", "path to opill config.toml (default: ${XDG_CONFIG_HOME:-~/.config}/opill/config.toml)")
+	styleFlag := flag.String("style", "", "override island style: floating (pill) or notch (attached to top edge)")
+	opacityFlag := flag.String("opacity", "", "override surface opacity: opaque or dim")
+	outputFlag := flag.String("output", "", "override target output name (e.g. eDP-1)")
 	benchMorph := flag.Duration("bench-morph", 0, "drive synthetic morph cycles for this duration (0 = interactive daemon)")
-	benchHz := flag.Int("bench-hz", 60, "pacing rate for -bench-morph (60 or 144)")
+	benchHz := flag.Int("bench-hz", 60, "pacing rate in Hz for -bench-morph (30-360)")
 	flag.Parse()
 	if *benchMorph < 0 {
 		fmt.Fprintf(os.Stderr, "opill: -bench-morph must not be negative\n")
 		os.Exit(2)
 	}
-	if *benchHz != 60 && *benchHz != 144 {
-		fmt.Fprintf(os.Stderr, "opill: -bench-hz must be 60 or 144, got %d\n", *benchHz)
+	if *benchHz < 30 || *benchHz > 360 {
+		fmt.Fprintf(os.Stderr, "opill: -bench-hz must be between 30 and 360, got %d\n", *benchHz)
 		os.Exit(2)
 	}
 	if *benchMorph == 0 && *benchHz != 60 {
@@ -53,12 +57,41 @@ func main() {
 		os.Exit(2)
 	}
 
+	cfg, err := island.LoadConfig(*configPath)
+	if err != nil {
+		if strings.TrimSpace(*configPath) != "" {
+			log.Fatalf("opill: load config: %v", err)
+		}
+		log.Printf("opill: config warning: %v (using defaults)", err)
+		cfg = island.DefaultConfig()
+	}
+	if strings.TrimSpace(*styleFlag) != "" {
+		style, parseErr := island.ParseStyle(*styleFlag)
+		if parseErr != nil {
+			fmt.Fprintf(os.Stderr, "opill: %v\n", parseErr)
+			os.Exit(2)
+		}
+		cfg.Style = style
+	}
+	if strings.TrimSpace(*opacityFlag) != "" {
+		op := strings.ToLower(strings.TrimSpace(*opacityFlag))
+		if op != island.SurfaceOpacityOpaque && op != island.SurfaceOpacityDimmed {
+			fmt.Fprintf(os.Stderr, "opill: invalid -opacity %q (want %q or %q)\n", *opacityFlag, island.SurfaceOpacityOpaque, island.SurfaceOpacityDimmed)
+			os.Exit(2)
+		}
+		cfg.SurfaceOpacity = op
+	}
+	if strings.TrimSpace(*outputFlag) != "" {
+		cfg.Output = strings.TrimSpace(*outputFlag)
+	}
+	theme.SurfaceOpacity.Store(uint32(cfg.ThemeOpacity()))
+
 	client, err := wl.Connect()
 	if err != nil {
 		log.Fatalf("opill: %v", err)
 	}
 	niriClient := niri.NewClient()
-	output, info, err := pickOutput(client, niriClient)
+	output, info, err := pickOutput(client, niriClient, cfg.Output)
 	if err != nil {
 		_ = client.Close()
 		log.Fatalf("opill: %v", err)
@@ -77,6 +110,9 @@ func main() {
 	audioClient := audio.New()
 	brightnessClient := brightness.New()
 	mprisClient := mpris.New()
+	if cfg.MediaPlayer != "" {
+		mprisClient.Select(cfg.MediaPlayer)
+	}
 	systemClient := system.NewWithSampling(system.Sampling{Recording: true})
 
 	pointer, pointerErr := wl.NewPointer(client)
@@ -120,7 +156,9 @@ func main() {
 		default:
 		}
 	}
-	instance, err := island.New(client, output, info, faces, callbacks, onFirstFrame)
+	instance, err := island.NewWithOptions(client, output, info, faces, callbacks, onFirstFrame, island.Options{
+		Style: cfg.Style,
+	})
 	if err != nil {
 		closeClients(clockClient, audioClient, brightnessClient, mprisClient, systemClient, pointer, client)
 		log.Fatalf("opill: create surface: %v", err)
@@ -455,10 +493,19 @@ func workspaceStepID(workspaces []niri.Workspace, notches int) (uint64, bool) {
 	return workspaces[next].ID, true
 }
 
-func pickOutput(client *wl.Client, niriClient *niri.Client) (*wl.Output, wl.OutputInfo, error) {
+func pickOutput(client *wl.Client, niriClient *niri.Client, preferred string) (*wl.Output, wl.OutputInfo, error) {
 	outputs := client.OutputsSnapshot()
 	if len(outputs) == 0 {
 		return nil, wl.OutputInfo{}, fmt.Errorf("no outputs found")
+	}
+	if preferred != "" {
+		for _, output := range outputs {
+			info := output.Snapshot()
+			if strings.EqualFold(info.DisplayName, preferred) {
+				return output, info, nil
+			}
+		}
+		log.Printf("opill: preferred output %q not found; falling back to focused output", preferred)
 	}
 	focused, _ := niriClient.FocusedOutput()
 	if focused != "" {

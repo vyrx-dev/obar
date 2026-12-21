@@ -71,6 +71,66 @@ func RoundedBlurRects(x, y, w, h, topLeft, topRight, bottomRight, bottomLeft int
 	return rects
 }
 
+// NotchBlurRects turns a top-attached notch (body [x, x+w) x [y, y+h) with
+// concave outer top ears of radius earRadius and convex bottom corners of
+// radius bottomRadius) into merged strictly-inside logical rectangles for
+// ext_background_effect_v1.
+func NotchBlurRects(x, y, w, h, earRadius, bottomRadius int32) []InputRect {
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	botLimit := w / 2
+	if h < botLimit {
+		botLimit = h
+	}
+	botR := clampBlurRadius(bottomRadius, botLimit)
+	earR := clampBlurRadius(earRadius, h-botR)
+	if earR == 0 && botR == 0 {
+		return []InputRect{{X: x, Y: y, Width: w, Height: h}}
+	}
+
+	capHint := earR + botR + 1
+	if capHint > h {
+		capHint = h
+	}
+	rects := make([]InputRect, 0, capHint)
+	for row := int32(0); row < h; row++ {
+		var rowX, width int32
+		switch {
+		case earR > 0 && row < earR:
+			// Strict inward width along the concave ear: evaluate at the bottom
+			// edge of this row (row+1), where the ear is narrowest.
+			dy := float64(earR - (row + 1))
+			r := float64(earR)
+			earExt := earR - int32(math.Ceil(math.Sqrt(max(0.0, r*r-dy*dy))))
+			if earExt < 0 {
+				earExt = 0
+			}
+			rowX = x - earExt
+			width = w + 2*earExt
+		case botR > 0 && row >= h-botR:
+			inset := blurCircleInset(botR, float64(row+1-(h-botR)))
+			rowX = x + inset
+			width = w - 2*inset
+		default:
+			rowX = x
+			width = w
+		}
+		if width <= 0 {
+			continue
+		}
+		if count := len(rects); count > 0 {
+			last := &rects[count-1]
+			if last.X == rowX && last.Width == width && last.Y+last.Height == y+row {
+				last.Height++
+				continue
+			}
+		}
+		rects = append(rects, InputRect{X: rowX, Y: y + row, Width: width, Height: 1})
+	}
+	return rects
+}
+
 // InwardLogicalRect converts a physical-pixel rectangle into surface-local
 // logical pixels by rounding every edge inward, so the result never reaches
 // past the painted pixels on HiDPI outputs.

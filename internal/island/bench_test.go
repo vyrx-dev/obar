@@ -101,15 +101,74 @@ func BenchmarkMorphCompactToExpanded144Hz1x(b *testing.B) {
 }
 
 func BenchmarkMorphCompactToExpanded144Hz2x(b *testing.B) {
-	benchmarkMorph(b, 2, ModeExpanded, time.Second/144)
+	benchmarkMorphStyle(b, StyleFloating, 2, ModeExpanded, time.Second/144)
+}
+
+func BenchmarkDrawNotchClock1x(b *testing.B) {
+	benchmarkDrawStyle(b, StyleNotch, 1, ModeClock)
+}
+
+func BenchmarkDrawNotchClock2x(b *testing.B) {
+	benchmarkDrawStyle(b, StyleNotch, 2, ModeClock)
+}
+
+func BenchmarkDrawNotchClock3x(b *testing.B) {
+	benchmarkDrawStyle(b, StyleNotch, 3, ModeClock)
+}
+
+func BenchmarkDrawNotchExpandedMedia2x(b *testing.B) {
+	benchmarkDrawStyle(b, StyleNotch, 2, ModeExpanded)
+}
+
+func BenchmarkDrawNotchExpandedMedia3x(b *testing.B) {
+	benchmarkDrawStyle(b, StyleNotch, 3, ModeExpanded)
+}
+
+func BenchmarkMorphNotchCompactToExpanded144Hz1x(b *testing.B) {
+	benchmarkMorphStyle(b, StyleNotch, 1, ModeExpanded, time.Second/144)
+}
+
+func BenchmarkMorphNotchCompactToExpanded144Hz2x(b *testing.B) {
+	benchmarkMorphStyle(b, StyleNotch, 2, ModeExpanded, time.Second/144)
+}
+
+func BenchmarkMorphNotchCompactToExpanded240Hz2x(b *testing.B) {
+	benchmarkMorphStyle(b, StyleNotch, 2, ModeExpanded, time.Second/240)
+}
+
+func benchmarkDrawStyle(b *testing.B, style Style, scale int32, mode Mode) {
+	faces := testFaces(b, scale)
+	pixels, width, height, stride := benchBuffer(scale, mode)
+	target := targetPillForStyle(mode, style)
+	var frame Frame
+	if mode == ModeExpanded {
+		frame = expandedBenchFrame()
+	} else {
+		frame = clockBenchFrame()
+	}
+	frame.Style = style
+	frame.PillW = target.w
+	frame.PillH = target.h
+	frame.PillRadius = target.r
+	frame.EarRadius = target.earR
+	b.ReportAllocs()
+	b.ResetTimer()
+	for iteration := 0; iteration < b.N; iteration++ {
+		benchSinkHits = Draw(pixels, width, height, stride, scale, frame, faces)
+	}
 }
 
 func benchmarkMorph(b *testing.B, scale int32, target Mode, interval time.Duration) {
+	benchmarkMorphStyle(b, StyleFloating, scale, target, interval)
+}
+
+func benchmarkMorphStyle(b *testing.B, style Style, scale int32, target Mode, interval time.Duration) {
 	faces := testFaces(b, scale)
 	pixels, width, height, stride := benchBuffer(scale, target)
 	frames := morphFrameCount(interval)
 	base := testBase
 	targetFrameBase := targetFrame(target, base)
+	targetFrameBase.Style = style
 	if target == ModeOSD {
 		targetFrameBase.OSD = OSDLevel{Kind: OSDVolume, Percent: 150}
 	} else {
@@ -125,7 +184,7 @@ func benchmarkMorph(b *testing.B, scale int32, target Mode, interval time.Durati
 	b.ReportAllocs()
 	b.ResetTimer()
 	for iteration := 0; iteration < b.N; iteration++ {
-		var geometry Geometry
+		geometry := NewGeometryWithStyle(style)
 		geometry.SetMode(ModeClock, base)
 		geometry.SetMode(target, base)
 		for frameIndex := 1; frameIndex <= frames; frameIndex++ {
@@ -136,6 +195,7 @@ func benchmarkMorph(b *testing.B, scale int32, target Mode, interval time.Durati
 			frame.PillW = geometry.W
 			frame.PillH = geometry.H
 			frame.PillRadius = geometry.Radius
+			frame.EarRadius = geometry.EarRadius
 			benchSinkHits = Draw(pixels, width, height, stride, scale, frame, faces)
 		}
 	}

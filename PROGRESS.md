@@ -29,6 +29,7 @@ Current baseline and regression invariants for **OBAR**. See [TODO.md](TODO.md) 
 | `2ded936` (`opill`) | `opill` warm idle (`60s`) | `244,463` | **13.60 MiB** | `7,556` / `6,314` / `56 kB` | `17.80 MiB` | **`0.25%`** | `15` | `0` | `941` | `14` | `7.17 MB` (`4.90 MB` stripped) |
 | `2ded936` (`opill`) | `opill` active morph `60 Hz` (`10s`, `267` drawn / `268` frame CBs, `154.3 µs` avg) | `102,895` | **12.19 MiB** | `6,112` / `6,314` / `56 kB` | `16.39 MiB` | **`1.20%`** | `12` | `0` | `4,447` | `13` | `7.17 MB` (`4.90 MB` stripped) |
 | `2ded936` (`opill`) | `opill` active morph `144 Hz` (`10s`, `577` drawn / `578` frame CBs, `143.5 µs` avg) | `97,171` | **9.82 MiB** | `6,056` / `6,314` / `56 kB` | `16.33 MiB` | **`1.90%`** | `19` | `0` | `10,903` | `16` | `7.17 MB` (`4.90 MB` stripped) |
+| `opill-notch` | `opill -style notch` active morph `144 Hz` (`10s`, `575` drawn / `575` frame CBs, `174.2 µs` avg) | `105,377` | **12.22 MiB** | `6,024` / `6,437` / `56 kB` | `16.36 MiB` | **`2.70%`** | `27` | `0` | `10,254` | `13` | `7.43 MB` |
 
 *Earlier isolated module-gating check (`0.8.1`, 1 output): all 15 modules enabled averaged `22.22 MiB` PSS / `27.63 MiB` RSS (`29` fds); all disabled averaged `18.35 MiB` PSS / `23.22 MiB` RSS (`21` fds, `0` CPU ticks).*
 
