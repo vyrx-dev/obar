@@ -229,7 +229,7 @@ func TestTierSizesAndGeometryTargets(t *testing.T) {
 		clamp int32
 	}{
 		{TierCompact, CompactWidth, CompactHeight, 0},
-		{TierExpanded, 360, 124, 0},
+		{TierExpanded, 368, 160, 0},
 		{TierPanel, 360, 228, 0},
 		{TierWide, 600, 228, 0},
 	}
@@ -254,8 +254,8 @@ func TestTierSizesAndGeometryTargets(t *testing.T) {
 		panel   PanelKind
 		w, h, r float64
 	}{
-		{ModeExpanded, PanelMedia, 344, 112, 28},
-		{ModeExpanded, PanelNone, 344, 112, 28},
+		{ModeExpanded, PanelMedia, 352, 148, 28},
+		{ModeExpanded, PanelNone, 352, 148, 28},
 		{ModeExpanded, PanelQuick, 344, 216, 28},
 		{ModeExpanded, PanelNotifications, 344, 216, 28},
 		{ModeExpanded, PanelWallpaper, 584, 216, 28},
@@ -445,7 +445,12 @@ type gestureCounters struct {
 }
 
 func gestureHits(panel PanelKind, transport, recording bool) HitRects {
+	mode := ModeExpanded
+	if panel == PanelNone {
+		mode = ModeClock
+	}
 	return HitRects{
+		Mode:         mode,
 		Panel:        panel,
 		Pill:         wl.InputRect{X: 0, Y: 0, Width: 100, Height: 100},
 		Recording:    wl.InputRect{X: 5, Y: 5, Width: 10, Height: 10},
@@ -468,9 +473,9 @@ func newGestureIsland(t *testing.T, mask PanelMask) (*Island, *gestureCounters) 
 	counters := &gestureCounters{}
 	island.callbacks = Callbacks{
 		OnStopRecording:      func() { counters.stop++ },
-		OnMediaPrev:          func() { counters.mediaPrev++ },
-		OnMediaPlayPause:     func() { counters.mediaPlayPause++ },
-		OnMediaNext:          func() { counters.mediaNext++ },
+		OnMediaPrev:          func(uint64) { counters.mediaPrev++ },
+		OnMediaPlayPause:     func(uint64) { counters.mediaPlayPause++ },
+		OnMediaNext:          func(uint64) { counters.mediaNext++ },
 		OnWorkspaceStep:      func(int) { counters.workspace++ },
 		OnVolumeStep:         func(int) { counters.volume++ },
 		OnBrightnessStep:     func(int) { counters.brightness++ },
@@ -579,6 +584,12 @@ func TestLeftRightMiddlePanelOpenSwitchCloseAndMaskGating(t *testing.T) {
 	// Media transport and recording clicks fire callbacks and touch the panel.
 	island.hits = gestureHits(PanelMedia, true, true)
 	island.SetPanel(PanelMedia, time.Now())
+	island.mu.Lock()
+	island.state.Media = MediaInfo{
+		Title: "Track", Playing: true, Visible: true,
+		CanControl: true, CanPlay: true, CanPause: true, CanGoNext: true, CanGoPrevious: true,
+	}
+	island.mu.Unlock()
 	island.onPress(25, 25, wl.BtnLeft, 1)
 	island.onPress(45, 25, wl.BtnLeft, 1)
 	island.onPress(65, 25, wl.BtnLeft, 1)
@@ -1200,6 +1211,128 @@ func TestSetLayerTopFailureKeepsOverlayAndRetries(t *testing.T) {
 	}
 }
 
+func TestMediaViewOSDCoverRestoreAndCrossTierMorphSafety(t *testing.T) {
+	rig := newPanelLifecycleRig(t, PanelMaskAll)
+	island := rig.island
+	var sizes [][2]int32
+	island.setSizeFn = func(width, height int32) error {
+		sizes = append(sizes, [2]int32{width, height})
+		return nil
+	}
+	playing := MediaInfo{
+		Title: "Track", Playing: true, Visible: true, CanControl: true, CanPlay: true, CanPause: true,
+	}
+	now := testBase
+	island.SetMedia(playing, now)
+	island.SetPanel(PanelMedia, now)
+	if view := island.MediaView(); view.Compact || !view.Card {
+		t.Fatalf("open media view = %+v, want card only", view)
+	}
+	select {
+	case <-island.MediaViewChanges():
+	default:
+		t.Fatal("opening Media panel did not signal MediaViewChanges")
+	}
+	// OSD covers the open card without changing panel kind or catcher.
+	osdAt := now.Add(100 * time.Millisecond)
+	island.ShowOSD(OSDLevel{Kind: OSDVolume, Percent: 60}, osdAt)
+	if island.Mode() != ModeOSD || island.Panel() != PanelMedia {
+		t.Fatalf("OSD over media = mode %v panel %v", island.Mode(), island.Panel())
+	}
+	if view := island.MediaView(); view.Compact || view.Card {
+		t.Fatalf("OSD-covered view = %+v, want both hidden", view)
+	}
+	if rig.catchers[0].hides != 0 || !island.catcherShown {
+		t.Fatal("OSD mutated catcher visibility")
+	}
+	select {
+	case <-island.MediaViewChanges():
+	default:
+		t.Fatal("OSD coverage did not signal MediaViewChanges")
+	}
+	island.Tick(osdAt.Add(OSDHoldDuration))
+	if island.Mode() != ModeExpanded || island.Panel() != PanelMedia {
+		t.Fatalf("OSD restore = mode %v panel %v", island.Mode(), island.Panel())
+	}
+	if view := island.MediaView(); !view.Card {
+		t.Fatalf("restored view = %+v, want card", view)
+	}
+	select {
+	case <-island.MediaViewChanges():
+	default:
+		t.Fatal("OSD restore did not signal MediaViewChanges")
+	}
+
+	// Media -> Quick grows immediately to the 360x228 panel tier; the outgoing
+	// 352 px shell fits with 4 px margins on each side.
+	mediaAt := osdAt.Add(2 * time.Second)
+	island.SetPanel(PanelMedia, mediaAt)
+	island.Advance(mediaAt.Add(MorphDuration))
+	if island.Tier() != TierExpanded {
+		t.Fatalf("settled media tier = %v, want expanded", island.Tier())
+	}
+	quickAt := mediaAt.Add(2 * time.Second)
+	island.SetPanel(PanelQuick, quickAt)
+	if island.Tier() != TierPanel {
+		t.Fatalf("Media->Quick tier = %v, want panel immediately", island.Tier())
+	}
+	if sizes[len(sizes)-1] != [2]int32{360, 228} {
+		t.Fatalf("Media->Quick surface = %v, want 360x228", sizes[len(sizes)-1])
+	}
+	// The first morph frame's pill still fits inside the panel surface.
+	island.Advance(quickAt.Add(MorphDuration / 4))
+	phys := island.geom.PillRect(360, 228, 1)
+	if phys.Width > 352 || phys.X < 4 || phys.X+phys.Width > 356 {
+		t.Fatalf("outgoing media pill %+v does not fit 360 panel surface", phys)
+	}
+	island.Advance(quickAt.Add(MorphDuration))
+	if island.Tier() != TierPanel {
+		t.Fatalf("settled Quick tier = %v, want panel", island.Tier())
+	}
+
+	// Quick -> Media keeps the panel tier until the 352x148 morph settles, then
+	// shrinks to the 368x160 expanded tier.
+	backAt := quickAt.Add(2 * time.Second)
+	island.SetPanel(PanelMedia, backAt)
+	if island.Tier() != TierPanel {
+		t.Fatalf("Quick->Media tier mid-morph = %v, want retained panel", island.Tier())
+	}
+	island.Advance(backAt.Add(MorphDuration / 2))
+	island.Advance(backAt.Add(MorphDuration))
+	if island.Tier() != TierExpanded {
+		t.Fatalf("Quick->Media settled tier = %v, want expanded", island.Tier())
+	}
+	if sizes[len(sizes)-1] != [2]int32{368, 160} {
+		t.Fatalf("Media tier surface = %v, want 368x160", sizes[len(sizes)-1])
+	}
+
+	// Interrupted Media -> Quick -> Media keeps a surface that fits the
+	// outgoing shell and settles back on Expanded.
+	interruptAt := backAt.Add(2 * time.Second)
+	island.SetPanel(PanelQuick, interruptAt)
+	island.Advance(interruptAt.Add(MorphDuration / 3))
+	island.SetPanel(PanelMedia, interruptAt.Add(MorphDuration/3))
+	if island.Tier() != TierPanel {
+		t.Fatalf("interrupted morph tier = %v, want retained panel", island.Tier())
+	}
+	island.Advance(interruptAt.Add(MorphDuration / 2))
+	island.Advance(interruptAt.Add(MorphDuration * 2))
+	if island.Tier() != TierExpanded {
+		t.Fatalf("interrupted morph settled tier = %v, want expanded", island.Tier())
+	}
+
+	// Media view ends with a Date/Info fallback that never exposes media hits,
+	// while the lazy catcher still closes on click.
+	island.SetMedia(MediaInfo{}, testBase)
+	if hitsStep := targetPillForPanel(ModeExpanded, PanelMedia, 4, false, 0); hitsStep.w != 352 || hitsStep.h != 148 {
+		t.Fatalf("media target = %+v", hitsStep)
+	}
+	island.onCatcherPress(wl.BtnLeft)
+	if island.Panel() != PanelNone || island.catcherShown {
+		t.Fatal("catcher click did not close media panel")
+	}
+}
+
 func TestStaleMediaTransportHitsIgnoredOnQuick(t *testing.T) {
 	island, counters := newGestureIsland(t, PanelMaskAll)
 	island.SetPanel(PanelQuick, time.Now())
@@ -1234,6 +1367,12 @@ func TestStaleMediaTransportHitsIgnoredOnQuick(t *testing.T) {
 	// A media panel with matching Media hits still dispatches transport.
 	island.SetPanel(PanelMedia, time.Now())
 	island.hits = gestureHits(PanelMedia, true, false)
+	island.mu.Lock()
+	island.state.Media = MediaInfo{
+		Title: "Track", Playing: true, Visible: true,
+		CanControl: true, CanPlay: true, CanPause: true,
+	}
+	island.mu.Unlock()
 	island.onPress(45, 25, wl.BtnLeft, 1)
 	if counters.mediaPlayPause != 1 {
 		t.Fatalf("Media transport hit play=%d, want 1", counters.mediaPlayPause)

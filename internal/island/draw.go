@@ -1,6 +1,7 @@
 package island
 
 import (
+	"image"
 	"image/color"
 	"math"
 	"strconv"
@@ -22,30 +23,37 @@ const (
 	HitPrev
 	HitPlayPause
 	HitNext
+	HitSeek
 )
 
 // HitRects holds the exact surface-local logical hit rectangles computed by
 // the last Draw call. It is returned by value so the hot draw loop allocates
 // nothing for hit testing.
 type HitRects struct {
-	Pill         wl.InputRect
-	Mode         Mode
-	Panel        PanelKind
-	Recording    wl.InputRect
-	HasRecording bool
-	Prev         wl.InputRect
-	PlayPause    wl.InputRect
-	Next         wl.InputRect
-	HasTransport bool
+	Pill            wl.InputRect
+	Mode            Mode
+	Panel           PanelKind
+	Recording       wl.InputRect
+	HasRecording    bool
+	Seek            wl.InputRect
+	Track           wl.InputRect
+	HasSeek         bool
+	SeekEnabled     bool
+	MediaGeneration uint64
+	Prev            wl.InputRect
+	PlayPause       wl.InputRect
+	Next            wl.InputRect
+	HasTransport    bool
 }
 
 // TargetAt resolves one surface-local logical point to its interactive target.
+// Priority is recording, seek, transport, then the pill itself.
 func (h HitRects) TargetAt(x, y int32) HitTarget {
-	if !containsPoint(h.Pill, x, y) {
-		return HitNone
-	}
 	if h.HasRecording && containsPoint(h.Recording, x, y) {
 		return HitRecording
+	}
+	if h.HasSeek && containsPoint(h.Seek, x, y) {
+		return HitSeek
 	}
 	if h.HasTransport {
 		switch {
@@ -56,6 +64,9 @@ func (h HitRects) TargetAt(x, y int32) HitTarget {
 		case containsPoint(h.Next, x, y):
 			return HitNext
 		}
+	}
+	if !containsPoint(h.Pill, x, y) {
+		return HitNone
 	}
 	return HitPill
 }
@@ -78,6 +89,11 @@ type Frame struct {
 	WorkspaceDots     [maxCompactWorkspaces]WorkspaceDot
 	WorkspaceDotCount int
 	Media             MediaInfo
+	Artwork           *Artwork
+	EQPhase           int64
+	MediaPosition     time.Duration
+	MediaPosKnown     bool
+	MediaScrubbing    bool
 	Hover             HitTarget
 	PillW             float64
 	PillH             float64
@@ -92,7 +108,7 @@ type glyphDef struct {
 }
 
 var (
-	mediaGlyph         = glyphDef{'\uF025', "\uF025"}
+	musicNoteGlyph     = glyphDef{'\uF001', "\uF001"}
 	osdBrightnessGlyph = glyphDef{'\U000F05A8', "\U000F05A8"}
 	osdVolumeGlyph     = glyphDef{'\uF028', "\uF028"}
 	osdMuteGlyph       = glyphDef{'\U000F075F', "\U000F075F"}
@@ -180,31 +196,6 @@ func compactContentRight(m pillMetrics, recording bool) float64 {
 	return right
 }
 
-type expandedLayout struct {
-	topRowY   float64
-	stop      floatRect
-	prev      floatRect
-	playPause floatRect
-	next      floatRect
-}
-
-func layoutExpanded(m pillMetrics) expandedLayout {
-	topRowY := m.pillY + expandedTopInset
-	stop := floatRect{
-		x: m.pillX + m.pillW - expandedPadX - expandedStopWidth,
-		y: topRowY,
-		w: expandedStopWidth,
-		h: expandedStopHeight,
-	}
-	total := 3*expandedButtonWidth + 2*expandedButtonGap
-	startX := m.pillX + (m.pillW-total)/2
-	y := m.pillY + m.pillH - expandedBottomInset - expandedButtonHeight
-	prev := floatRect{x: startX, y: y, w: expandedButtonWidth, h: expandedButtonHeight}
-	playPause := floatRect{x: startX + expandedButtonWidth + expandedButtonGap, y: y, w: expandedButtonWidth, h: expandedButtonHeight}
-	next := floatRect{x: startX + 2*(expandedButtonWidth+expandedButtonGap), y: y, w: expandedButtonWidth, h: expandedButtonHeight}
-	return expandedLayout{topRowY: topRowY, stop: stop, prev: prev, playPause: playPause, next: next}
-}
-
 // Draw paints one floating-pill island frame into an ARGB8888 buffer and
 // returns its exact hit rectangles. The buffer is cleared first so a shrinking
 // pill leaves zero ghost pixels, and content is clipped to the morphing pill
@@ -221,7 +212,11 @@ func Draw(pixels []byte, width, height, stride, scale int32, frame Frame, faces 
 	}
 	m := metricsFor(frame, width, scale)
 	physicalPill := pillPhysicalRect(frame.PillW, frame.PillH, width, height, scale)
-	hits := computeHits(m, frame, physicalPill, scale)
+	content := mediaFrameContent{}
+	if frame.Mode == ModeExpanded && effectivePanel(frame) == PanelMedia {
+		content = computeMediaFrameContent(faces, frame, m, scale)
+	}
+	hits := computeHits(m, frame, physicalPill, scale, faces, content)
 	if physicalPill.Width <= 0 || physicalPill.Height <= 0 {
 		return hits
 	}
@@ -248,7 +243,7 @@ func Draw(pixels []byte, width, height, stride, scale int32, frame Frame, faces 
 		case PanelQuick, PanelWallpaper, PanelNotifications:
 			drawPlaceholderPanel(canvas, faces, scale, m, frame, panel)
 		default:
-			drawExpanded(canvas, faces, scale, m, frame)
+			drawExpandedMedia(canvas, faces, scale, m, frame, content)
 		}
 	default:
 		drawCompactClock(canvas, faces, scale, m, frame)
@@ -268,19 +263,65 @@ func effectivePanel(frame Frame) PanelKind {
 	return frame.Panel
 }
 
-func computeHits(m pillMetrics, frame Frame, physicalPill wl.InputRect, scale int32) HitRects {
-	hits := HitRects{Mode: frame.Mode, Panel: frame.Panel}
+// mediaFrameContent is the per-frame expanded media layout and formatted
+// timeline strings computed once in Draw and reused by hit testing and paint.
+type mediaFrameContent struct {
+	layout      mediaCardLayout
+	elapsedText string
+	totalText   string
+	hasLayout   bool
+}
+
+func computeMediaFrameContent(faces *render.FaceSet, frame Frame, m pillMetrics, scale int32) mediaFrameContent {
+	elapsedText, totalText := mediaTimelineTexts(frame)
+	slot := mediaTimestampSlot(faces, elapsedText, totalText, scale)
+	return mediaFrameContent{
+		layout:      layoutMediaCard(m, slot),
+		elapsedText: elapsedText,
+		totalText:   totalText,
+		hasLayout:   true,
+	}
+}
+
+func mediaCardLayoutFor(faces *render.FaceSet, frame Frame, m pillMetrics, scale int32) mediaCardLayout {
+	return computeMediaFrameContent(faces, frame, m, scale).layout
+}
+
+func mediaTimelineTexts(frame Frame) (elapsed, total string) {
+	return mediaTimelineTextsFor(frame.Media.Length, frame.MediaPosition, frame.MediaPosKnown)
+}
+
+func expandedMediaGeometrySettled(frame Frame) bool {
+	target := targetPillForPanel(frame.Mode, effectivePanel(frame), len(frame.Workspaces), frame.Recording, 0)
+	const epsilon = 0.01
+	return math.Abs(frame.PillW-target.w) < epsilon &&
+		math.Abs(frame.PillH-target.h) < epsilon &&
+		math.Abs(frame.PillRadius-target.r) < epsilon
+}
+
+func computeHits(m pillMetrics, frame Frame, physicalPill wl.InputRect, scale int32, faces *render.FaceSet, content mediaFrameContent) HitRects {
+	hits := HitRects{Mode: frame.Mode, Panel: frame.Panel, MediaGeneration: frame.Media.TrackGeneration}
 	if pill, ok := wl.OutwardLogicalRect(physicalPill.X, physicalPill.Y, physicalPill.Width, physicalPill.Height, scale); ok {
 		hits.Pill = pill
 	}
 	if frame.Mode == ModeExpanded {
 		if effectivePanel(frame) == PanelMedia {
-			layout := layoutExpanded(m)
-			hits.HasTransport = true
-			hits.Prev = layout.prev.logical()
-			hits.PlayPause = layout.playPause.logical()
-			hits.Next = layout.next.logical()
-			if frame.Recording {
+			if !content.hasLayout {
+				content = computeMediaFrameContent(faces, frame, m, scale)
+			}
+			layout := content.layout
+			settled := expandedMediaGeometrySettled(frame)
+			if layout.fits && settled && frame.Media.Visible {
+				hits.HasTransport = true
+				hits.Prev = layout.prev.logical()
+				hits.PlayPause = layout.playPause.logical()
+				hits.Next = layout.next.logical()
+				hits.HasSeek = true
+				hits.SeekEnabled = mediaSeekEnabled(frame.Media)
+				hits.Seek = layout.seek.logical()
+				hits.Track = layout.track.logical()
+			}
+			if frame.Recording && layout.fits && settled {
 				hits.HasRecording = true
 				hits.Recording = layout.stop.logical()
 			}
@@ -381,32 +422,83 @@ func workspaceIsActive(workspace Workspace) bool {
 }
 
 func drawCompactMedia(canvas *render.Canvas, faces *render.FaceSet, scale int32, m pillMetrics, frame Frame) {
-	iconColor := theme.AccentForeground
-	titleColor := theme.MediaForeground
-	if frame.Media.Paused {
-		iconColor = theme.MediaPausedForeground
-		titleColor = theme.MenuSecondaryForeground
+	layout := layoutCompactMedia(m)
+	if !layout.fits {
+		return
 	}
-	iconX := px(m.pillX+compactPadX, scale)
-	centerY := px(m.pillY+m.pillH/2, scale)
-	textStart := iconX
-	if bounds, ok := faces.IconBounds(mediaGlyph.r); ok {
-		penX := iconX - int32(bounds.Min.X)
-		penY := centerY - int32(bounds.Min.Y+bounds.Max.Y)/2
-		canvas.DrawStringIcon(faces, penX, penY, mediaGlyph.s, iconColor)
-		textStart = iconX + int32(bounds.Dx()) + px(8, scale)
+	if layout.showArtwork {
+		drawArtworkView(canvas, faces, scale, layout.art, frame.Artwork, theme.IslandCompactArtSize, theme.IslandCompactArtRadius, true)
 	}
-	title := frame.Media.Title
-	if title == "" {
-		title = "No media"
-		titleColor = theme.MenuDimForeground
+	if layout.showTitle {
+		title := mediaPrimaryLabel(frame.Media)
+		titleColor := theme.MediaForeground
+		if title == "" {
+			title = "No media"
+			titleColor = theme.MenuDimForeground
+		} else if frame.Media.Paused {
+			titleColor = theme.MenuSecondaryForeground
+		}
+		maxWidth := px(layout.title.w, scale)
+		title = ellipsizeBold(faces, title, maxWidth)
+		if title != "" {
+			width := int32(faces.MeasureStringBold(title))
+			centerX := px(layout.title.x+layout.title.w/2, scale)
+			top := px(layout.title.y, scale)
+			height := px(layout.title.h, scale)
+			baseline := centeredBaseline(faces, top, height, title)
+			canvas.DrawStringBold(faces, centerX-width/2, baseline, title, titleColor)
+		}
 	}
-	maxWidth := px(compactContentRight(m, frame.Recording), scale) - textStart
-	title = ellipsizeBold(faces, title, maxWidth)
-	top := px(m.pillY, scale)
-	height := px(m.pillH, scale)
-	baseline := centeredBaseline(faces, top, height, title)
-	canvas.DrawStringBold(faces, textStart, baseline, title, titleColor)
+	if layout.showEQ {
+		playing := frame.Media.Playing && !frame.Media.Paused
+		heights := eqHeights(frame.EQPhase, false, playing)
+		drawEqualizer(canvas, scale, layout.eq, heights, theme.IslandEQBarGapCompact, playing)
+	}
+}
+
+func drawArtworkView(canvas *render.Canvas, faces *render.FaceSet, scale int32, box floatRect, art *Artwork, logicalSize, logicalRadius int32, compact bool) {
+	physical := box.physical(scale)
+	radius := px(float64(logicalRadius), scale)
+	view := (*image.NRGBA)(nil)
+	if art != nil {
+		if compact {
+			view = art.Small
+		} else {
+			view = art.Large
+		}
+	}
+	if view != nil && view.Bounds().Dx() == int(physical.Width) && view.Bounds().Dy() == int(physical.Height) {
+		canvas.DrawImage(view, physical.X, physical.Y)
+		return
+	}
+	canvas.FillRoundRect(physical.X, physical.Y, physical.Width, physical.Height, radius, theme.MenuArtPlaceholder)
+	drawGlyphCenteredIcon(canvas, faces, physical, musicNoteGlyph, theme.MenuArtGlyph)
+}
+
+func drawEqualizer(canvas *render.Canvas, scale int32, box floatRect, heights [5]int32, gap int32, playing bool) {
+	foreground := theme.MenuDimForeground
+	if playing {
+		foreground = theme.AccentForeground
+	}
+	barWidth := theme.IslandEQBarWidth
+	pitch := barWidth + gap
+	for index, height := range heights {
+		bar := floatRect{
+			x: box.x + float64(int32(index)*pitch),
+			y: box.y + (box.h-float64(height))/2,
+			w: float64(barWidth),
+			h: float64(height),
+		}
+		physical := bar.physical(scale)
+		radius := px(float64(theme.IslandEQBarRadius), scale)
+		if radius > physical.Width/2 {
+			radius = physical.Width / 2
+		}
+		if radius > physical.Height/2 {
+			radius = physical.Height / 2
+		}
+		canvas.FillRoundRect(physical.X, physical.Y, physical.Width, physical.Height, radius, foreground)
+	}
 }
 
 func osdPalette(level OSDLevel) (fill, foreground color.RGBA) {
@@ -506,43 +598,54 @@ func drawPlaceholderPanel(canvas *render.Canvas, faces *render.FaceSet, scale in
 	canvas.DrawStringBold(faces, centerX-titleWidth/2, baseline, title, theme.MenuSecondaryForeground)
 }
 
-func drawExpanded(canvas *render.Canvas, faces *render.FaceSet, scale int32, m pillMetrics, frame Frame) {
-	layout := layoutExpanded(m)
-	top := px(layout.topRowY, scale)
-	rowHeight := px(expandedTopRowHeight, scale)
-	clock := clockText(frame.Now)
-	clockColor := theme.ClockForeground
-	clockX := px(m.pillX+expandedPadX, scale)
-	clockBaseline := centeredBaseline(faces, top, rowHeight, clock)
-	canvas.DrawStringBold(faces, clockX, clockBaseline, clock, clockColor)
+func drawExpandedMedia(canvas *render.Canvas, faces *render.FaceSet, scale int32, m pillMetrics, frame Frame, content mediaFrameContent) {
+	if !content.hasLayout {
+		content = computeMediaFrameContent(faces, frame, m, scale)
+	}
+	layout := content.layout
+	if !layout.fits {
+		return
+	}
+	if !frame.Media.Visible {
+		drawDateInfo(canvas, faces, scale, layout, frame)
+		return
+	}
 
-	centerX := px(m.pillX+m.pillW/2, scale)
-	maxWidth := px(m.pillW-2*expandedPadX, scale)
-	hasMedia := frame.Media.Visible && frame.Media.Title != ""
-	title := frame.Media.Title
+	drawArtworkView(canvas, faces, scale, layout.art, frame.Artwork, theme.IslandMediaArtSize, theme.IslandMediaArtRadius, false)
+
+	title := mediaPrimaryLabel(frame.Media)
 	titleColor := theme.MediaForeground
-	if !hasMedia || title == "" {
+	if title == "" {
 		title = "No media"
 		titleColor = theme.MenuDimForeground
-	} else if frame.Media.Paused {
-		titleColor = theme.MenuSecondaryForeground
 	}
-	title = ellipsizeBold(faces, title, maxWidth)
-	titleTop := px(m.pillY+expandedTitleTop, scale)
-	titleHeight := px(expandedTitleHeight, scale)
-	titleBaseline := centeredBaseline(faces, titleTop, titleHeight, title)
-	titleWidth := int32(faces.MeasureStringBold(title))
-	canvas.DrawStringBold(faces, centerX-titleWidth/2, titleBaseline, title, titleColor)
-
-	if hasMedia && frame.Media.Artist != "" {
-		artist := ellipsizeRegular(faces, frame.Media.Artist, maxWidth)
-		artistTop := px(m.pillY+expandedArtistTop, scale)
-		artistHeight := px(expandedArtistHeight, scale)
-		artistBaseline := centeredBaseline(faces, artistTop, artistHeight, artist)
-		artistWidth := int32(faces.MeasureString(artist))
-		canvas.DrawString(faces, centerX-artistWidth/2, artistBaseline, artist, theme.MenuSecondaryForeground)
+	subtitle := mediaSubtitle(frame.Media)
+	titleSet := titleFaceSet(faces)
+	title = ellipsizeFace(titleSet, title, px(layout.title.w, scale))
+	if title != "" {
+		titleBox := layout.title
+		if subtitle == "" {
+			// Center the lone title vertically in the 52 px artwork row.
+			titleBox.y = layout.art.y
+			titleBox.h = layout.art.h
+		}
+		baseline := centeredBaselineSet(titleSet, px(titleBox.y, scale), px(titleBox.h, scale), title)
+		canvas.DrawString(titleSet, px(layout.title.x, scale), baseline, title, titleColor)
+	}
+	if subtitle != "" {
+		subtitleSet := primaryFaceSet(faces)
+		subtitle = ellipsizeFace(subtitleSet, subtitle, px(layout.subtitle.w, scale))
+		if subtitle != "" {
+			baseline := centeredBaselineSet(subtitleSet, px(layout.subtitle.y, scale), px(layout.subtitle.h, scale), subtitle)
+			canvas.DrawString(subtitleSet, px(layout.subtitle.x, scale), baseline, subtitle, theme.MenuSecondaryForeground)
+		}
 	}
 
+	playing := frame.Media.Playing && !frame.Media.Paused
+	heights := eqHeights(frame.EQPhase, true, playing)
+	drawEqualizer(canvas, scale, layout.eq, heights, theme.IslandEQBarGapExpanded, playing)
+
+	drawMediaTimeline(canvas, faces, scale, layout, frame, content.elapsedText, content.totalText)
 	drawTransportButton(canvas, faces, scale, layout.prev, prevGlyph, HitPrev, frame)
 	playPauseGlyph := playGlyph
 	if frame.Media.Playing {
@@ -556,23 +659,134 @@ func drawExpanded(canvas *render.Canvas, faces *render.FaceSet, scale int32, m p
 	}
 }
 
+func drawDateInfo(canvas *render.Canvas, faces *render.FaceSet, scale int32, layout mediaCardLayout, frame Frame) {
+	timeText := clockText(frame.Now)
+	timeSet := titleFaceSet(faces)
+	centerTextInRect(canvas, timeSet, scale, floatRect{
+		x: layout.art.x + float64(theme.IslandDateInfoTimeX-theme.IslandMediaArtX),
+		y: layout.art.y + float64(theme.IslandDateInfoTimeY-theme.IslandMediaArtY),
+		w: float64(theme.IslandDateInfoTimeWidth),
+		h: float64(theme.IslandDateInfoTimeHeight),
+	}, timeText, theme.MediaForeground)
+
+	dateText := frame.Now.Weekday().String() + ", " + strconv.Itoa(frame.Now.Day()) + " " + frame.Now.Month().String() + " " + strconv.Itoa(frame.Now.Year())
+	dateSet := primaryFaceSet(faces)
+	dateBox := floatRect{
+		x: layout.art.x + float64(theme.IslandDateInfoTimeX-theme.IslandMediaArtX),
+		y: layout.art.y + float64(theme.IslandDateInfoDateY-theme.IslandMediaArtY),
+		w: float64(theme.IslandDateInfoTimeWidth),
+		h: float64(theme.IslandDateInfoDateHeight),
+	}
+	dateText = ellipsizeFace(dateSet, dateText, px(dateBox.w, scale))
+	centerTextInRect(canvas, dateSet, scale, dateBox, dateText, theme.MenuSecondaryForeground)
+
+	subtitleSet := smallFaceSet(faces)
+	centerTextInRect(canvas, subtitleSet, scale, floatRect{
+		x: dateBox.x,
+		y: layout.art.y + float64(theme.IslandDateInfoSubtitleY-theme.IslandMediaArtY),
+		w: dateBox.w,
+		h: float64(theme.IslandDateInfoSubtitleH),
+	}, "No media playing", theme.MenuSecondaryForeground)
+
+	if frame.Recording {
+		drawRecordingStop(canvas, faces, scale, layout.stop, frame.Hover == HitRecording)
+	}
+}
+
+func drawMediaTimeline(canvas *render.Canvas, faces *render.FaceSet, scale int32, layout mediaCardLayout, frame Frame, elapsedText, totalText string) {
+	timeSet := smallFaceSet(faces)
+	maxTimeWidth := px(layout.slotWidth, scale)
+	elapsedText = ellipsizeFace(timeSet, elapsedText, maxTimeWidth)
+	totalText = ellipsizeFace(timeSet, totalText, maxTimeWidth)
+
+	if elapsedText != "" {
+		baseline := centeredBaselineSet(timeSet, px(layout.elapsed.y, scale), px(layout.elapsed.h, scale), elapsedText)
+		canvas.DrawString(timeSet, px(layout.elapsed.x, scale), baseline, elapsedText, theme.MenuSecondaryForeground)
+	}
+	if totalText != "" {
+		width := int32(timeSet.MeasureString(totalText))
+		right := px(layout.total.x+layout.total.w, scale)
+		baseline := centeredBaselineSet(timeSet, px(layout.total.y, scale), px(layout.total.h, scale), totalText)
+		canvas.DrawString(timeSet, right-width, baseline, totalText, theme.MenuSecondaryForeground)
+	}
+
+	track := layout.track.physical(scale)
+	radius := int32(math.Round(float64(theme.IslandMediaTrackHeight) / 2 * float64(scale)))
+	if radius < 1 {
+		radius = 1
+	}
+	canvas.FillRoundRect(track.X, track.Y, track.Width, track.Height, radius, theme.MenuMeterTrack)
+
+	knownLength := frame.Media.Length > 0
+	seekEnabled := mediaSeekEnabled(frame.Media)
+	var fraction float64
+	if knownLength && (frame.MediaPosKnown || frame.MediaScrubbing) {
+		fraction = mediaFraction(frame.MediaPosition, frame.Media.Length)
+		if fraction := mediaFraction(frame.MediaPosition, frame.Media.Length); fraction > 0 {
+			fillWidth := int32(math.Round(fraction * float64(track.Width)))
+			if fillWidth > track.Width {
+				fillWidth = track.Width
+			}
+			if fillWidth > 0 {
+				fillColor := theme.MenuDimForeground
+				if seekEnabled {
+					fillColor = theme.AccentForeground
+				}
+				// Clip the full rounded track horizontally to the filled
+				// segment so both ends follow the rounded track geometry.
+				canvas.FillRoundRectSegment(track.X, track.Y, track.Width, track.Height,
+					radius, radius, radius, radius, track.X, track.Y, fillWidth, track.Height, fillColor)
+			}
+		}
+	}
+
+	if seekEnabled && (frame.MediaScrubbing || frame.Hover == HitSeek) && knownLength {
+		thumbRadius := float64(theme.IslandMediaThumbRadius)
+		centerX := layout.track.x + fraction*layout.track.w
+		minX := layout.track.x + thumbRadius
+		maxX := layout.track.x + layout.track.w - thumbRadius
+		if maxX < minX {
+			minX, maxX = layout.track.x+layout.track.w/2, layout.track.x+layout.track.w/2
+		}
+		if centerX < minX {
+			centerX = minX
+		} else if centerX > maxX {
+			centerX = maxX
+		}
+		centerY := layout.track.y + layout.track.h/2
+		circleRadius := px(thumbRadius, scale)
+		if circleRadius < 1 {
+			circleRadius = 1
+		}
+		canvas.FillCircle(px(centerX, scale), px(centerY, scale), circleRadius, theme.AccentForeground)
+	}
+}
+
+func centerTextInRect(canvas *render.Canvas, set *render.FaceSet, scale int32, box floatRect, text string, fg color.RGBA) {
+	if text == "" {
+		return
+	}
+	width := int32(set.MeasureString(text))
+	centerX := px(box.x+box.w/2, scale)
+	baseline := centeredBaselineSet(set, px(box.y, scale), px(box.h, scale), text)
+	canvas.DrawString(set, centerX-width/2, baseline, text, fg)
+}
+
 func drawTransportButton(canvas *render.Canvas, faces *render.FaceSet, scale int32, box floatRect, glyph glyphDef, target HitTarget, frame Frame) {
 	physical := box.physical(scale)
-	hovered := frame.Hover == target
+	enabled := mediaTransportEnabled(frame.Media, target)
+	hovered := enabled && frame.Hover == target
 	if hovered {
 		canvas.FillRoundRect(physical.X, physical.Y, physical.Width, physical.Height, px(8, scale), theme.AccentSurface)
 	}
-	hasMedia := frame.Media.Visible
-	foreground := theme.MenuSecondaryForeground
-	if !hasMedia {
-		foreground = theme.MenuDimForeground
-	} else if target == HitPlayPause && frame.Media.Playing {
-		foreground = theme.AccentForeground
+	foreground := theme.MenuDimForeground
+	if enabled {
+		foreground = theme.MediaForeground
 	}
 	if hovered {
 		foreground = theme.MenuHoverForeground
 	}
-	drawGlyphCentered(canvas, faces, physical, glyph, foreground)
+	drawGlyphCenteredLarge(canvas, faces, physical, glyph, foreground)
 }
 
 func drawRecordingStop(canvas *render.Canvas, faces *render.FaceSet, scale int32, box floatRect, hovered bool) {
@@ -591,7 +805,9 @@ func drawRecordingStop(canvas *render.Canvas, faces *render.FaceSet, scale int32
 	canvas.DrawStringBold(faces, centerX, baseline, label, theme.RecordingDot)
 }
 
-func drawGlyphCentered(canvas *render.Canvas, faces *render.FaceSet, box wl.InputRect, glyph glyphDef, foreground color.RGBA) {
+// drawGlyphCenteredIcon draws the compact placeholder music note with the
+// loaded 13 px icon face, falling back to the existing primary/bold/icon faces.
+func drawGlyphCenteredIcon(canvas *render.Canvas, faces *render.FaceSet, box wl.InputRect, glyph glyphDef, foreground color.RGBA) {
 	bounds, ok := faces.IconBounds(glyph.r)
 	if !ok {
 		return
@@ -599,6 +815,86 @@ func drawGlyphCentered(canvas *render.Canvas, faces *render.FaceSet, box wl.Inpu
 	penX := box.X + (box.Width-int32(bounds.Dx()))/2 - int32(bounds.Min.X)
 	penY := box.Y + (box.Height-int32(bounds.Dy()))/2 - int32(bounds.Min.Y)
 	canvas.DrawStringIcon(faces, penX, penY, glyph.s, foreground)
+}
+
+// drawGlyphCenteredLarge draws a 16 px transport glyph centered by its actual
+// ink bounds, matching the previous centered glyph-bounds positioning.
+func drawGlyphCenteredLarge(canvas *render.Canvas, faces *render.FaceSet, box wl.InputRect, glyph glyphDef, foreground color.RGBA) {
+	set := largeFaceSet(faces)
+	if set == nil {
+		return
+	}
+	bounds, ok := set.InkBounds(glyph.r)
+	if !ok {
+		return
+	}
+	penX := box.X + (box.Width-int32(bounds.Dx()))/2 - int32(bounds.Min.X)
+	penY := box.Y + (box.Height-int32(bounds.Dy()))/2 - int32(bounds.Min.Y)
+	canvas.DrawString(set, penX, penY, glyph.s, foreground)
+}
+
+func titleFaceSet(faces *render.FaceSet) *render.FaceSet {
+	if faces == nil {
+		return nil
+	}
+	primary := faces.Title
+	if primary == nil {
+		primary = faces.Bold
+	}
+	if primary == nil {
+		primary = faces.Primary
+	}
+	return &render.FaceSet{Primary: primary, Fallback: faces.Fallback}
+}
+
+func primaryFaceSet(faces *render.FaceSet) *render.FaceSet {
+	if faces == nil {
+		return nil
+	}
+	return &render.FaceSet{Primary: faces.Primary, Fallback: faces.Fallback}
+}
+
+func timestampFaceSet(faces *render.FaceSet) *render.FaceSet {
+	if faces == nil {
+		return nil
+	}
+	primary := faces.Small
+	if primary == nil {
+		primary = faces.Primary
+	}
+	return &render.FaceSet{Primary: primary, Fallback: faces.Fallback}
+}
+
+func smallFaceSet(faces *render.FaceSet) *render.FaceSet {
+	return timestampFaceSet(faces)
+}
+
+func largeFaceSet(faces *render.FaceSet) *render.FaceSet {
+	if faces == nil {
+		return nil
+	}
+	primary := faces.Large
+	if primary == nil {
+		primary = faces.Icon
+	}
+	if primary == nil {
+		primary = faces.Bold
+	}
+	if primary == nil {
+		primary = faces.Primary
+	}
+	return &render.FaceSet{Primary: primary, Fallback: faces.Fallback}
+}
+
+func centeredBaselineSet(set *render.FaceSet, top, height int32, sample string) int32 {
+	if set == nil || set.Primary == nil {
+		return top + height/2
+	}
+	if minY, maxY, ok := set.InkExtent(sample); ok {
+		return top + (height-int32(maxY-minY))/2 - int32(minY)
+	}
+	ascent, descent, _ := set.Primary.Metrics()
+	return top + (height+int32(ascent)-int32(descent))/2
 }
 
 func centeredBaseline(faces *render.FaceSet, top, height int32, sample string) int32 {
@@ -676,24 +972,23 @@ func ellipsizeBold(faces *render.FaceSet, text string, maxWidth int32) string {
 	return text
 }
 
-func ellipsizeRegular(faces *render.FaceSet, text string, maxWidth int32) string {
-	if text == "" || maxWidth <= 0 {
+// ellipsizeFace truncates text rune-safely using the exact face set that will
+// draw it, including its fallback face.
+func ellipsizeFace(set *render.FaceSet, text string, maxWidth int32) string {
+	if set == nil || set.Primary == nil || text == "" || maxWidth <= 0 {
 		return ""
 	}
 	const ellipsis = "…"
-	ellipsisWidth := int32(faces.MeasureString(ellipsis))
+	ellipsisWidth := int32(set.MeasureString(ellipsis))
 	if ellipsisWidth > maxWidth {
 		return ""
 	}
 	total := int32(0)
 	cut := 0
 	for index, r := range text {
-		runeWidth := int32(0)
-		if faces.Primary != nil {
-			runeWidth = int32(faces.Primary.Advance(r))
-		}
-		if runeWidth == 0 && faces.Fallback != nil {
-			runeWidth = int32(faces.Fallback.Advance(r))
+		runeWidth := int32(set.Primary.Advance(r))
+		if runeWidth == 0 && set.Fallback != nil {
+			runeWidth = int32(set.Fallback.Advance(r))
 		}
 		if total+runeWidth > maxWidth {
 			return text[:cut] + ellipsis

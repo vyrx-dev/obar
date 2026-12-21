@@ -36,13 +36,18 @@ const (
 var errNeitherRunning = errors.New("neither opill nor obar is running")
 
 // ipcRequest is one parsed command line. The main loop answers through reply,
-// which is buffered because the client may have timed out already.
+// which is buffered because the client may have timed out already. deadline and
+// ctx are captured at IPC ingress so queued work can be rejected once expired.
 type ipcRequest struct {
-	kind    string
-	verb    string
-	arg     string
-	percent int
-	reply   chan string
+	kind       string
+	verb       string
+	arg        string
+	percent    int
+	generation uint64
+	seekOpID   uint64
+	reply      chan string
+	deadline   time.Time
+	ctx        context.Context
 }
 
 // parseIPCRequest validates one protocol line and turns it into a request.
@@ -69,14 +74,27 @@ func parseIPCRequest(line string) (ipcRequest, string) {
 		}
 	case ipcMediaVerb:
 		if len(fields) < 2 {
-			return ipcRequest{}, "error media needs play-pause, next or prev"
+			return ipcRequest{}, "error media needs play-pause, next, prev or seek"
+		}
+		if strings.EqualFold(fields[1], "seek") {
+			if len(fields) < 3 {
+				return ipcRequest{}, "error media seek needs an argument"
+			}
+			if len(fields) > 3 {
+				return ipcRequest{}, "error too many arguments"
+			}
+			operand := strings.TrimSpace(fields[2])
+			if _, err := parseMediaSeek(operand); err != nil {
+				return ipcRequest{}, "error " + err.Error()
+			}
+			return ipcRequest{kind: ipcKindMedia, verb: "seek", arg: operand, reply: make(chan string, 1)}, ""
 		}
 		if len(fields) > 2 {
 			return ipcRequest{}, "error too many arguments"
 		}
 		verb, ok := canonicalMediaVerb(fields[1])
 		if !ok {
-			return ipcRequest{}, fmt.Sprintf("error unknown media command %q (want play-pause, next or prev)", fields[1])
+			return ipcRequest{}, fmt.Sprintf("error unknown media command %q (want play-pause, next, prev or seek)", fields[1])
 		}
 		return ipcRequest{kind: ipcKindMedia, verb: verb, reply: make(chan string, 1)}, ""
 	case ipcWallpaperVerb:
@@ -147,19 +165,31 @@ func handleIPCRequest(line string, requests chan<- ipcRequest) string {
 	if problem != "" {
 		return problem
 	}
+	timeout := ipcRequestTimeout(request)
+	request.deadline = time.Now().Add(timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	request.ctx = ctx
 	select {
 	case requests <- request:
 	default:
 		return "error busy"
 	}
-	timer := time.NewTimer(ipcRequestTimeout(request))
-	defer timer.Stop()
 	select {
 	case reply := <-request.reply:
 		return reply
-	case <-timer.C:
+	case <-ctx.Done():
 		return "error timeout"
 	}
+}
+
+// ipcRequestExpired reports whether an ingress request's deadline or cancel
+// context elapsed before it could be executed.
+func ipcRequestExpired(request ipcRequest, now time.Time) bool {
+	if request.ctx != nil && request.ctx.Err() != nil {
+		return true
+	}
+	return !request.deadline.IsZero() && !now.Before(request.deadline)
 }
 
 func ipcListenerHandler(requests chan<- ipcRequest) ipc.Handler {
@@ -212,7 +242,10 @@ func pillIPCCommand(action string) string {
 	return ipcPillVerb + " " + action
 }
 
-func mediaIPCCommand(verb string) string {
+func mediaIPCCommand(verb, arg string) string {
+	if verb == "seek" {
+		return ipcMediaVerb + " " + verb + " " + arg
+	}
 	return ipcMediaVerb + " " + verb
 }
 
@@ -289,8 +322,8 @@ func runPillCommand(path, action string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func runMediaIPCCommand(path, verb string, stdout, stderr io.Writer) int {
-	ack, err := sendIPCCommand(path, mediaIPCCommand(verb), ipcMediaTimeout)
+func runMediaIPCCommand(path, verb, arg string, stdout, stderr io.Writer) int {
+	ack, err := sendIPCCommand(path, mediaIPCCommand(verb, arg), ipcMediaTimeout)
 	if err != nil {
 		fmt.Fprintf(stderr, "opill: media: %v\n", err)
 		return 1
@@ -338,13 +371,13 @@ func runPillCLI(action string, stdout, stderr io.Writer) int {
 	return runPillCommand(primary, action, stdout, stderr)
 }
 
-func runMediaCLI(verb string, stdout, stderr io.Writer) int {
+func runMediaCLI(verb, arg string, stdout, stderr io.Writer) int {
 	primary, _, err := commandSocketPaths()
 	if err != nil {
 		fmt.Fprintf(stderr, "opill: media: %v\n", err)
 		return 1
 	}
-	return runMediaIPCCommand(primary, verb, stdout, stderr)
+	return runMediaIPCCommand(primary, verb, arg, stdout, stderr)
 }
 
 func runWallpaperCLI(verb, arg string, stdout, stderr io.Writer) int {

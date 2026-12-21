@@ -121,7 +121,7 @@ func TestMediaRecordingAndOSDCommandFromArgs(t *testing.T) {
 		{command: "bogus", err: "unknown media command"},
 		{command: "next", args: []string{"extra"}, err: "unexpected argument"},
 	} {
-		verb, err := mediaCommandFromArgs(tc.command, tc.args)
+		verb, _, err := mediaCommandFromArgs(tc.command, tc.args)
 		if tc.err != "" {
 			if err == nil || !strings.Contains(err.Error(), tc.err) {
 				t.Errorf("media %q %v error = %v, want %q", tc.command, tc.args, err, tc.err)
@@ -217,7 +217,7 @@ func TestCLIFlagParsingForms(t *testing.T) {
 		{args: []string{"--media=playpause"}, verb: "play-pause"},
 	} {
 		fs, _, _, media, _, _, _ := parse(tc.args...)
-		verb, err := mediaCommandFromArgs(*media, fs.Args())
+		verb, _, err := mediaCommandFromArgs(*media, fs.Args())
 		if err != nil || verb != tc.verb {
 			t.Errorf("%v media = %q, %v; want %q", tc.args, verb, err, tc.verb)
 		}
@@ -295,6 +295,196 @@ func TestCommandConflict(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("commandConflict(%+v) = %q, want %q", tc, got, tc.want)
 		}
+	}
+}
+
+func TestParseMediaSeekGrammarAndCommandAliases(t *testing.T) {
+	for _, valid := range []struct {
+		arg     string
+		kind    mediaSeekKind
+		seconds time.Duration
+		percent int
+	}{
+		{arg: "+10", kind: mediaSeekSeconds, seconds: 10 * time.Second},
+		{arg: "-10", kind: mediaSeekSeconds, seconds: -10 * time.Second},
+		{arg: "+0", kind: mediaSeekSeconds, seconds: 0},
+		{arg: "-0", kind: mediaSeekSeconds, seconds: 0},
+		{arg: "+010", kind: mediaSeekSeconds, seconds: 10 * time.Second},
+		{arg: "0%", kind: mediaSeekPercent, percent: 0},
+		{arg: "50%", kind: mediaSeekPercent, percent: 50},
+		{arg: "100%", kind: mediaSeekPercent, percent: 100},
+		{arg: "050%", kind: mediaSeekPercent, percent: 50},
+	} {
+		spec, err := parseMediaSeek(valid.arg)
+		if err != nil {
+			t.Errorf("parseMediaSeek(%q) error = %v", valid.arg, err)
+			continue
+		}
+		if spec.kind != valid.kind || spec.seconds != valid.seconds || spec.percent != valid.percent {
+			t.Errorf("parseMediaSeek(%q) = %+v, want %+v", valid.arg, spec, valid)
+		}
+	}
+	for _, invalid := range []string{
+		"", " ", "+", "-", "%", "10", "0", "1.5", "+1.5", "-1.5",
+		"50", "50.5%", "-10%", "+10%", "10%%", "101%", "256%",
+		"9223372037", "+9223372037", "-9223372037",
+		"+999999999999999999999999", "--10", "+-10", "abc",
+	} {
+		if _, err := parseMediaSeek(invalid); err == nil {
+			t.Errorf("parseMediaSeek(%q) accepted malformed input", invalid)
+		}
+	}
+
+	for _, tc := range []struct {
+		command string
+		args    []string
+		verb    string
+		arg     string
+		err     string
+	}{
+		{command: "seek", args: []string{"+10"}, verb: "seek", arg: "+10"},
+		{command: "seek", args: []string{"-10"}, verb: "seek", arg: "-10"},
+		{command: "seek", args: []string{"50%"}, verb: "seek", arg: "50%"},
+		{command: "seek 100%", verb: "seek", arg: "100%"},
+		{command: "play-pause", verb: "play-pause"},
+		{command: "playpause", verb: "play-pause"},
+		{command: "seek", args: []string{"10"}, err: "invalid seek"},
+		{command: "seek", err: "media seek needs an argument"},
+		{command: "seek", args: []string{"+10", "extra"}, err: "unexpected argument"},
+		{command: "next", args: []string{"extra"}, err: "unexpected argument"},
+	} {
+		verb, arg, err := mediaCommandFromArgs(tc.command, tc.args)
+		if tc.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("mediaCommandFromArgs(%q,%v) error = %v, want %q", tc.command, tc.args, err, tc.err)
+			}
+			continue
+		}
+		if err != nil || verb != tc.verb || arg != tc.arg {
+			t.Errorf("mediaCommandFromArgs(%q,%v) = (%q,%q,%v), want (%q,%q)", tc.command, tc.args, verb, arg, err, tc.verb, tc.arg)
+		}
+	}
+}
+
+func TestNegativeMediaSeekOperandThroughRealFlagSet(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		arg  string
+	}{
+		{args: []string{"--media", "seek", "-10"}, arg: "-10"},
+		{args: []string{"-media", "seek", "-10"}, arg: "-10"},
+		{args: []string{"--media=seek", "-10"}, arg: "-10"},
+		{args: []string{"--opacity", "dim", "--media", "seek", "-10"}, arg: "-10"},
+		{args: []string{"--media", "seek", "+10"}, arg: "+10"},
+		{args: []string{"--media", "seek", "50%"}, arg: "50%"},
+	} {
+		fs := flag.NewFlagSet("opill", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		media := fs.String("media", "", "")
+		fs.String("opacity", "", "")
+		fs.String("pill", "", "")
+		normalized := normalizeMediaSeekArgs(tc.args)
+		if err := fs.Parse(normalized); err != nil {
+			t.Fatalf("%v normalized %v: %v", tc.args, normalized, err)
+		}
+		verb, arg, err := mediaCommandFromArgs(*media, fs.Args())
+		if err != nil || verb != "seek" || arg != tc.arg {
+			t.Fatalf("%v => verb=%q arg=%q err=%v, want seek/%q", tc.args, verb, arg, err, tc.arg)
+		}
+	}
+
+	// Existing aliases and conflict detection survive normalization.
+	fs := flag.NewFlagSet("opill", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	media := fs.String("media", "", "")
+	if err := fs.Parse(normalizeMediaSeekArgs([]string{"--media", "playpause"})); err != nil {
+		t.Fatal(err)
+	}
+	if verb, _, err := mediaCommandFromArgs(*media, fs.Args()); err != nil || verb != "play-pause" {
+		t.Fatalf("playpause alias = %q/%v", verb, err)
+	}
+	raw := []string{"--media", "seek", "-10", "--pill", "toggle"}
+	if conflict := commandConflict(
+		explicitFlags(raw)["pill"], explicitFlags(raw)["media"], explicitFlags(raw)["wall"], explicitFlags(raw)["osd"],
+		explicitFlags(raw)["recording"], explicitFlags(raw)["switch"], explicitFlags(raw)["config"],
+		explicitFlags(raw)["opacity"], explicitFlags(raw)["output"], explicitFlags(raw)["bench-morph"], explicitFlags(raw)["bench-hz"],
+	); conflict != "cannot combine --pill and --media" {
+		t.Fatalf("conflict after normalization = %q", conflict)
+	}
+	// Malformed negative percentages are normalized and rejected by the parser.
+	if got := normalizeMediaSeekArgs([]string{"--media", "seek", "-10%"}); len(got) < 4 || got[2] != "--" || got[3] != "-10%" {
+		t.Fatalf("signed percentage normalization = %v", got)
+	}
+	fs = flag.NewFlagSet("opill", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	media = fs.String("media", "", "")
+	if err := fs.Parse(normalizeMediaSeekArgs([]string{"--media", "seek", "-10%"})); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := mediaCommandFromArgs(*media, fs.Args()); err == nil {
+		t.Fatal("signed percentage operand was accepted")
+	}
+}
+
+func TestParseIPCSeekRequestAndMediaWireAcknowledgement(t *testing.T) {
+	for _, tc := range []struct {
+		line    string
+		arg     string
+		problem string
+	}{
+		{line: "media seek +10", arg: "+10"},
+		{line: "media seek -10", arg: "-10"},
+		{line: "media seek 50%", arg: "50%"},
+		{line: "media seek 0%", arg: "0%"},
+		{line: "media seek 100%", arg: "100%"},
+		{line: "media seek 10", problem: "error invalid seek"},
+		{line: "media seek -10%", problem: "error invalid seek"},
+		{line: "media seek", problem: "error media seek needs an argument"},
+		{line: "media seek +10 extra", problem: "error too many arguments"},
+		{line: "media seek 101%", problem: "error seek percentage"},
+	} {
+		request, problem := parseIPCRequest(tc.line)
+		if tc.problem != "" {
+			if !strings.HasPrefix(problem, tc.problem) {
+				t.Errorf("%q problem = %q, want prefix %q", tc.line, problem, tc.problem)
+			}
+			continue
+		}
+		if problem != "" || request.kind != ipcKindMedia || request.verb != "seek" || request.arg != tc.arg || request.reply == nil {
+			t.Errorf("%q parsed = %+v problem=%q", tc.line, request, problem)
+		}
+	}
+
+	dir := testutil.ShortTempDir(t)
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Setenv("WAYLAND_DISPLAY", "wayland-1")
+	opillPath, err := ipc.SocketPath(dir, "opill", "wayland-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := make(chan string, 4)
+	server := startFakeIPC(t, opillPath, func(line string) string {
+		lines <- line
+		if line == "media seek -10" {
+			return "ok seek"
+		}
+		return "ok"
+	})
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	if code := runMediaCLI("seek", "-10", &stdout, &stderr); code != 0 {
+		t.Fatalf("runMediaCLI seek failed code=%d stderr=%q", code, stderr.String())
+	}
+	if stdout.String() != "ok seek\n" {
+		t.Fatalf("runMediaCLI stdout = %q, want ok seek", stdout.String())
+	}
+	select {
+	case line := <-lines:
+		if line != "media seek -10" {
+			t.Fatalf("wire line = %q, want media seek -10", line)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("fake opill socket saw no seek command")
 	}
 }
 
@@ -691,7 +881,7 @@ func TestCLIHelpConflictAndOneShotDispatch(t *testing.T) {
 	}
 	for _, want := range []string{
 		"opill --pill [toggle|expand|collapse]",
-		"opill --media <play-pause|next|prev>",
+		"opill --media <play-pause|next|prev|seek ±seconds|percent>",
 		"opill --wall <next|prev|random|set <index>>",
 		"opill --osd brightness <0..100>",
 		"opill --recording stop",
@@ -792,5 +982,70 @@ func TestCLIHelpConflictAndOneShotDispatch(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(configHome, "opill", "config.toml")); !os.IsNotExist(err) {
 		t.Fatalf("a one-shot CLI command seeded config.toml: %v", err)
+	}
+
+	// Negative seek operands pass through the real flag parser without a --
+	// separator and travel over the wire as `media seek -10`.
+	opillPath := filepath.Join(runtimeDir, "opill-wayland-1.sock")
+	mediaLines := make(chan string, 4)
+	startFakeIPC(t, opillPath, func(line string) string {
+		mediaLines <- line
+		if line == "media seek -10" {
+			return "ok seek"
+		}
+		return "error unexpected"
+	})
+	stdout, stderr, code = run(oneShotEnv, "--media", "seek", "-10")
+	if code != 0 || stdout != "ok seek\n" || stderr != "" {
+		t.Errorf("CLI --media seek -10: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	select {
+	case line := <-mediaLines:
+		if line != "media seek -10" {
+			t.Errorf("opill socket saw %q, want media seek -10", line)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("opill socket saw no CLI media seek line")
+	}
+}
+
+func TestHandleIPCRequestCapturesDeadlineAndContextAtIngress(t *testing.T) {
+	requests := make(chan ipcRequest, 1)
+	result := make(chan string, 1)
+	started := time.Now()
+	go func() {
+		result <- handleIPCRequest("media next", requests)
+	}()
+	var request ipcRequest
+	select {
+	case request = <-requests:
+	case <-time.After(time.Second):
+		t.Fatal("request was not posted to the main loop")
+	}
+	if request.reply == nil {
+		t.Fatal("posted request has nil reply channel")
+	}
+	if request.ctx == nil {
+		t.Fatal("posted request has nil ingress context")
+	}
+	if request.deadline.IsZero() {
+		t.Fatal("posted request has zero ingress deadline")
+	}
+	wantDeadline := started.Add(ipcMediaTimeout)
+	if request.deadline.Before(wantDeadline.Add(-500*time.Millisecond)) ||
+		request.deadline.After(wantDeadline.Add(500*time.Millisecond)) {
+		t.Fatalf("ingress deadline = %v, want about %v", request.deadline, wantDeadline)
+	}
+	if _, ok := request.ctx.Deadline(); !ok {
+		t.Fatal("ingress context has no deadline")
+	}
+	request.reply <- "ok next"
+	select {
+	case reply := <-result:
+		if reply != "ok next" {
+			t.Fatalf("reply = %q, want ok next", reply)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("handler did not return reply")
 	}
 }

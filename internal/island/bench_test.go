@@ -4,6 +4,8 @@ import (
 	"math"
 	"testing"
 	"time"
+
+	"github.com/vyrx-dev/obar/internal/theme"
 )
 
 var benchSinkHits HitRects
@@ -64,6 +66,60 @@ func benchmarkDraw(b *testing.B, scale int32) {
 		benchSinkHits = Draw(pixels, width, height, stride, scale, frame, faces)
 	}
 }
+
+func benchmarkDrawCompactMedia(b *testing.B, scale int32) {
+	faces := testFaces(b, scale)
+	pixels, width, height, stride := benchBuffer(scale, ModeMedia)
+	frame := targetFrame(ModeMedia, testBase)
+	frame.Media = MediaInfo{
+		Title: "Island feasibility benchmark track title", Artist: "OBAR Systems",
+		Playing: true, Visible: true, CanControl: true, CanPlay: true, CanPause: true,
+		TrackGeneration: 1,
+	}
+	frame.EQPhase = 7
+	frame.Artwork = benchArtwork(scale)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for iteration := 0; iteration < b.N; iteration++ {
+		benchSinkHits = Draw(pixels, width, height, stride, scale, frame, faces)
+	}
+}
+
+func benchmarkDrawExpandedArt(b *testing.B, scale int32) {
+	faces := testFaces(b, scale)
+	pixels, width, height, stride := benchBuffer(scale, ModeExpanded)
+	frame := targetFrame(ModeExpanded, testBase)
+	frame.Media = MediaInfo{
+		Title: "Island feasibility benchmark track title", Artist: "OBAR Systems", Album: "Bench",
+		Playing: true, Visible: true, Length: 5 * time.Minute,
+		CanControl: true, CanPlay: true, CanPause: true, CanGoNext: true, CanGoPrevious: true, CanSeek: true,
+		TrackGeneration: 1,
+	}
+	frame.MediaPosKnown = true
+	frame.MediaPosition = 93 * time.Second
+	frame.EQPhase = 7
+	frame.Artwork = benchArtwork(scale)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for iteration := 0; iteration < b.N; iteration++ {
+		benchSinkHits = Draw(pixels, width, height, stride, scale, frame, faces)
+	}
+}
+
+func benchArtwork(scale int32) *Artwork {
+	return &Artwork{
+		Large: makeTestNRGBA(int(theme.IslandMediaArtSize * scale)),
+		Small: makeTestNRGBA(int(theme.IslandCompactArtSize * scale)),
+	}
+}
+
+func BenchmarkDrawCompactMediaEQ1x(b *testing.B) { benchmarkDrawCompactMedia(b, 1) }
+func BenchmarkDrawCompactMediaEQ2x(b *testing.B) { benchmarkDrawCompactMedia(b, 2) }
+func BenchmarkDrawCompactMediaEQ3x(b *testing.B) { benchmarkDrawCompactMedia(b, 3) }
+
+func BenchmarkDrawExpandedMediaArtEQ1x(b *testing.B) { benchmarkDrawExpandedArt(b, 1) }
+func BenchmarkDrawExpandedMediaArtEQ2x(b *testing.B) { benchmarkDrawExpandedArt(b, 2) }
+func BenchmarkDrawExpandedMediaArtEQ3x(b *testing.B) { benchmarkDrawExpandedArt(b, 3) }
 
 func BenchmarkDrawExpandedMedia1x(b *testing.B) {
 	benchmarkDrawExpanded(b, 1)

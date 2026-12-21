@@ -81,13 +81,24 @@ type Workspace struct {
 }
 
 // MediaInfo is the compact/expanded media content. It is comparable so callers
-// can detect a real change before asking for a repaint.
+// can detect a real change before asking for a repaint. Artwork, position
+// anchors and drag state deliberately stay outside this comparable snapshot.
 type MediaInfo struct {
-	Title   string
-	Artist  string
-	Playing bool
-	Paused  bool
-	Visible bool
+	Title           string
+	Artist          string
+	Album           string
+	Playing         bool
+	Paused          bool
+	Visible         bool
+	Length          time.Duration
+	Rate            float64
+	CanControl      bool
+	CanPlay         bool
+	CanPause        bool
+	CanGoNext       bool
+	CanGoPrevious   bool
+	CanSeek         bool
+	TrackGeneration uint64
 }
 
 // PanelKind identifies one expanded island panel. PanelNone is the resting
@@ -207,7 +218,7 @@ func (s *State) computeMode() Mode {
 		return ModeExpanded
 	case s.workspaceActive:
 		return ModeWorkspace
-	case s.Media.Visible && s.Media.Playing && s.Media.Title != "":
+	case s.Media.Visible && s.Media.Playing && mediaPrimaryLabel(s.Media) != "":
 		return ModeMedia
 	default:
 		return ModeClock

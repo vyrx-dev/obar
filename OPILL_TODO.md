@@ -35,16 +35,16 @@ Everything required so `opill` ships as a stable, independently usable, keyboard
 Based on the visual references saved locally in `docs/research/references/`:
 
 ### Compact Playing Media Pill (`opill-compact-media-eq-reference.png`)
-- [ ] **Rounded local album artwork**: Render local MPRIS cover art (`internal/artwork`, `file://` and `data:` only — never remote HTTP/TLS) inside a rounded square on the left instead of a generic music note glyph.
-- [ ] **Centered track title**: Clean centered single-line truncation with balanced left/right visual weight.
-- [ ] **Animated 5-bar equalizer**: Subtle, low-CPU 5-bar audio visualizer on the right while actively playing, paced strictly through the Wayland frame callback when visible and paused immediately when resting or paused.
-- [ ] **Paused resting behavior**: Keep returning to the compact resting clock when media is paused (expandable via click or `opill --pill expand`).
+- [x] **Rounded local album artwork**: Render local MPRIS cover art (`internal/artwork`, `file://` and `data:` only — never remote HTTP/TLS) inside a rounded square on the left instead of a generic music note glyph.
+- [x] **Centered track title**: Clean centered single-line truncation with balanced left/right visual weight.
+- [x] **Animated 5-bar equalizer**: Subtle, low-CPU 5-bar audio visualizer on the right while actively playing, paced strictly through the Wayland frame callback when visible and paused immediately when resting or paused.
+- [x] **Paused resting behavior**: Keep returning to the compact resting clock when media is paused (expandable via click or `opill --pill expand`).
 
 ### Expanded Media Card (`opill-expanded-media-reference.png`)
-- [ ] **Header & art**: Larger rounded album artwork, bold title + muted `Artist · Subtitle` line, and compact animated equalizer on the right.
-- [ ] **Seekable progress bar & timestamps**: Elapsed (`1:33`) and total (`4:56`) time readouts flanking a clickable/draggable progress bar backed by MPRIS `Position` / `mpris:length` / `Seek`.
-- [ ] **Centered transport & capability-aware controls**: Previous, play/pause, next, and optional favorite/like affordance (only shown/enabled when the player advertises support); visually dim unsupported controls instead of dead clicks.
-- [ ] **IPC extensions**: `opill --media seek <±seconds|percent>` once seeking is implemented.
+- [x] **Header & art**: Larger rounded album artwork, bold title + muted `Artist · Album` subtitle line, and compact animated equalizer on the right (plus Date/Info fallback when no player is active).
+- [x] **Seekable progress bar & timestamps**: Elapsed (`1:33`) and total (`4:56`) time readouts flanking a clickable/draggable progress bar backed by MPRIS `Position` / `mpris:length` / `SetPosition` / `Seek` and `Seeked`.
+- [x] **Centered transport & capability-aware controls**: Previous, play/pause, and next controls gated by live MPRIS `CanControl`/`CanPlay`/`CanPause`/`CanGoPrevious`/`CanGoNext` capabilities, visually dimming unsupported controls instead of dead clicks.
+- [x] **IPC extensions**: `opill --media seek <±seconds|percent>` implemented with generation/owner-safe dispatch and epoch/timeline-revision freshness guards.
 
 ---
 

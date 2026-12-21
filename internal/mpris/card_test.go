@@ -1,6 +1,7 @@
 package mpris
 
 import (
+	"errors"
 	"math"
 	"reflect"
 	"testing"
@@ -116,21 +117,22 @@ func TestNowPlayingOnPublishAndSafeArtistsCopy(t *testing.T) {
 		t.Fatal("NowPlaying() reported no card for a playing player")
 	}
 	want := NowPlaying{
-		Title:         "in the pool",
-		Artists:       []string{"kensuke ushio"},
-		Album:         "the pool",
-		ArtURL:        "file:///music/pool.jpg",
-		TrackID:       "/org/mpd/Track/7",
-		Length:        4*time.Minute + 30*time.Second,
-		Playing:       true,
-		Paused:        false,
-		CanControl:    true,
-		CanPlay:       false,
-		CanPause:      true,
-		CanGoNext:     false,
-		CanGoPrevious: false,
-		CanSeek:       true,
-		Rate:          2.0,
+		Title:           "in the pool",
+		Artists:         []string{"kensuke ushio"},
+		Album:           "the pool",
+		ArtURL:          "file:///music/pool.jpg",
+		TrackID:         "/org/mpd/Track/7",
+		Length:          4*time.Minute + 30*time.Second,
+		Playing:         true,
+		Paused:          false,
+		CanControl:      true,
+		CanPlay:         false,
+		CanPause:        true,
+		CanGoNext:       false,
+		CanGoPrevious:   false,
+		CanSeek:         true,
+		Rate:            2.0,
+		TrackGeneration: 1,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("NowPlaying() = %+v, want %+v", got, want)
@@ -143,6 +145,105 @@ func TestNowPlayingOnPublishAndSafeArtistsCopy(t *testing.T) {
 	}
 	if len(again.Artists) != 1 || again.Artists[0] != "kensuke ushio" {
 		t.Fatalf("NowPlaying() artists = %v after caller mutation, want original", again.Artists)
+	}
+}
+
+func TestTrackGenerationStabilityOwnerReplacementAndOwnerUpdates(t *testing.T) {
+	const name = "org.mpris.MediaPlayer2.mpd"
+	c := newCardTestClient(name, nil)
+	c.players[name].owner = ":1.7"
+	c.owners[":1.7"] = name
+	c.publish()
+	assertSignaled(t, c.CardUpdates(), true, "initial CardUpdates")
+	assertSignaled(t, c.Updates(), true, "initial Updates")
+
+	first, ok := c.NowPlaying()
+	if !ok || first.TrackGeneration == 0 {
+		t.Fatalf("initial TrackGeneration = %d (ok=%v), want non-zero", first.TrackGeneration, ok)
+	}
+
+	// Republishing the same state is stable.
+	c.publish()
+	same, _ := c.NowPlaying()
+	if same.TrackGeneration != first.TrackGeneration {
+		t.Fatalf("generation changed on unchanged publish: %d -> %d", first.TrackGeneration, same.TrackGeneration)
+	}
+	assertSignaled(t, c.CardUpdates(), false, "unchanged CardUpdates")
+
+	// Capability-only updates keep the generation while notifying CardUpdates.
+	c.players[name].canSeek = true
+	c.publish()
+	capability, _ := c.NowPlaying()
+	if capability.TrackGeneration != first.TrackGeneration {
+		t.Fatalf("capability update changed generation: %d -> %d", first.TrackGeneration, capability.TrackGeneration)
+	}
+	assertSignaled(t, c.Updates(), false, "capability Updates")
+	assertSignaled(t, c.CardUpdates(), true, "capability CardUpdates")
+
+	// Unique owner replacement with identical metadata earns a new generation
+	// and a CardUpdates even though the compact label is unchanged.
+	c.players[name].owner = ":1.8"
+	delete(c.owners, ":1.7")
+	c.owners[":1.8"] = name
+	c.publish()
+	replaced, _ := c.NowPlaying()
+	if replaced.TrackGeneration == first.TrackGeneration {
+		t.Fatalf("owner replacement kept generation %d", replaced.TrackGeneration)
+	}
+	assertSignaled(t, c.Updates(), false, "owner-only Updates")
+	assertSignaled(t, c.CardUpdates(), true, "owner-only CardUpdates")
+
+	// Track title with no track id changes identity and increments again.
+	c.players[name].trackID = ""
+	c.players[name].title = "another track"
+	c.publish()
+	nextTrack, _ := c.NowPlaying()
+	if nextTrack.TrackGeneration <= replaced.TrackGeneration {
+		t.Fatalf("ID-less track change generation = %d, want > %d", nextTrack.TrackGeneration, replaced.TrackGeneration)
+	}
+
+	// Selection change to another player increments too.
+	second := "org.mpris.MediaPlayer2.brave"
+	c.players[second] = &player{
+		busName: second, key: "brave", owner: ":1.9", status: statusPaused,
+		artists: []string{"Other"}, title: "Song", lastActivity: selectionEpoch,
+	}
+	c.owners[":1.9"] = second
+	c.mu.Lock()
+	c.preferred = "brave"
+	c.mu.Unlock()
+	c.publish()
+	selected, _ := c.NowPlaying()
+	if selected.TrackGeneration <= nextTrack.TrackGeneration {
+		t.Fatalf("selection generation = %d, want > %d", selected.TrackGeneration, nextTrack.TrackGeneration)
+	}
+}
+
+func TestSelectedForGenerationRejectsStaleOwnerAndCapabilities(t *testing.T) {
+	const name = "org.mpris.MediaPlayer2.mpd"
+	c := newCardTestClient(name, nil)
+	c.players[name].owner = ":1.7"
+	c.owners[":1.7"] = name
+	c.players[name].canSeek = true
+	c.publish()
+	current, _ := c.NowPlaying()
+	got, owner, err := c.SelectedForGeneration(current.TrackGeneration)
+	if err != nil || owner != ":1.7" || got.TrackGeneration != current.TrackGeneration || !got.CanSeek {
+		t.Fatalf("SelectedForGeneration = (%+v, %q, %v)", got, owner, err)
+	}
+	if _, _, err := c.SelectedForGeneration(current.TrackGeneration + 1); !errors.Is(err, ErrStaleTrack) {
+		t.Fatalf("stale SelectedForGeneration err = %v, want ErrStaleTrack", err)
+	}
+	c.players[name].owner = ":1.8"
+	delete(c.owners, ":1.7")
+	c.owners[":1.8"] = name
+	c.publish()
+	if _, _, err := c.SelectedForGeneration(current.TrackGeneration); !errors.Is(err, ErrStaleTrack) {
+		t.Fatalf("owner replacement did not reject stale generation: %v", err)
+	}
+	replaced, _ := c.NowPlaying()
+	if replaced.TrackGeneration == current.TrackGeneration {
+		t.Fatal("owner replacement did not increment generation")
 	}
 }
 
@@ -290,5 +391,68 @@ func TestWarrantsRefreshCapabilitiesAndRate(t *testing.T) {
 				t.Fatalf("warrantsRefresh() = true for invalidated %s, want false", key)
 			}
 		})
+	}
+}
+
+func TestValidTrackIDHelper(t *testing.T) {
+	for _, id := range []string{"/org/mpd/Track/1", "/org/mpris/MediaPlayer2/TrackList/Track0"} {
+		if !ValidTrackID(id) {
+			t.Errorf("ValidTrackID(%q) = false, want true", id)
+		}
+	}
+	for _, id := range []string{
+		"",
+		"/org/mpris/MediaPlayer2/TrackList/NoTrack",
+		"not a path",
+		"relative/path",
+		"//double//slash",
+	} {
+		if ValidTrackID(id) {
+			t.Errorf("ValidTrackID(%q) = true, want false", id)
+		}
+	}
+}
+
+func TestPublishTreatsNoTrackAndInvalidPathsAsIDLessIdentity(t *testing.T) {
+	const name = "org.mpris.MediaPlayer2.mpd"
+	c := newCardTestClient(name, func(p *player) {
+		p.trackID = "/org/mpris/MediaPlayer2/TrackList/NoTrack"
+		p.title = "First"
+	})
+	c.players[name].owner = ":1.7"
+	c.owners[":1.7"] = name
+	c.publish()
+	first, ok := c.NowPlaying()
+	if !ok || first.TrackGeneration == 0 {
+		t.Fatalf("initial generation = %d (ok=%v)", first.TrackGeneration, ok)
+	}
+
+	// Successive tracks sharing the NoTrack sentinel still change identity
+	// through their metadata.
+	c.players[name].title = "Second"
+	c.publish()
+	second, _ := c.NowPlaying()
+	if second.TrackGeneration <= first.TrackGeneration {
+		t.Fatalf("NoTrack metadata change generation = %d, want > %d", second.TrackGeneration, first.TrackGeneration)
+	}
+	c.publish()
+	same, _ := c.NowPlaying()
+	if same.TrackGeneration != second.TrackGeneration {
+		t.Fatalf("unchanged NoTrack generation changed %d -> %d", second.TrackGeneration, same.TrackGeneration)
+	}
+
+	// A malformed nonempty object path is also treated as ID-less.
+	c.players[name].trackID = "not a valid path"
+	c.players[name].title = "Third"
+	c.publish()
+	third, _ := c.NowPlaying()
+	if third.TrackGeneration <= second.TrackGeneration {
+		t.Fatalf("invalid path track generation = %d, want > %d", third.TrackGeneration, second.TrackGeneration)
+	}
+	c.players[name].title = "Fourth"
+	c.publish()
+	fourth, _ := c.NowPlaying()
+	if fourth.TrackGeneration <= third.TrackGeneration {
+		t.Fatalf("invalid path metadata generation = %d, want > %d", fourth.TrackGeneration, third.TrackGeneration)
 	}
 }

@@ -38,6 +38,10 @@ const (
 // click while nothing plays is a no-op instead of a bus error.
 var ErrNoPlayer = errors.New("mpris: no selected player")
 
+// ErrStaleTrack is returned when an asynchronous operation was prepared for a
+// selected-track generation that is no longer current.
+var ErrStaleTrack = errors.New("mpris: selected track changed")
+
 // rootInterface names the player's application interface, which carries the
 // human-readable Identity used by the picker.
 const rootInterface = "org.mpris.MediaPlayer2"
@@ -82,6 +86,21 @@ type NowPlaying struct {
 	CanGoPrevious bool
 	CanSeek       bool
 	Rate          float64
+	// TrackGeneration increments whenever the selected player, owner, track id
+	// or ID-less track identity changes. Asynchronous artwork, position and
+	// transport work is tagged with it so a reused title or object path from
+	// another player can never inherit stale state.
+	TrackGeneration uint64
+}
+
+// ValidTrackID reports whether id is a usable MPRIS track object path for
+// SetPosition and stable track identity. Empty ids, the TrackList/NoTrack
+// sentinel and malformed paths are treated as ID-less tracks.
+func ValidTrackID(id string) bool {
+	if id == "" || id == "/org/mpris/MediaPlayer2/TrackList/NoTrack" {
+		return false
+	}
+	return dbus.ObjectPath(id).IsValid()
 }
 
 // Client caches every MPRIS player and signals Updates when the selected label
@@ -112,6 +131,8 @@ type Client struct {
 	lastSeekPos time.Duration
 	lastSeekAt  time.Time
 	hasSeek     bool
+	// trackGeneration is the monotonic selected-track identity counter.
+	trackGeneration uint64
 
 	conn      *dbus.Conn
 	signals   chan *dbus.Signal
@@ -605,16 +626,23 @@ func (c *Client) publish() {
 	prevHasCard := c.hasCard
 	prevSelected := c.selected
 	prevOwner := c.selectedOwner
+	metadataChanged := prevTrack.Title != card.Title ||
+		prevTrack.Album != card.Album ||
+		prevTrack.Length != card.Length ||
+		!slices.Equal(prevTrack.Artists, card.Artists)
+	trackIdentityChanged := card.TrackID != prevTrack.TrackID ||
+		(!ValidTrackID(card.TrackID) && metadataChanged)
+	identityChanged := !hasCard || selectedName != prevSelected || selectedOwner != prevOwner || trackIdentityChanged
+	if identityChanged && (hasCard || prevHasCard) {
+		c.trackGeneration++
+	}
+	card.TrackGeneration = c.trackGeneration
 	changed := c.state != next
-	cardChanged := changed || prevHasCard != hasCard || prevSelected != selectedName || !nowPlayingEqual(prevTrack, card)
+	cardChanged := changed || prevHasCard != hasCard || prevSelected != selectedName ||
+		prevOwner != selectedOwner || !nowPlayingEqual(prevTrack, card)
 	c.state = next
 	c.track, c.hasCard, c.selected, c.selectedOwner = card, hasCard, selectedName, selectedOwner
 	c.playersUI = list
-	trackIdentityChanged := card.TrackID != prevTrack.TrackID ||
-		(card.TrackID == "" && (prevTrack.Title != card.Title ||
-			prevTrack.Album != card.Album ||
-			prevTrack.Length != card.Length ||
-			!slices.Equal(prevTrack.Artists, card.Artists)))
 	if !hasCard || selectedName != prevSelected || selectedOwner != prevOwner || trackIdentityChanged {
 		c.lastSeekPos = 0
 		c.lastSeekAt = time.Time{}
@@ -652,7 +680,8 @@ func nowPlayingEqual(a, b NowPlaying) bool {
 		a.CanGoNext == b.CanGoNext &&
 		a.CanGoPrevious == b.CanGoPrevious &&
 		a.CanSeek == b.CanSeek &&
-		a.Rate == b.Rate
+		a.Rate == b.Rate &&
+		a.TrackGeneration == b.TrackGeneration
 }
 
 // Snapshot returns the last displayed label.
@@ -725,16 +754,90 @@ func (c *Client) Position() (time.Duration, bool) {
 	if name == "" || c.conn == nil {
 		return 0, false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	position, ok := c.readPosition(context.Background(), name)
+	return position, ok
+}
+
+// SelectedForGeneration returns the current selected track and unique D-Bus
+// owner, but only while generation is still the active selected-track
+// generation. Callers capture the owner under the mutex and direct the bounded
+// D-Bus call to that owner so a reused bus name can never receive stale work.
+func (c *Client) SelectedForGeneration(generation uint64) (NowPlaying, string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.hasCard || c.selected == "" {
+		return NowPlaying{}, "", ErrNoPlayer
+	}
+	if c.trackGeneration != generation {
+		return NowPlaying{}, "", ErrStaleTrack
+	}
+	if c.selectedOwner == "" {
+		return NowPlaying{}, "", ErrNoPlayer
+	}
+	card := c.track
+	card.Artists = append([]string(nil), card.Artists...)
+	return card, c.selectedOwner, nil
+}
+
+// CallOwner runs one MPRIS Player method against a captured unique owner with a
+// bounded context. It is the generation-safe path used by opill's worker.
+func (c *Client) CallOwner(ctx context.Context, owner, method string, args ...any) error {
+	if owner == "" || c.conn == nil {
+		return ErrNoPlayer
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	object := c.conn.Object(owner, mprisPath)
+	return object.CallWithContext(callCtx, playerInterface+"."+method, 0, args...).Err
+}
+
+// PositionForGeneration reads Position from the captured owner while generation
+// is still current. It is the generation-safe form used by opill's coalesced
+// timeline sampler.
+func (c *Client) PositionForGeneration(ctx context.Context, generation uint64) (time.Duration, bool) {
+	c.mu.Lock()
+	if !c.hasCard || c.selected == "" {
+		c.mu.Unlock()
+		return 0, false
+	}
+	if c.trackGeneration != generation || c.selectedOwner == "" {
+		c.mu.Unlock()
+		return 0, false
+	}
+	owner := c.selectedOwner
+	c.mu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return c.readPosition(ctx, owner)
+}
+
+func (c *Client) readPosition(ctx context.Context, destination string) (time.Duration, bool) {
+	if destination == "" || c.conn == nil {
+		return 0, false
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, false
+	}
+	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	var value dbus.Variant
-	object := c.conn.Object(name, mprisPath)
-	if err := object.CallWithContext(ctx, propertiesInterface+".Get", 0, playerInterface, "Position").Store(&value); err != nil {
+	object := c.conn.Object(destination, mprisPath)
+	if err := object.CallWithContext(callCtx, propertiesInterface+".Get", 0, playerInterface, "Position").Store(&value); err != nil {
 		return 0, false
 	}
 	microseconds, ok := positionMicroseconds(value.Value())
 	if !ok {
 		return 0, false
+	}
+	if microseconds < 0 {
+		microseconds = 0
 	}
 	return time.Duration(microseconds) * time.Microsecond, true
 }
@@ -768,7 +871,7 @@ func (c *Client) Next() error { return c.callPlayer("Next") }
 // MPRIS types the id as an object path, and a player without one cannot take an
 // absolute seek, so the caller uses Seek instead.
 func (c *Client) SetPosition(trackID string, position time.Duration) error {
-	if trackID == "" {
+	if !ValidTrackID(trackID) {
 		return ErrNoPlayer
 	}
 	return c.callPlayerArgs("SetPosition", dbus.ObjectPath(trackID), position.Microseconds())
