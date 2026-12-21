@@ -643,7 +643,7 @@ func TestDraw2xTransparentExteriorAndMidMorphClip(t *testing.T) {
 
 func TestOSDPalettePreservesMuteAndAmplifiedSemantics(t *testing.T) {
 	if fill, fg := osdPalette(OSDLevel{Percent: 50}); fill != theme.AccentForeground || fg != theme.OSDForeground {
-		t.Fatalf("normal OSD palette = %v/%v, want sage/normal", fill, fg)
+		t.Fatalf("normal OSD palette = %v/%v, want accent/normal", fill, fg)
 	}
 	if fill, fg := osdPalette(OSDLevel{Percent: 50, Muted: true}); fill != theme.OSDForegroundMuted || fg != theme.OSDForegroundMuted {
 		t.Fatalf("muted OSD palette = %v/%v, want muted gray", fill, fg)

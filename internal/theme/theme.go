@@ -536,11 +536,12 @@ var (
 	WarningForeground = color.RGBA{R: 0xcc, G: 0xa8, B: 0x6e, A: 0xff}
 	ActiveGreen       = color.RGBA{R: 0x7d, G: 0xa6, B: 0x80, A: 0xff}
 
-	// Restrained sage accent for interactive controls, anchored to ActiveGreen.
-	// It marks checked/selected controls, active slider fills and switches,
-	// while warning amber and danger red keep their own semantics.
-	AccentForeground = ActiveGreen
-	AccentSurface    = color.RGBA{R: 0x7d, G: 0xa6, B: 0x80, A: 0x38}
+	// Monochrome architectural silver accent for interactive controls: silver
+	// signals interaction and selection without clashing with arbitrary desktop
+	// wallpapers, while ActiveGreen, WarningForeground and DangerForeground stay
+	// strictly semantic (charging/connected, warning, danger/recording/boost).
+	AccentForeground = color.RGBA{R: 0xd4, G: 0xd4, B: 0xd4, A: 0xff}
+	AccentSurface    = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1a}
 	AccentOnStrong   = BarBackground
 
 	// The bar surface and every neutral token are pure neutral obsidian / graphite:

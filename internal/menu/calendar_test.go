@@ -469,14 +469,14 @@ func TestCalendarDrawsTheTodayBlockAndLeavesBlanksEmpty(t *testing.T) {
 	todayX := card.x + theme.MenuTextIndent + int32(todayIndex%calendarGridColumns)*theme.CalendarCellWidth
 	todayY := gridTop + int32(todayIndex/calendarGridColumns)*theme.CalendarCellHeight
 
-	// Today carries the quiet sage-tinted AccentSurface fill, not an opaque
+	// Today carries the quiet monochrome AccentSurface fill, not an opaque
 	// selected slab and not a bottom rail.
 	fill := glassOver(theme.CalendarTodayFill, theme.MenuBackground)
-	if fill.G <= fill.R {
-		t.Fatalf("today fill = %+v, want a sage-tinted wash", fill)
+	if fill.R != fill.G || fill.G != fill.B || fill.R <= theme.MenuBackground.R {
+		t.Fatalf("today fill = %+v, want a neutral silver-tinted wash above MenuBackground %+v", fill, theme.MenuBackground)
 	}
 	if got := pixelAt(canvas, todayX+3, todayY+3); got != fill {
-		t.Fatalf("today block = %+v, want the sage wash %+v", got, fill)
+		t.Fatalf("today block = %+v, want the AccentSurface wash %+v", got, fill)
 	}
 	if got := alphaAt(canvas, todayX+3, todayY+3); got != 0xff {
 		t.Fatalf("today block alpha = %d, want opaque over the card", got)

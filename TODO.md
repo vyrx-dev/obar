@@ -2,16 +2,15 @@
 
 Active roadmap for **OBAR**. Current architecture, invariants, and benchmark baseline live in [PROGRESS.md](PROGRESS.md); deferred release, packaging, and repository operations live in [check-later.md](check-later.md).
 
-## Active Priority 1: `opill` Island Appearance & Multi-Resolution Scaling
+## Active Priority 1: `opill` Island Refinement & Multi-Resolution Scaling
 
-- [x] **Two configurable island styles (`floating` pill & `notch` attached-to-top)**
-  - **Floating pill (`style = "floating"`)**: standalone island inset from top edge (`TopMargin = 6`) with smooth rounded corners.
-  - **Attached notch (`style = "notch"`)**: flush against top screen edge (`y = 0`) with single-pass `4×4` supersampled $C^1$-continuous concave outer corners ("ears"), no top border, zero double-blending seams under `dim` opacity, and matching `NotchBlurRects`.
-  - Configurable via `${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml` and CLI overrides (`-style`, `-opacity`, `-output`, `-config`). Verified at `12.22 MiB` PSS and `174.2 µs` avg draw @ native `144 Hz` (`2.51%` frame budget), and `689 µs/frame` @ `2×` `240 Hz` (`16.5%` budget).
+- [x] **Floating pill proportions, halo-free workspace capsule & auto-seeded TOML config**
+  - Compact floating pill (`28 px` height, `TopMargin = 6`): narrow resting clock (`76×28`), dynamic workspace width (`58–78×28` for 1–5 workspaces, `+18 px` only while recording) with a crisp `14×6` monochrome silver active capsule and `4×4` neutral dots (no outer halo), and clean expanded header without redundant `ws` text.
+  - Auto-seeds `${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml` with inline comments on first run (never overwriting user edits) alongside CLI overrides (`-opacity`, `-output`, `-config`).
 - [ ] **Cross-resolution & refresh-rate performance verification (`obar` + `opill`)**
   - Ensure both `obar` and `opill` perform smoothly across common display scales and resolutions (`1080p 1×`, `1440p 1×/1.5×`, `4K 2×`, `3×`, ultrawide) and refresh rates (`60`, `120`, `144`, `240 Hz`), measuring PSS/RSS, CPU, and draw-time headroom after every meaningful addition.
-- [ ] **Future `opill` companion expansion**
-  - Multi-output / hot-plug tracking, notification preview morph (`internal/notify`), local MPRIS cover art in expanded mode (`internal/artwork`), rounded corner input regions, and optional `flake.nix` package output. See [docs/research/opill-feasibility.md](docs/research/opill-feasibility.md).
+- [ ] **Future `opill` companion expansion (post-release)**
+  - Attached top-edge notch style with concave outer corners (revisit design & curve polish in a future release), multi-output / hot-plug tracking, notification preview morph (`internal/notify`), local MPRIS cover art in expanded mode (`internal/artwork`), rounded corner input regions, and optional `flake.nix` package output. See [docs/research/opill-feasibility.md](docs/research/opill-feasibility.md).
 
 ## Active Priority 2: Configuration Architecture & Wallpaper
 

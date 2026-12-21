@@ -79,34 +79,3 @@ func TestApplyInputRegionNeedsSurfaceAndCallback(t *testing.T) {
 		t.Fatal("surface without a compositor reported an applied region")
 	}
 }
-
-func TestNotchBlurRects(t *testing.T) {
-	rects := NotchBlurRects(40, 0, 120, 34, 12, 16)
-	if len(rects) == 0 {
-		t.Fatal("expected non-empty notch blur rects")
-	}
-	// Topmost row extends wider than body into the concave ears.
-	if rects[0].Y != 0 || rects[0].X >= 40 || rects[0].Width <= 120 {
-		t.Fatalf("top ear row = %+v, want X < 40 and Width > 120", rects[0])
-	}
-	// Middle straight band matches body exactly and merges multiple rows.
-	foundMiddle := false
-	for _, r := range rects {
-		if r.X == 40 && r.Width == 120 && r.Height >= 6 {
-			foundMiddle = true
-			break
-		}
-	}
-	if !foundMiddle {
-		t.Fatalf("expected merged straight body rect (X=40, W=120, H>=6) in %+v", rects)
-	}
-	// Bottom row narrows inside convex bottom corners.
-	last := rects[len(rects)-1]
-	if last.X <= 40 || last.Width >= 120 {
-		t.Fatalf("bottom corner row = %+v, want X > 40 and Width < 120", last)
-	}
-	// Zero-size input returns nil.
-	if got := NotchBlurRects(0, 0, 0, 10, 4, 4); got != nil {
-		t.Fatalf("zero-width NotchBlurRects = %+v, want nil", got)
-	}
-}

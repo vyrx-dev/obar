@@ -12,29 +12,6 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// Style selects the visual silhouette of the island.
-type Style string
-
-const (
-	// StyleFloating renders a standalone rounded pill inset from the top edge.
-	StyleFloating Style = "floating"
-	// StyleNotch renders an island attached flush to the top screen edge (y=0)
-	// with smooth C1-continuous concave outer corners.
-	StyleNotch Style = "notch"
-)
-
-// ParseStyle normalizes a style string ("floating" or "notch").
-func ParseStyle(raw string) (Style, error) {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", string(StyleFloating), "pill":
-		return StyleFloating, nil
-	case string(StyleNotch), "attached":
-		return StyleNotch, nil
-	default:
-		return "", fmt.Errorf("invalid island style %q (want %q or %q)", raw, StyleFloating, StyleNotch)
-	}
-}
-
 // SurfaceOpacity values match OBAR's config vocabulary.
 const (
 	SurfaceOpacityOpaque = "opaque"
@@ -46,10 +23,25 @@ const (
 	maxConfigFileBytes = 1 << 20
 )
 
+// DefaultConfigTOML is written on first run when no opill config exists yet so
+// users can inspect and edit every supported option with inline comments.
+const DefaultConfigTOML = `# opill configuration
+# Edit values below and restart opill to apply changes.
+
+[island]
+# Surface transparency: "opaque" or "dim" (compositor blur where supported)
+surface_opacity = "opaque"
+# Target output connector name, e.g. "eDP-1" (empty = focused/primary output)
+output = ""
+
+[media]
+# Preferred MPRIS player key or bus name (empty = automatic)
+player = ""
+`
+
 // Config holds opill's declarative configuration loaded from
 // ${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml.
 type Config struct {
-	Style          Style
 	SurfaceOpacity string
 	Output         string
 	MediaPlayer    string
@@ -58,7 +50,6 @@ type Config struct {
 // DefaultConfig returns opill's shipped defaults when no config file exists.
 func DefaultConfig() Config {
 	return Config{
-		Style:          StyleFloating,
 		SurfaceOpacity: SurfaceOpacityOpaque,
 	}
 }
@@ -84,9 +75,42 @@ func DefaultConfigPath() (string, error) {
 	return filepath.Join(base, configRelativePath), nil
 }
 
+// EnsureDefaultConfig seeds a commented default config.toml at path (or
+// DefaultConfigPath when path is empty) if the file does not already exist. It
+// never overwrites an existing config file.
+func EnsureDefaultConfig(path string) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		resolved, err := DefaultConfigPath()
+		if err != nil {
+			return "", err
+		}
+		path = resolved
+	}
+	if _, err := os.Stat(path); err == nil {
+		return path, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return path, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return path, err
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return path, nil
+		}
+		return path, err
+	}
+	_, writeErr := file.WriteString(DefaultConfigTOML)
+	closeErr := file.Close()
+	if writeErr != nil {
+		return path, writeErr
+	}
+	return path, closeErr
+}
+
 type rawConfig struct {
 	Island struct {
-		Style          string `toml:"style"`
 		SurfaceOpacity string `toml:"surface_opacity"`
 		Output         string `toml:"output"`
 	} `toml:"island"`
@@ -133,13 +157,6 @@ func ParseConfig(data []byte) (Config, error) {
 	var raw rawConfig
 	if _, err := toml.Decode(string(data), &raw); err != nil {
 		return cfg, err
-	}
-	if strings.TrimSpace(raw.Island.Style) != "" {
-		style, err := ParseStyle(raw.Island.Style)
-		if err != nil {
-			return cfg, err
-		}
-		cfg.Style = style
 	}
 	if op := strings.ToLower(strings.TrimSpace(raw.Island.SurfaceOpacity)); op != "" {
 		switch op {

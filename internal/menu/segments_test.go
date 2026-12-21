@@ -51,9 +51,9 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 	theme.SetBorderRadius(-1)
 	t.Cleanup(func() { theme.SetBorderRadius(-1) })
 
-	// The active lift is a restrained sage wash anchored to ActiveGreen, not
-	// the old neutral frosted white and not an opaque selection fill.
-	if got, want := theme.MenuSegmentActiveFill, (color.RGBA{R: 0x7d, G: 0xa6, B: 0x80, A: 0x38}); got != want {
+	// The active lift is a quiet monochrome silver wash anchored to
+	// AccentSurface, not an opaque selection fill.
+	if got, want := theme.MenuSegmentActiveFill, (color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1a}); got != want {
 		t.Fatalf("MenuSegmentActiveFill = %v, want %v", got, want)
 	}
 	if theme.MenuSegmentActiveFill != theme.AccentSurface {
@@ -71,8 +71,8 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 	// Every cell starts as the frosted container wash over the card surface.
 	idle := glassOver(theme.MenuBoxFill, theme.MenuBackground)
 	active := glassOver(theme.MenuSegmentActiveFill, idle)
-	if active.G <= active.R {
-		t.Fatalf("active segment fill %v is not sage-tinted", active)
+	if active.R != active.G || active.G != active.B || active.R <= idle.R {
+		t.Fatalf("active segment fill %v is not a neutral lift above idle %v", active, idle)
 	}
 
 	pixelY := geometry.innerY + 3
@@ -81,7 +81,7 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 	activeCentre := (geometry.lefts[0] + geometry.rights[0]) / 2
 	idleCentre := (geometry.lefts[1] + geometry.rights[1]) / 2
 	if got := canvasPixel(canvas, activeX, pixelY); got != active {
-		t.Fatalf("active segment pixel = %v, want the sage AccentSurface lift %v", got, active)
+		t.Fatalf("active segment pixel = %v, want the AccentSurface lift %v", got, active)
 	}
 	if active == theme.MenuSelectedBackground {
 		t.Fatal("active segment must not reuse the opaque dark selection fill")

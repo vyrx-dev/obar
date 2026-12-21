@@ -83,22 +83,9 @@ type Island struct {
 	drawMaxNs      atomic.Uint64
 }
 
-// Options configures the visual style of an Island surface.
-type Options struct {
-	Style Style
-}
-
-// New creates the top-anchored opill layer surface with default floating-pill
-// styling, registers Draw, InputRegion, BlurRegion and OnFrame, and realizes
-// its initial frame.
+// New creates the top-anchored opill layer surface, registers Draw,
+// InputRegion, BlurRegion and OnFrame, and realizes its initial frame.
 func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, faces *render.FaceSet, callbacks Callbacks, onFirstFrame func()) (*Island, error) {
-	return NewWithOptions(client, output, info, faces, callbacks, onFirstFrame, Options{Style: StyleFloating})
-}
-
-// NewWithOptions creates the top-anchored opill layer surface configured with
-// opts (floating pill or attached notch), registers Draw, InputRegion,
-// BlurRegion and OnFrame, and realizes its initial frame.
-func NewWithOptions(client *wl.Client, output *wl.Output, info wl.OutputInfo, faces *render.FaceSet, callbacks Callbacks, onFirstFrame func(), opts Options) (*Island, error) {
 	scale := info.Scale
 	if scale < 1 {
 		scale = 1
@@ -106,8 +93,8 @@ func NewWithOptions(client *wl.Client, output *wl.Output, info wl.OutputInfo, fa
 	now := time.Now()
 	state := NewState()
 	state.Tick(now)
-	geom := NewGeometryWithStyle(opts.Style)
-	geom.SetMode(ModeClock, now)
+	geom := NewGeometry()
+	geom.SetTarget(ModeClock, 0, false, now)
 	instance := &Island{
 		client:      client,
 		faces:       faces,
@@ -249,7 +236,7 @@ func (i *Island) resolveTierLocked(animating bool) bool {
 }
 
 func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
-	moved := i.geom.SetMode(i.state.Mode, now)
+	moved := i.geom.SetTarget(i.state.Mode, len(i.state.Workspaces), i.state.Recording, now)
 	animating := i.geom.StepAt(now)
 	syncTier := i.resolveTierLocked(animating)
 	i.scheduleTimerLocked(now)
@@ -592,7 +579,6 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 	// LayerSurface.paint) commit regions for this exact frame.
 	i.paintedGeom = *i.geom
 	frame := Frame{
-		Style:      i.paintedGeom.Style,
 		Mode:       i.state.Mode,
 		Now:        now,
 		Recording:  i.state.Recording,
@@ -603,7 +589,6 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 		PillW:      i.paintedGeom.W,
 		PillH:      i.paintedGeom.H,
 		PillRadius: i.paintedGeom.Radius,
-		EarRadius:  i.paintedGeom.EarRadius,
 	}
 	hits := Draw(pixels, width, height, stride, scale, frame, i.faces)
 	i.hits = hits

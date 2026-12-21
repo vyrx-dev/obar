@@ -68,7 +68,6 @@ func containsPoint(rect wl.InputRect, x, y int32) bool {
 
 // Frame is the immutable input to Draw. Geometry values are logical pixels.
 type Frame struct {
-	Style      Style
 	Mode       Mode
 	Now        time.Time
 	Recording  bool
@@ -79,7 +78,6 @@ type Frame struct {
 	PillW      float64
 	PillH      float64
 	PillRadius float64
-	EarRadius  float64
 }
 
 // Glyph constants keep the icon strings allocation-free in the hot draw loop.
@@ -101,9 +99,9 @@ var (
 )
 
 const (
-	compactPadX        = 16.0
-	compactRecordInset = 14.0
-	compactRecordSlot  = 26.0
+	compactPadX        = 12.0
+	compactRecordInset = 12.0
+	compactRecordSlot  = 18.0
 	recordDotRadius    = 3.0
 	recordHitSize      = 20.0
 
@@ -163,7 +161,7 @@ func metricsFor(frame Frame, width, scale int32) pillMetrics {
 	surfaceW := float64(width) / float64(scale)
 	return pillMetrics{
 		pillX: (surfaceW - frame.PillW) / 2,
-		pillY: float64(topMarginForStyle(frame.Style)),
+		pillY: float64(TopMargin),
 		pillW: frame.PillW,
 		pillH: frame.PillH,
 		pillR: frame.PillRadius,
@@ -203,10 +201,10 @@ func layoutExpanded(m pillMetrics) expandedLayout {
 	return expandedLayout{topRowY: topRowY, stop: stop, prev: prev, playPause: playPause, next: next}
 }
 
-// Draw paints one island frame (floating pill or attached notch) into an
-// ARGB8888 buffer and returns its exact hit rectangles. The buffer is cleared
-// first so a shrinking island leaves zero ghost pixels, and content is clipped
-// to the morphing body rectangle.
+// Draw paints one floating-pill island frame into an ARGB8888 buffer and
+// returns its exact hit rectangles. The buffer is cleared first so a shrinking
+// pill leaves zero ghost pixels, and content is clipped to the morphing pill
+// rectangle.
 func Draw(pixels []byte, width, height, stride, scale int32, frame Frame, faces *render.FaceSet) HitRects {
 	canvas := &render.Canvas{Pix: pixels, W: width, H: height, Stride: stride}
 	canvas.Clear()
@@ -214,11 +212,11 @@ func Draw(pixels []byte, width, height, stride, scale int32, frame Frame, faces 
 		scale = 1
 	}
 	if frame.PillW <= 0 || frame.PillH <= 0 {
-		target := targetPillForStyle(frame.Mode, frame.Style)
-		frame.PillW, frame.PillH, frame.PillRadius, frame.EarRadius = target.w, target.h, target.r, target.earR
+		target := targetPillFor(frame.Mode, len(frame.Workspaces), frame.Recording)
+		frame.PillW, frame.PillH, frame.PillRadius = target.w, target.h, target.r
 	}
 	m := metricsFor(frame, width, scale)
-	physicalPill := pillPhysicalRectForStyle(frame.Style, frame.PillW, frame.PillH, width, height, scale)
+	physicalPill := pillPhysicalRect(frame.PillW, frame.PillH, width, height, scale)
 	hits := computeHits(m, frame, physicalPill, scale)
 	if physicalPill.Width <= 0 || physicalPill.Height <= 0 {
 		return hits
@@ -226,14 +224,8 @@ func Draw(pixels []byte, width, height, stride, scale int32, frame Frame, faces 
 
 	radius := int32(math.Round(m.pillR * float64(scale)))
 	bg := theme.WithSurfaceOpacity(theme.OSDCapsuleBackground)
-	if frame.Style == StyleNotch {
-		earR := int32(math.Round(frame.EarRadius * float64(scale)))
-		canvas.FillAndStrokeAttachedNotch(physicalPill.X, physicalPill.Y, physicalPill.Width, physicalPill.Height,
-			earR, radius, scale, bg, theme.MenuDivider)
-	} else {
-		canvas.FillAndStrokeRoundRect(physicalPill.X, physicalPill.Y, physicalPill.Width, physicalPill.Height,
-			radius, radius, radius, radius, scale, bg, theme.MenuDivider)
-	}
+	canvas.FillAndStrokeRoundRect(physicalPill.X, physicalPill.Y, physicalPill.Width, physicalPill.Height,
+		radius, radius, radius, radius, scale, bg, theme.MenuDivider)
 	canvas.SetClip(physicalPill.X, physicalPill.Y, physicalPill.Width, physicalPill.Height)
 
 	if faces == nil || faces.Primary == nil {
@@ -301,12 +293,20 @@ func drawRecordingDot(canvas *render.Canvas, scale int32, m pillMetrics) {
 func drawCompactClock(canvas *render.Canvas, faces *render.FaceSet, scale int32, m pillMetrics, frame Frame) {
 	text := clockText(frame.Now)
 	width := int32(faces.MeasureStringBold(text))
-	centerX := px(m.pillX+m.pillW/2, scale) - width/2
+	centerLogical := m.pillX + m.pillW/2
+	if frame.Recording {
+		left := m.pillX + compactPadX
+		right := compactContentRight(m, true)
+		centerLogical = (left + right) / 2
+	}
+	centerX := px(centerLogical, scale) - width/2
 	top := px(m.pillY, scale)
 	height := px(m.pillH, scale)
 	baseline := centeredBaseline(faces, top, height, text)
 	canvas.DrawStringBold(faces, centerX, baseline, text, theme.ClockForeground)
 }
+
+var workspaceInactiveDotColor = color.RGBA{R: 0x80, G: 0x80, B: 0x80, A: 0xff}
 
 func drawCompactWorkspaces(canvas *render.Canvas, faces *render.FaceSet, scale int32, m pillMetrics, frame Frame) {
 	count := len(frame.Workspaces)
@@ -316,15 +316,21 @@ func drawCompactWorkspaces(canvas *render.Canvas, faces *render.FaceSet, scale i
 	if count == 0 {
 		return
 	}
+	const (
+		activeW   = 14.0
+		activeH   = 6.0
+		inactiveD = 4.0
+		dotGap    = 6.0
+	)
 	total := 0.0
 	for index := 0; index < count; index++ {
 		if workspaceIsActive(frame.Workspaces[index]) {
-			total += 24
+			total += activeW
 		} else {
-			total += 12
+			total += inactiveD
 		}
 		if index < count-1 {
-			total += 6
+			total += dotGap
 		}
 	}
 	left := m.pillX + compactPadX
@@ -337,26 +343,18 @@ func drawCompactWorkspaces(canvas *render.Canvas, faces *render.FaceSet, scale i
 	for index := 0; index < count; index++ {
 		workspace := frame.Workspaces[index]
 		if workspaceIsActive(workspace) {
-			outer := (floatRect{x: start, y: centerY - 7, w: 24, h: 14}).physical(scale)
-			radiusOuter := px(7, scale)
-			canvas.FillRoundRect(outer.X, outer.Y, outer.Width, outer.Height, radiusOuter, theme.AccentSurface)
-			inner := (floatRect{x: start + 5, y: centerY - 3, w: 14, h: 6}).physical(scale)
-			canvas.FillRoundRect(inner.X, inner.Y, inner.Width, inner.Height, px(3, scale), theme.AccentForeground)
-			start += 24 + 6
+			pill := (floatRect{x: start, y: centerY - activeH/2, w: activeW, h: activeH}).physical(scale)
+			canvas.FillRoundRect(pill.X, pill.Y, pill.Width, pill.Height, px(activeH/2, scale), theme.AccentForeground)
+			start += activeW + dotGap
 			continue
 		}
-		color := theme.WorkspaceInactiveForeground
+		dotColor := workspaceInactiveDotColor
 		if workspace.Urgent {
-			color = theme.WorkspaceUrgentForeground
+			dotColor = theme.WorkspaceUrgentForeground
 		}
-		centerX := px(start+6, scale)
-		cy := px(centerY, scale)
-		radius := int32(math.Round(2 * float64(scale)))
-		if radius < 1 {
-			radius = 1
-		}
-		canvas.FillCircle(centerX, cy, radius, color)
-		start += 12 + 6
+		dot := (floatRect{x: start, y: centerY - inactiveD/2, w: inactiveD, h: inactiveD}).physical(scale)
+		canvas.FillRoundRect(dot.X, dot.Y, dot.Width, dot.Height, px(inactiveD/2, scale), dotColor)
+		start += inactiveD + dotGap
 	}
 }
 
@@ -463,16 +461,9 @@ func drawExpanded(canvas *render.Canvas, faces *render.FaceSet, scale int32, m p
 	rowHeight := px(expandedTopRowHeight, scale)
 	clock := clockText(frame.Now)
 	clockColor := theme.ClockForeground
-	clockWidth := int32(faces.MeasureStringBold(clock))
 	clockX := px(m.pillX+expandedPadX, scale)
 	clockBaseline := centeredBaseline(faces, top, rowHeight, clock)
 	canvas.DrawStringBold(faces, clockX, clockBaseline, clock, clockColor)
-
-	if label := activeWorkspaceLabel(frame.Workspaces); label != "" {
-		wsX := clockX + clockWidth + px(12, scale)
-		pen := canvas.DrawString(faces, wsX, clockBaseline, "ws ", theme.MenuDimForeground)
-		canvas.DrawString(faces, pen, clockBaseline, label, theme.AccentForeground)
-	}
 
 	centerX := px(m.pillX+m.pillW/2, scale)
 	maxWidth := px(m.pillW-2*expandedPadX, scale)
@@ -557,19 +548,6 @@ func drawGlyphCentered(canvas *render.Canvas, faces *render.FaceSet, box wl.Inpu
 	penX := box.X + (box.Width-int32(bounds.Dx()))/2 - int32(bounds.Min.X)
 	penY := box.Y + (box.Height-int32(bounds.Dy()))/2 - int32(bounds.Min.Y)
 	canvas.DrawStringIcon(faces, penX, penY, glyph.s, foreground)
-}
-
-func activeWorkspaceLabel(workspaces []Workspace) string {
-	active := ""
-	for _, workspace := range workspaces {
-		if workspace.Focused {
-			return workspace.Label
-		}
-		if workspace.Active && active == "" {
-			active = workspace.Label
-		}
-	}
-	return active
 }
 
 func centeredBaseline(faces *render.FaceSet, top, height int32, sample string) int32 {

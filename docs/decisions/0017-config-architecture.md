@@ -59,7 +59,7 @@ We evaluated three topologies:
 - `obar` owns `${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml`.
 - `opill` owns `${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml`.
 - Both share the same TOML naming style (`snake_case` keys, flat predictable `[sections]`, identical enum values like `surface_opacity = "opaque" | "dim"`), and can share a small internal file/patch helper (`internal/configfile`) without sharing application schemas.
-- Both binaries work out of the box with **zero config file required** (sensible defaults for every key) and accept CLI overrides for quick testing (e.g. `opill -style notch`).
+- Both binaries work out of the box with sensible defaults (`opill` auto-seeds a commented `config.toml` on first run) and accept CLI overrides for quick testing (e.g. `opill -opacity dim`).
 
 ---
 
@@ -69,18 +69,18 @@ We evaluated three topologies:
 
 ```toml
 # opill configuration
+# Edit values below and restart opill to apply changes.
 
 [island]
-# "floating" (rounded standalone pill) or "notch" (attached to top edge with concave outer corners)
-style = "floating"
-# "opaque" or "dim" (compositor blur where supported)
+# Surface transparency: "opaque" or "dim" (compositor blur where supported)
 surface_opacity = "opaque"
-# Optional output connector name, e.g. "eDP-1" (empty = focused/primary output)
-# output = ""
+# Target output connector name, e.g. "eDP-1" (empty = focused/primary output)
+output = ""
+# Future release: style = "floating" | "notch"
 
 [media]
-# Optional pinned MPRIS player key or bus name (empty = automatic)
-# player = ""
+# Preferred MPRIS player key or bus name (empty = automatic)
+player = ""
 ```
 
 ### `obar`: `~/.config/obar/config.toml`

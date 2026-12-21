@@ -38,7 +38,6 @@ const (
 func main() {
 	startedAt := time.Now()
 	configPath := flag.String("config", "", "path to opill config.toml (default: ${XDG_CONFIG_HOME:-~/.config}/opill/config.toml)")
-	styleFlag := flag.String("style", "", "override island style: floating (pill) or notch (attached to top edge)")
 	opacityFlag := flag.String("opacity", "", "override surface opacity: opaque or dim")
 	outputFlag := flag.String("output", "", "override target output name (e.g. eDP-1)")
 	benchMorph := flag.Duration("bench-morph", 0, "drive synthetic morph cycles for this duration (0 = interactive daemon)")
@@ -57,6 +56,11 @@ func main() {
 		os.Exit(2)
 	}
 
+	if strings.TrimSpace(*configPath) == "" {
+		if _, err := island.EnsureDefaultConfig(""); err != nil {
+			log.Printf("opill: seed default config: %v", err)
+		}
+	}
 	cfg, err := island.LoadConfig(*configPath)
 	if err != nil {
 		if strings.TrimSpace(*configPath) != "" {
@@ -64,14 +68,6 @@ func main() {
 		}
 		log.Printf("opill: config warning: %v (using defaults)", err)
 		cfg = island.DefaultConfig()
-	}
-	if strings.TrimSpace(*styleFlag) != "" {
-		style, parseErr := island.ParseStyle(*styleFlag)
-		if parseErr != nil {
-			fmt.Fprintf(os.Stderr, "opill: %v\n", parseErr)
-			os.Exit(2)
-		}
-		cfg.Style = style
 	}
 	if strings.TrimSpace(*opacityFlag) != "" {
 		op := strings.ToLower(strings.TrimSpace(*opacityFlag))
@@ -156,9 +152,7 @@ func main() {
 		default:
 		}
 	}
-	instance, err := island.NewWithOptions(client, output, info, faces, callbacks, onFirstFrame, island.Options{
-		Style: cfg.Style,
-	})
+	instance, err := island.New(client, output, info, faces, callbacks, onFirstFrame)
 	if err != nil {
 		closeClients(clockClient, audioClient, brightnessClient, mprisClient, systemClient, pointer, client)
 		log.Fatalf("opill: create surface: %v", err)
