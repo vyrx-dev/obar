@@ -31,6 +31,9 @@ const DefaultConfigTOML = `# opill configuration
 [island]
 # Surface transparency: "opaque" or "dim" (compositor blur where supported)
 surface_opacity = "opaque"
+# Reserve top screen space via Wayland layer-shell exclusive zone so windows
+# never extend underneath the floating pill (true or false)
+exclusive_zone = true
 # Target output connector name, e.g. "eDP-1" (empty = focused/primary output)
 output = ""
 
@@ -43,6 +46,7 @@ player = ""
 // ${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml.
 type Config struct {
 	SurfaceOpacity string
+	ExclusiveZone  bool
 	Output         string
 	MediaPlayer    string
 }
@@ -51,6 +55,7 @@ type Config struct {
 func DefaultConfig() Config {
 	return Config{
 		SurfaceOpacity: SurfaceOpacityOpaque,
+		ExclusiveZone:  true,
 	}
 }
 
@@ -112,6 +117,7 @@ func EnsureDefaultConfig(path string) (string, error) {
 type rawConfig struct {
 	Island struct {
 		SurfaceOpacity string `toml:"surface_opacity"`
+		ExclusiveZone  *bool  `toml:"exclusive_zone"`
 		Output         string `toml:"output"`
 	} `toml:"island"`
 	Media struct {
@@ -165,6 +171,9 @@ func ParseConfig(data []byte) (Config, error) {
 		default:
 			return cfg, fmt.Errorf("invalid island.surface_opacity %q (want %q or %q)", raw.Island.SurfaceOpacity, SurfaceOpacityOpaque, SurfaceOpacityDimmed)
 		}
+	}
+	if raw.Island.ExclusiveZone != nil {
+		cfg.ExclusiveZone = *raw.Island.ExclusiveZone
 	}
 	cfg.Output = strings.TrimSpace(raw.Island.Output)
 	cfg.MediaPlayer = strings.TrimSpace(raw.Media.Player)

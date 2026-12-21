@@ -2,10 +2,12 @@ package island
 
 import (
 	"bytes"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vyrx-dev/obar/internal/theme"
 )
@@ -29,8 +31,17 @@ player = "spotify"
 	if err != nil {
 		t.Fatalf("LoadConfig error = %v", err)
 	}
-	if cfg.SurfaceOpacity != SurfaceOpacityDimmed || cfg.Output != "eDP-1" || cfg.MediaPlayer != "spotify" {
-		t.Fatalf("unexpected config = %+v", cfg)
+	if cfg.SurfaceOpacity != SurfaceOpacityDimmed || !cfg.ExclusiveZone || cfg.Output != "eDP-1" || cfg.MediaPlayer != "spotify" {
+		t.Fatalf("unexpected config = %+v (want ExclusiveZone=true when omitted)", cfg)
+	}
+
+	// Explicit exclusive_zone = false disables reservation.
+	disabledCfg, err := ParseConfig([]byte("[island]\nexclusive_zone = false\n"))
+	if err != nil {
+		t.Fatalf("ParseConfig(exclusive_zone=false) error = %v", err)
+	}
+	if disabledCfg.ExclusiveZone {
+		t.Fatal("exclusive_zone = false parsed as true")
 	}
 
 	// Missing default path returns defaults without error.
@@ -39,8 +50,8 @@ player = "spotify"
 	if err != nil {
 		t.Fatalf("LoadConfig default missing error = %v", err)
 	}
-	if def != DefaultConfig() {
-		t.Fatalf("missing default config = %+v, want %+v", def, DefaultConfig())
+	if def != DefaultConfig() || !def.ExclusiveZone {
+		t.Fatalf("missing default config = %+v, want %+v with ExclusiveZone=true", def, DefaultConfig())
 	}
 
 	// Missing explicit path returns an error.
@@ -65,8 +76,8 @@ func TestEnsureDefaultConfigSeedsAndNeverOverwrites(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read seeded config: %v", err)
 	}
-	if !strings.Contains(string(raw), "[island]") || !strings.Contains(string(raw), "#") {
-		t.Fatalf("seeded config missing expected sections/comments:\n%s", string(raw))
+	if !strings.Contains(string(raw), "[island]") || !strings.Contains(string(raw), "exclusive_zone = true") {
+		t.Fatalf("seeded config missing expected sections/options:\n%s", string(raw))
 	}
 	cfg, err := LoadConfig(seededPath)
 	if err != nil {
@@ -112,6 +123,9 @@ func TestWorkspacePillWidthDynamicAndCompactClock(t *testing.T) {
 			t.Fatalf("WorkspacePillWidthFor(%d, %v) = %.1f, want %.1f", tc.count, tc.recording, got, tc.want)
 		}
 	}
+	if CompactExclusiveZone != TopMargin+int32(CompactPillHeight)+4 {
+		t.Fatalf("CompactExclusiveZone = %d, want %d", CompactExclusiveZone, TopMargin+int32(CompactPillHeight)+4)
+	}
 
 	g := NewGeometry()
 	g.SetTarget(ModeClock, 4, false, testBase)
@@ -122,6 +136,94 @@ func TestWorkspacePillWidthDynamicAndCompactClock(t *testing.T) {
 	g.StepAt(testBase.Add(MorphDuration))
 	if g.W != 94 {
 		t.Fatalf("recording clock pill width = %.1f, want 94", g.W)
+	}
+}
+
+func TestPausedMediaRestsInClockMode(t *testing.T) {
+	state := NewState()
+	state.Tick(testBase)
+
+	// Playing media widens to compact ModeMedia.
+	state.SetMedia(MediaInfo{Title: "Track", Artist: "Artist", Playing: true, Visible: true}, testBase)
+	if state.Mode != ModeMedia {
+		t.Fatalf("playing media mode = %v, want media", state.Mode)
+	}
+
+	// Pausing collapses back to compact Clock while keeping Media available for Expanded.
+	state.SetMedia(MediaInfo{Title: "Track", Artist: "Artist", Playing: false, Paused: true, Visible: true}, testBase.Add(time.Second))
+	if state.Mode != ModeClock {
+		t.Fatalf("paused media mode = %v, want clock", state.Mode)
+	}
+	if !state.Media.Visible || state.Media.Title != "Track" {
+		t.Fatalf("paused media metadata was cleared: %+v", state.Media)
+	}
+}
+
+func TestWorkspaceDotAnimationMorphsSmoothlyAndSettles(t *testing.T) {
+	g := NewGeometry()
+	first := []Workspace{
+		{ID: 1, Idx: 1, Label: "1", Focused: true, Active: true},
+		{ID: 2, Idx: 2, Label: "2"},
+		{ID: 3, Idx: 3, Label: "3"},
+		{ID: 4, Idx: 4, Label: "4"},
+	}
+	second := []Workspace{
+		{ID: 1, Idx: 1, Label: "1"},
+		{ID: 2, Idx: 2, Label: "2", Focused: true, Active: true},
+		{ID: 3, Idx: 3, Label: "3"},
+		{ID: 4, Idx: 4, Label: "4"},
+	}
+
+	// First snapshot snaps with no animation.
+	if g.SetWorkspaces(first, testBase) {
+		t.Fatal("initial SetWorkspaces should snap, not animate")
+	}
+	if g.Animating() {
+		t.Fatal("initial workspace snapshot reported animating")
+	}
+
+	// Switching focus starts a smooth EaseOutQuint morph.
+	start := testBase.Add(10 * time.Millisecond)
+	if !g.SetWorkspaces(second, start) {
+		t.Fatal("focus switch did not start workspace animation")
+	}
+	if !g.Animating() {
+		t.Fatal("focus switch did not report Animating")
+	}
+
+	mid := start.Add(WorkspaceMorphDuration / 2)
+	if !g.StepAt(mid) {
+		t.Fatal("workspace animation settled early at midpoint")
+	}
+	dot0, dot1 := g.WorkspaceDots[0], g.WorkspaceDots[1]
+	if dot0.W <= wsInactiveDiameter || dot0.W >= wsActiveWidth {
+		t.Fatalf("outgoing dot0 width at midpoint = %.2f, want strictly between 4 and 14", dot0.W)
+	}
+	if dot1.W <= wsInactiveDiameter || dot1.W >= wsActiveWidth {
+		t.Fatalf("incoming dot1 width at midpoint = %.2f, want strictly between 4 and 14", dot1.W)
+	}
+	// Combined width stays invariant so the dot row never jitters horizontally.
+	if math.Abs((dot0.W+dot1.W)-(wsActiveWidth+wsInactiveDiameter)) > 1e-9 {
+		t.Fatalf("combined dot width = %.6f, want constant %.6f", dot0.W+dot1.W, wsActiveWidth+wsInactiveDiameter)
+	}
+
+	// Mid-flight retarget back to workspace 1 starts from the current width with zero jump.
+	if !g.SetWorkspaces(first, mid) {
+		t.Fatal("mid-flight retarget did not restart animation")
+	}
+	if math.Abs(g.WorkspaceDots[0].W-dot0.W) > 1e-9 {
+		t.Fatalf("retarget jumped dot0 from %.3f to %.3f", dot0.W, g.WorkspaceDots[0].W)
+	}
+
+	// Settles cleanly at WorkspaceMorphDuration with zero lingering animation.
+	if g.StepAt(mid.Add(WorkspaceMorphDuration)) {
+		t.Fatal("workspace animation did not settle at WorkspaceMorphDuration")
+	}
+	if g.Animating() {
+		t.Fatal("settled workspace animation still reports Animating")
+	}
+	if g.WorkspaceDots[0].W != wsActiveWidth || g.WorkspaceDots[1].W != wsInactiveDiameter {
+		t.Fatalf("settled dot widths = %.2f/%.2f, want 14/4", g.WorkspaceDots[0].W, g.WorkspaceDots[1].W)
 	}
 }
 

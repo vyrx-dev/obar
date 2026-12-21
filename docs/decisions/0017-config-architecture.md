@@ -74,6 +74,9 @@ We evaluated three topologies:
 [island]
 # Surface transparency: "opaque" or "dim" (compositor blur where supported)
 surface_opacity = "opaque"
+# Reserve top screen space via Wayland layer-shell exclusive zone so windows
+# never extend underneath the floating pill (true or false)
+exclusive_zone = true
 # Target output connector name, e.g. "eDP-1" (empty = focused/primary output)
 output = ""
 # Future release: style = "floating" | "notch"

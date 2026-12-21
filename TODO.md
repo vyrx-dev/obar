@@ -4,9 +4,9 @@ Active roadmap for **OBAR**. Current architecture, invariants, and benchmark bas
 
 ## Active Priority 1: `opill` Island Refinement & Multi-Resolution Scaling
 
-- [x] **Floating pill proportions, halo-free workspace capsule & auto-seeded TOML config**
-  - Compact floating pill (`28 px` height, `TopMargin = 6`): narrow resting clock (`76×28`), dynamic workspace width (`58–78×28` for 1–5 workspaces, `+18 px` only while recording) with a crisp `14×6` monochrome silver active capsule and `4×4` neutral dots (no outer halo), and clean expanded header without redundant `ws` text.
-  - Auto-seeds `${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml` with inline comments on first run (never overwriting user edits) alongside CLI overrides (`-opacity`, `-output`, `-config`).
+- [x] **Floating pill proportions, exclusive zone, workspace morph & auto-seeded TOML config**
+  - Compact floating pill (`28 px` height, `TopMargin = 6`, default `38 px` Wayland layer-shell exclusive zone so windows never extend underneath the pill or reflow on expand): narrow resting clock (`76×28`, resting in Clock even when media is paused), dynamic workspace width (`58–78×28` for 1–5 workspaces, `+18 px` only while recording) with `180 ms` `EaseOutQuint` dot-to-capsule focus animation (no outer halo), and clean expanded header without redundant `ws` text.
+  - Auto-seeds `${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml` with inline comments (`surface_opacity`, `exclusive_zone`, `output`, `media.player`) on first run (never overwriting user edits) alongside CLI overrides (`-opacity`, `-output`, `-config`).
 - [ ] **Cross-resolution & refresh-rate performance verification (`obar` + `opill`)**
   - Ensure both `obar` and `opill` perform smoothly across common display scales and resolutions (`1080p 1×`, `1440p 1×/1.5×`, `4K 2×`, `3×`, ultrawide) and refresh rates (`60`, `120`, `144`, `240 Hz`), measuring PSS/RSS, CPU, and draw-time headroom after every meaningful addition.
 - [ ] **Future `opill` companion expansion (post-release)**

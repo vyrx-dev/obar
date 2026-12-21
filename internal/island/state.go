@@ -144,7 +144,7 @@ func (s *State) computeMode() Mode {
 		return ModeExpanded
 	case s.workspaceActive:
 		return ModeWorkspace
-	case s.Media.Visible:
+	case s.Media.Visible && s.Media.Playing && s.Media.Title != "":
 		return ModeMedia
 	default:
 		return ModeClock

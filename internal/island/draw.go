@@ -68,16 +68,18 @@ func containsPoint(rect wl.InputRect, x, y int32) bool {
 
 // Frame is the immutable input to Draw. Geometry values are logical pixels.
 type Frame struct {
-	Mode       Mode
-	Now        time.Time
-	Recording  bool
-	OSD        OSDLevel
-	Workspaces []Workspace
-	Media      MediaInfo
-	Hover      HitTarget
-	PillW      float64
-	PillH      float64
-	PillRadius float64
+	Mode              Mode
+	Now               time.Time
+	Recording         bool
+	OSD               OSDLevel
+	Workspaces        []Workspace
+	WorkspaceDots     [maxCompactWorkspaces]WorkspaceDot
+	WorkspaceDotCount int
+	Media             MediaInfo
+	Hover             HitTarget
+	PillW             float64
+	PillH             float64
+	PillRadius        float64
 }
 
 // Glyph constants keep the icon strings allocation-free in the hot draw loop.
@@ -306,31 +308,31 @@ func drawCompactClock(canvas *render.Canvas, faces *render.FaceSet, scale int32,
 	canvas.DrawStringBold(faces, centerX, baseline, text, theme.ClockForeground)
 }
 
-var workspaceInactiveDotColor = color.RGBA{R: 0x80, G: 0x80, B: 0x80, A: 0xff}
-
 func drawCompactWorkspaces(canvas *render.Canvas, faces *render.FaceSet, scale int32, m pillMetrics, frame Frame) {
-	count := len(frame.Workspaces)
-	if count > 5 {
-		count = 5
+	var dots [maxCompactWorkspaces]WorkspaceDot
+	count := frame.WorkspaceDotCount
+	if count > maxCompactWorkspaces {
+		count = maxCompactWorkspaces
+	}
+	if count > 0 {
+		dots = frame.WorkspaceDots
+	} else {
+		count = len(frame.Workspaces)
+		if count > maxCompactWorkspaces {
+			count = maxCompactWorkspaces
+		}
+		for i := 0; i < count; i++ {
+			dots[i] = workspaceDotTarget(frame.Workspaces[i])
+		}
 	}
 	if count == 0 {
 		return
 	}
-	const (
-		activeW   = 14.0
-		activeH   = 6.0
-		inactiveD = 4.0
-		dotGap    = 6.0
-	)
 	total := 0.0
 	for index := 0; index < count; index++ {
-		if workspaceIsActive(frame.Workspaces[index]) {
-			total += activeW
-		} else {
-			total += inactiveD
-		}
+		total += dots[index].W
 		if index < count-1 {
-			total += dotGap
+			total += wsDotGap
 		}
 	}
 	left := m.pillX + compactPadX
@@ -341,20 +343,17 @@ func drawCompactWorkspaces(canvas *render.Canvas, faces *render.FaceSet, scale i
 	}
 	centerY := m.pillY + m.pillH/2
 	for index := 0; index < count; index++ {
-		workspace := frame.Workspaces[index]
-		if workspaceIsActive(workspace) {
-			pill := (floatRect{x: start, y: centerY - activeH/2, w: activeW, h: activeH}).physical(scale)
-			canvas.FillRoundRect(pill.X, pill.Y, pill.Width, pill.Height, px(activeH/2, scale), theme.AccentForeground)
-			start += activeW + dotGap
-			continue
+		dot := dots[index]
+		rect := (floatRect{x: start, y: centerY - dot.H/2, w: dot.W, h: dot.H}).physical(scale)
+		radius := px(dot.H/2, scale)
+		if radius > rect.Height/2 {
+			radius = rect.Height / 2
 		}
-		dotColor := workspaceInactiveDotColor
-		if workspace.Urgent {
-			dotColor = theme.WorkspaceUrgentForeground
+		if radius > rect.Width/2 {
+			radius = rect.Width / 2
 		}
-		dot := (floatRect{x: start, y: centerY - inactiveD/2, w: inactiveD, h: inactiveD}).physical(scale)
-		canvas.FillRoundRect(dot.X, dot.Y, dot.Width, dot.Height, px(inactiveD/2, scale), dotColor)
-		start += inactiveD + dotGap
+		canvas.FillRoundRect(rect.X, rect.Y, rect.Width, rect.Height, radius, dot.Color)
+		start += dot.W + wsDotGap
 	}
 }
 

@@ -1,10 +1,12 @@
 package island
 
 import (
+	"image/color"
 	"math"
 	"time"
 
 	"github.com/vyrx-dev/obar/internal/render"
+	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
@@ -19,8 +21,17 @@ const (
 	// TopMargin is the pill's logical top inset inside its tier surface. Both
 	// compact (6 + 28 + 6) and expanded (6 + 112 + 6) tiers are symmetric.
 	TopMargin int32 = 6
+	// CompactExclusiveZone is the top logical screen height reserved via
+	// zwlr_layer_surface_v1.set_exclusive_zone when exclusive_zone is enabled:
+	// TopMargin (6) + CompactPillHeight (28) + 4 px bottom clearance so windows
+	// respect the floating pill without wasting space, and never reflow when
+	// the pill temporarily expands.
+	CompactExclusiveZone int32 = 38
 	// MorphDuration is the EaseOutQuint pill morph duration.
 	MorphDuration = 220 * time.Millisecond
+	// WorkspaceMorphDuration is the EaseOutQuint dot-to-capsule morph duration
+	// when workspace focus moves.
+	WorkspaceMorphDuration = 180 * time.Millisecond
 )
 
 // Target pill sizes per mode in logical pixels. Compact modes stay tight around
@@ -39,7 +50,63 @@ const (
 	ExpandedPillRadius float64 = 28
 
 	compactRecordingExtraWidth float64 = 18
+
+	maxCompactWorkspaces = 5
+	wsActiveWidth        = 14.0
+	wsActiveHeight       = 6.0
+	wsInactiveDiameter   = 4.0
+	wsDotGap             = 6.0
 )
+
+var workspaceInactiveDotColor = color.RGBA{R: 0x80, G: 0x80, B: 0x80, A: 0xff}
+
+// WorkspaceDot is one interpolated compact workspace indicator (pill or dot).
+type WorkspaceDot struct {
+	W, H  float64
+	Color color.RGBA
+}
+
+type workspaceDotAnim struct {
+	id   uint64
+	from WorkspaceDot
+	to   WorkspaceDot
+	cur  WorkspaceDot
+}
+
+func workspaceDotTarget(workspace Workspace) WorkspaceDot {
+	if workspaceIsActive(workspace) {
+		return WorkspaceDot{W: wsActiveWidth, H: wsActiveHeight, Color: theme.AccentForeground}
+	}
+	col := workspaceInactiveDotColor
+	if workspace.Urgent {
+		col = theme.WorkspaceUrgentForeground
+	}
+	return WorkspaceDot{W: wsInactiveDiameter, H: wsInactiveDiameter, Color: col}
+}
+
+func lerpByte(a, b uint8, t float64) uint8 {
+	v := math.Round(float64(a) + (float64(b)-float64(a))*t)
+	if v < 0 {
+		return 0
+	}
+	if v > 255 {
+		return 255
+	}
+	return uint8(v)
+}
+
+func lerpWorkspaceDot(from, to WorkspaceDot, t float64) WorkspaceDot {
+	return WorkspaceDot{
+		W: from.W + (to.W-from.W)*t,
+		H: from.H + (to.H-from.H)*t,
+		Color: color.RGBA{
+			R: lerpByte(from.Color.R, to.Color.R, t),
+			G: lerpByte(from.Color.G, to.Color.G, t),
+			B: lerpByte(from.Color.B, to.Color.B, t),
+			A: lerpByte(from.Color.A, to.Color.A, t),
+		},
+	}
+}
 
 type pillSize struct {
 	w, h, r float64
@@ -51,8 +118,8 @@ type pillSize struct {
 func WorkspacePillWidthFor(count int, recording bool) float64 {
 	if count < 1 {
 		count = 1
-	} else if count > 5 {
-		count = 5
+	} else if count > maxCompactWorkspaces {
+		count = maxCompactWorkspaces
 	}
 	w := 38.0 + 10.0*float64(count-1)
 	if w < 58 {
@@ -95,13 +162,16 @@ func targetPillFor(mode Mode, workspaceCount int, recording bool) pillSize {
 	}
 }
 
-// Geometry owns the pill's current animated logical size and radius. It is a
-// pure value stepper: callers pass the time explicitly, which lets the live
-// OnFrame callback and deterministic tests share the exact same interpolation.
+// Geometry owns the pill's current animated logical size, radius, and
+// workspace indicator morphs. It is a pure value stepper: callers pass the
+// time explicitly, which lets the live OnFrame callback and deterministic tests
+// share the exact same interpolation.
 type Geometry struct {
-	Mode   Mode
-	W, H   float64
-	Radius float64
+	Mode              Mode
+	W, H              float64
+	Radius            float64
+	WorkspaceDots     [maxCompactWorkspaces]WorkspaceDot
+	WorkspaceDotCount int
 
 	from      pillSize
 	to        pillSize
@@ -109,16 +179,25 @@ type Geometry struct {
 	duration  time.Duration
 	animating bool
 	ready     bool
+
+	wsAnims     [maxCompactWorkspaces]workspaceDotAnim
+	wsStarted   time.Time
+	wsDuration  time.Duration
+	wsAnimating bool
+	wsReady     bool
 }
 
 // NewGeometry returns a compact Clock pill ready to step.
 func NewGeometry() *Geometry {
-	return &Geometry{duration: MorphDuration}
+	return &Geometry{duration: MorphDuration, wsDuration: WorkspaceMorphDuration}
 }
 
 func (g *Geometry) ensureDuration() {
 	if g.duration <= 0 {
 		g.duration = MorphDuration
+	}
+	if g.wsDuration <= 0 {
+		g.wsDuration = WorkspaceMorphDuration
 	}
 }
 
@@ -156,6 +235,75 @@ func (g *Geometry) SetTarget(mode Mode, workspaceCount int, recording bool, now 
 	return true
 }
 
+// SetWorkspaces updates the animated workspace dot targets at now. The first
+// non-empty snapshot snaps immediately; subsequent focus or urgency changes
+// smoothly morph each dot between its previous interpolated shape and its new
+// target using EaseOutQuint. It reports whether a workspace morph started.
+func (g *Geometry) SetWorkspaces(workspaces []Workspace, now time.Time) bool {
+	g.ensureDuration()
+	count := len(workspaces)
+	if count > maxCompactWorkspaces {
+		count = maxCompactWorkspaces
+	}
+	if count == 0 {
+		g.WorkspaceDotCount = 0
+		g.wsAnimating = false
+		g.wsReady = false
+		return false
+	}
+	if !g.wsReady {
+		for i := 0; i < count; i++ {
+			target := workspaceDotTarget(workspaces[i])
+			g.wsAnims[i] = workspaceDotAnim{id: workspaces[i].ID, from: target, to: target, cur: target}
+			g.WorkspaceDots[i] = target
+		}
+		g.WorkspaceDotCount = count
+		g.wsStarted = now
+		g.wsAnimating = false
+		g.wsReady = true
+		return false
+	}
+
+	// Sample current interpolated dots first so mid-flight retargets never jump.
+	g.stepWorkspacesAt(now)
+	prevCount := g.WorkspaceDotCount
+	prev := g.wsAnims
+
+	changed := count != prevCount
+	anyMorph := false
+	for i := 0; i < count; i++ {
+		ws := workspaces[i]
+		target := workspaceDotTarget(ws)
+		start := target
+		matched := false
+		for j := 0; j < prevCount; j++ {
+			if prev[j].id == ws.ID {
+				start = prev[j].cur
+				matched = true
+				break
+			}
+		}
+		if !matched && i < prevCount {
+			start = prev[i].cur
+		}
+		if i >= prevCount || prev[i].id != ws.ID || prev[i].to != target {
+			changed = true
+		}
+		if start != target {
+			anyMorph = true
+		}
+		g.wsAnims[i] = workspaceDotAnim{id: ws.ID, from: start, to: target, cur: start}
+		g.WorkspaceDots[i] = start
+	}
+	g.WorkspaceDotCount = count
+	if !changed {
+		return false
+	}
+	g.wsStarted = now
+	g.wsAnimating = anyMorph
+	return anyMorph
+}
+
 func (g *Geometry) sample(now time.Time) pillSize {
 	if g.from == g.to || g.duration <= 0 {
 		return g.to
@@ -175,22 +323,58 @@ func (g *Geometry) sample(now time.Time) pillSize {
 	}
 }
 
-// StepAt advances the geometry to now and reports whether a morph is still in
-// flight. Once the duration elapses the values snap exactly to the target.
+func (g *Geometry) stepWorkspacesAt(now time.Time) bool {
+	if !g.wsReady || g.WorkspaceDotCount == 0 {
+		g.wsAnimating = false
+		return false
+	}
+	if !g.wsAnimating {
+		return false
+	}
+	elapsed := now.Sub(g.wsStarted)
+	if elapsed <= 0 {
+		for i := 0; i < g.WorkspaceDotCount; i++ {
+			g.wsAnims[i].cur = g.wsAnims[i].from
+			g.WorkspaceDots[i] = g.wsAnims[i].from
+		}
+		return true
+	}
+	if g.wsDuration <= 0 || elapsed >= g.wsDuration {
+		for i := 0; i < g.WorkspaceDotCount; i++ {
+			g.wsAnims[i].cur = g.wsAnims[i].to
+			g.WorkspaceDots[i] = g.wsAnims[i].to
+		}
+		g.wsAnimating = false
+		return false
+	}
+	progress := render.EaseOutQuint(float64(elapsed) / float64(g.wsDuration))
+	for i := 0; i < g.WorkspaceDotCount; i++ {
+		cur := lerpWorkspaceDot(g.wsAnims[i].from, g.wsAnims[i].to, progress)
+		g.wsAnims[i].cur = cur
+		g.WorkspaceDots[i] = cur
+	}
+	return true
+}
+
+// StepAt advances the pill and workspace morphs to now and reports whether any
+// morph is still in flight. Once a duration elapses its values snap exactly to
+// the target.
 func (g *Geometry) StepAt(now time.Time) bool {
 	if !g.ready {
 		g.SetMode(g.Mode, now)
-		return false
+		return g.stepWorkspacesAt(now)
 	}
 	current := g.sample(now)
 	g.W, g.H, g.Radius = current.w, current.h, current.r
 	g.animating = current != g.to
-	return g.animating
+	wsActive := g.stepWorkspacesAt(now)
+	return g.animating || wsActive
 }
 
-// Animating reports whether the last StepAt/SetMode left a morph in flight.
+// Animating reports whether the last StepAt/SetMode/SetWorkspaces left any
+// morph in flight.
 func (g *Geometry) Animating() bool {
-	return g.animating
+	return g.animating || g.wsAnimating
 }
 
 // PillRect returns the current pill rectangle in physical pixels, centered

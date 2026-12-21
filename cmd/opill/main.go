@@ -152,7 +152,9 @@ func main() {
 		default:
 		}
 	}
-	instance, err := island.New(client, output, info, faces, callbacks, onFirstFrame)
+	instance, err := island.NewWithOptions(client, output, info, faces, callbacks, onFirstFrame, island.Options{
+		ExclusiveZone: cfg.ExclusiveZone,
+	})
 	if err != nil {
 		closeClients(clockClient, audioClient, brightnessClient, mprisClient, systemClient, pointer, client)
 		log.Fatalf("opill: create surface: %v", err)

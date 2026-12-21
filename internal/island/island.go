@@ -83,9 +83,24 @@ type Island struct {
 	drawMaxNs      atomic.Uint64
 }
 
-// New creates the top-anchored opill layer surface, registers Draw,
-// InputRegion, BlurRegion and OnFrame, and realizes its initial frame.
+// Options configures optional layer-surface behaviour for an Island.
+type Options struct {
+	// ExclusiveZone reserves CompactExclusiveZone logical pixels at the top
+	// edge so tiled windows never extend underneath the floating pill.
+	ExclusiveZone bool
+}
+
+// New creates the top-anchored opill layer surface with default exclusive-zone
+// reservation enabled, registers Draw, InputRegion, BlurRegion and OnFrame,
+// and realizes its initial frame.
 func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, faces *render.FaceSet, callbacks Callbacks, onFirstFrame func()) (*Island, error) {
+	return NewWithOptions(client, output, info, faces, callbacks, onFirstFrame, Options{ExclusiveZone: true})
+}
+
+// NewWithOptions creates the top-anchored opill layer surface configured with
+// opts, registers Draw, InputRegion, BlurRegion and OnFrame, and realizes its
+// initial frame.
+func NewWithOptions(client *wl.Client, output *wl.Output, info wl.OutputInfo, faces *render.FaceSet, callbacks Callbacks, onFirstFrame func(), opts Options) (*Island, error) {
 	scale := info.Scale
 	if scale < 1 {
 		scale = 1
@@ -106,13 +121,17 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, faces *render
 		appliedTier: TierCompact,
 		expiries:    make(chan struct{}, 1),
 	}
+	exclusiveZone := int32(0)
+	if opts.ExclusiveZone {
+		exclusiveZone = CompactExclusiveZone
+	}
 	surface, err := wl.NewLayerSurface(client, wl.SurfaceOptions{
 		Output:        output,
 		Namespace:     "opill",
 		Anchor:        wl.AnchorTop,
 		Width:         CompactWidth,
 		Height:        CompactHeight,
-		ExclusiveZone: 0,
+		ExclusiveZone: exclusiveZone,
 		Layer:         wl.LayerTop,
 		Keyboard:      wl.KeyboardNone,
 		Scale:         scale,
@@ -236,12 +255,13 @@ func (i *Island) resolveTierLocked(animating bool) bool {
 }
 
 func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
-	moved := i.geom.SetTarget(i.state.Mode, len(i.state.Workspaces), i.state.Recording, now)
+	pillMoved := i.geom.SetTarget(i.state.Mode, len(i.state.Workspaces), i.state.Recording, now)
+	wsMoved := i.geom.SetWorkspaces(i.state.Workspaces, now)
 	animating := i.geom.StepAt(now)
 	syncTier := i.resolveTierLocked(animating)
 	i.scheduleTimerLocked(now)
 	return islandAction{
-		invalidate: force || moved || syncTier,
+		invalidate: force || pillMoved || wsMoved || syncTier,
 		syncTier:   syncTier,
 	}
 }
@@ -579,16 +599,18 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 	// LayerSurface.paint) commit regions for this exact frame.
 	i.paintedGeom = *i.geom
 	frame := Frame{
-		Mode:       i.state.Mode,
-		Now:        now,
-		Recording:  i.state.Recording,
-		OSD:        i.state.OSD,
-		Workspaces: i.state.Workspaces,
-		Media:      i.state.Media,
-		Hover:      i.hover,
-		PillW:      i.paintedGeom.W,
-		PillH:      i.paintedGeom.H,
-		PillRadius: i.paintedGeom.Radius,
+		Mode:              i.state.Mode,
+		Now:               now,
+		Recording:         i.state.Recording,
+		OSD:               i.state.OSD,
+		Workspaces:        i.state.Workspaces,
+		WorkspaceDots:     i.paintedGeom.WorkspaceDots,
+		WorkspaceDotCount: i.paintedGeom.WorkspaceDotCount,
+		Media:             i.state.Media,
+		Hover:             i.hover,
+		PillW:             i.paintedGeom.W,
+		PillH:             i.paintedGeom.H,
+		PillRadius:        i.paintedGeom.Radius,
 	}
 	hits := Draw(pixels, width, height, stride, scale, frame, i.faces)
 	i.hits = hits
