@@ -912,7 +912,7 @@ func (t *workspaceStepTracker) step(workspaces []niri.Workspace, notches int, no
 		switch {
 		case now.Sub(t.pendingAt) >= workspaceStepTTL:
 			t.clearPending()
-		case lastTarget == activeID || !workspaceHasID(workspaces, lastTarget):
+		case !workspaceHasID(workspaces, lastTarget):
 			t.clearPending()
 		default:
 			startID = lastTarget

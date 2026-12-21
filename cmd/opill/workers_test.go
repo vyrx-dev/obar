@@ -136,6 +136,35 @@ func TestWorkspaceStepTrackerDoesNotAdvanceWhenEnqueueFails(t *testing.T) {
 	}
 }
 
+func TestWorkspaceStepTrackerPreservesPendingAcrossDirectionReversal(t *testing.T) {
+	base := time.Unix(1000, 0)
+	snapshot := stepTestWorkspaces(1)
+	var tracker workspaceStepTracker
+	tracker.observe(snapshot)
+
+	// Scroll forward (1 -> 2), then immediately reverse (2 -> 1).
+	if id, ok := tracker.step(snapshot, 1, base, nil); !ok || id != 2 {
+		t.Fatalf("forward step = (%d, %v), want (2, true)", id, ok)
+	}
+	if id, ok := tracker.step(snapshot, -1, base.Add(20*time.Millisecond), nil); !ok || id != 1 {
+		t.Fatalf("reverse step = (%d, %v), want (1, true)", id, ok)
+	}
+	// A rejected forward enqueue must not clear pending [2, 1].
+	if id, ok := tracker.step(snapshot, 1, base.Add(30*time.Millisecond), func(uint64) bool { return false }); ok {
+		t.Fatalf("rejected step = (%d, true), want (0, false)", id)
+	}
+	// Niri acknowledges intermediate target 2 while return target 1 is still queued.
+	ack2 := stepTestWorkspaces(2)
+	tracker.observe(ack2)
+	if !tracker.hasPending() {
+		t.Fatal("intermediate acknowledgement cleared pending return target 1")
+	}
+	// Next forward step must advance from pending target 1 -> 2, not 2 -> 3.
+	if id, ok := tracker.step(ack2, 1, base.Add(50*time.Millisecond), nil); !ok || id != 2 {
+		t.Fatalf("step after reversal and intermediate ack = (%d, %v), want (2, true)", id, ok)
+	}
+}
+
 func TestWorkspaceStepTrackerResetsWhenNiriCatchesUp(t *testing.T) {
 	base := time.Unix(1000, 0)
 	snapshot := stepTestWorkspaces(1)
