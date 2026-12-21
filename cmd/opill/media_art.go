@@ -86,9 +86,15 @@ func (c *mediaArtCoordinator) Sync(trackGeneration uint64, rawURI string, visibl
 		oldHasKey := c.hasKey
 		sameRemote := oldHasKey && oldKey.scale == key.scale &&
 			oldKey.uri == key.uri && key.uri != "" && isRemoteArtwork(key.uri)
-		if sameRemote && c.loaded && c.current != nil {
+		retained := c.current
+		if retained == nil && c.result != nil && c.result.ok && c.result.artwork != nil &&
+			c.result.requestGeneration == c.requestGeneration {
+			retained = c.result.artwork
+		}
+		if sameRemote && retained != nil {
 			// Same album artwork on a new track generation: reuse the prepared
 			// cover without touching the loader cache or starting a fetch.
+			c.current = retained
 			c.key = key
 			c.hasKey = true
 			c.requestGeneration++

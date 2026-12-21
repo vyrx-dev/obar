@@ -3403,12 +3403,13 @@ func main() {
 			closeMediaMenu()
 			return
 		}
-		if mediaTrackChanged(mediaTrack, track) {
-			mediaTrack = track
+		previous := mediaTrack
+		mediaTrack = track
+		if mediaTrackChanged(previous, track) {
 			mediaPositionState = mediaPosition{length: track.Length, playing: track.Playing}
-			requestMediaArt(track, mediaMenuBar.Scale(), true)
 			requestMediaPosition()
 		}
+		requestMediaArt(track, mediaMenuBar.Scale(), true)
 		header, items := media.build(mediaPositionState, mediaMenuBar.Placement().Position, mediaArt.Art(), time.Now())
 		mediaMenu.SetPage(header, items, theme.MediaMenuWidth)
 	}

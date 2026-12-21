@@ -670,6 +670,9 @@ func TestMediaArtCoordinatorHiddenCancelsRebindAndDropsLateCompletions(t *testin
 		if !coordinator.Sync(11, uri, false) {
 			t.Fatal("hidden same-remote new generation did not report key change")
 		}
+		if !coordinator.Sync(12, uri, false) {
+			t.Fatal("second consecutive hidden same-remote generation did not report key change")
+		}
 		coordinator.mu.Lock()
 		current := coordinator.current
 		loaded := coordinator.loaded
@@ -683,7 +686,7 @@ func TestMediaArtCoordinatorHiddenCancelsRebindAndDropsLateCompletions(t *testin
 			t.Fatal("hidden same-remote track change woke main loop")
 		case <-time.After(30 * time.Millisecond):
 		}
-		if coordinator.Sync(11, uri, true) {
+		if coordinator.Sync(12, uri, true) {
 			t.Fatal("visible restore reported key clear")
 		}
 		select {
@@ -691,7 +694,7 @@ func TestMediaArtCoordinatorHiddenCancelsRebindAndDropsLateCompletions(t *testin
 		case <-time.After(time.Second):
 			t.Fatal("visible restore did not publish retained cover")
 		}
-		art, accepted, ok := coordinator.Accept(11)
+		art, accepted, ok := coordinator.Accept(12)
 		if !accepted || !ok || art != prepared {
 			t.Fatalf("Accept = (%v, %v, %v), want retained cover", art, accepted, ok)
 		}

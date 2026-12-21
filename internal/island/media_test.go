@@ -1189,3 +1189,32 @@ func TestEQSamplerAndWarmedMediaDrawZeroAllocations(t *testing.T) {
 		t.Fatalf("artist-only expanded media Draw allocations = %v, want 0", artistExpandedAllocs)
 	}
 }
+
+func TestPrepareMediaTextSetsTitleEmptyFlag(t *testing.T) {
+	faces := testFaces(t, 1)
+
+	var cache mediaTextCache
+	emptyCompact := targetFrame(ModeMedia, testBase)
+	emptyCompact.Media = MediaInfo{Playing: true, Visible: true, TrackGeneration: 1}
+	prepareMediaFrameText(&cache, faces, &emptyCompact, CompactWidth, 1)
+	if !emptyCompact.PreparedTitleEmpty || emptyCompact.PreparedCompactTitle != "No media" {
+		t.Fatalf("empty compact prepared = (empty=%v, title=%q), want (true, %q)",
+			emptyCompact.PreparedTitleEmpty, emptyCompact.PreparedCompactTitle, "No media")
+	}
+
+	emptyExpanded := targetFrame(ModeExpanded, testBase)
+	emptyExpanded.Media = MediaInfo{Playing: true, Visible: true, TrackGeneration: 1}
+	prepareMediaFrameText(&cache, faces, &emptyExpanded, ExpandedWidth, 1)
+	if !emptyExpanded.PreparedTitleEmpty || emptyExpanded.PreparedCardTitle != "No media" {
+		t.Fatalf("empty expanded prepared = (empty=%v, title=%q), want (true, %q)",
+			emptyExpanded.PreparedTitleEmpty, emptyExpanded.PreparedCardTitle, "No media")
+	}
+
+	artistCompact := targetFrame(ModeMedia, testBase)
+	artistCompact.Media = MediaInfo{Artist: "Brad Sucks", Playing: true, Visible: true, TrackGeneration: 2}
+	prepareMediaFrameText(&cache, faces, &artistCompact, CompactWidth, 1)
+	if artistCompact.PreparedTitleEmpty || artistCompact.PreparedCompactTitle != "Brad Sucks" {
+		t.Fatalf("artist compact prepared = (empty=%v, title=%q), want (false, %q)",
+			artistCompact.PreparedTitleEmpty, artistCompact.PreparedCompactTitle, "Brad Sucks")
+	}
+}

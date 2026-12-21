@@ -111,6 +111,7 @@ func prepareMediaFrameText(cache *mediaTextCache, faces *render.FaceSet, frame *
 				}
 				layout := layoutCompactMedia(primaryM)
 				raw := mediaPrimaryLabel(frame.Media)
+				next.titleEmpty = raw == ""
 				if raw == "" {
 					raw = "No media"
 				}
@@ -121,6 +122,7 @@ func prepareMediaFrameText(cache *mediaTextCache, faces *render.FaceSet, frame *
 				slot := mediaTimestampSlot(faces, rawElapsed, rawTotal, scale)
 				layout := layoutMediaCard(m, slot)
 				rawTitle := mediaPrimaryLabel(frame.Media)
+				next.titleEmpty = rawTitle == ""
 				if rawTitle == "" {
 					rawTitle = "No media"
 				}
