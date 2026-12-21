@@ -481,18 +481,24 @@ func TestDrawHitTestingRecordingDotAndExpandedControls(t *testing.T) {
 
 	clock := targetFrame(ModeClock, now)
 	clock.Recording = true
+	clock.RecordingKnown = true
+	clock.RecordingElapsed = 42 * time.Second
+	clockTarget := targetPillForPanel(ModeClock, PanelNone, 4, true, 0)
+	clock.PillW, clock.PillH, clock.PillRadius = clockTarget.w, clockTarget.h, clockTarget.r
 	clockPixels := make([]byte, int(CompactWidth*CompactHeight*4))
 	hits := Draw(clockPixels, CompactWidth, CompactHeight, CompactWidth*4, 1, clock, faces)
-	if !hits.HasRecording {
-		t.Fatal("clock recording frame has no recording hit rect")
+	if hits.HasRecording {
+		t.Fatal("compact clock recording exposed a direct stop hit rect")
 	}
 	pill := hits.Pill
+	if pill.Width != int32(clockTarget.w) {
+		t.Fatalf("recording clock pill width = %d, want %d", pill.Width, int32(clockTarget.w))
+	}
 	if hits.TargetAt(pill.X+pill.Width/2, pill.Y+pill.Height/2) != HitPill {
 		t.Fatal("clock pill centre did not hit pill")
 	}
-	rec := hits.Recording
-	if hits.TargetAt(rec.X+rec.Width/2, rec.Y+rec.Height/2) != HitRecording {
-		t.Fatal("recording dot centre did not hit recording")
+	if hits.TargetAt(pill.X+pill.Width-10, pill.Y+pill.Height/2) != HitPill {
+		t.Fatal("compact recording section did not behave as ordinary pill")
 	}
 	if hits.TargetAt(0, 0) != HitNone {
 		t.Fatal("point outside pill hit a target")

@@ -242,13 +242,21 @@ func main() {
 		log.Printf("opill: keyboard input: %v", keyboardErr)
 	}
 
+	type recordingStopTarget struct {
+		pid        int
+		startTicks uint64
+	}
 	recordingStops := make(chan struct{}, 1)
+	recordingInstanceStops := make(chan recordingStopTarget, 1)
+	recordingStopFailures := make(chan struct{}, 1)
 	mediaJobs := make(chan mediaJob, actionQueueSize)
 	mediaSeekOutcomes := make(chan mediaSeekOutcome, 16)
+	mediaInteractions := make(chan mediaInteraction, 16)
 	artCoordinator := newMediaArtCoordinator(scale)
 	positionMailbox := newMediaPositionMailbox()
 	positionSampler := newMediaPositionSampler(mprisClient, mediaWorkerTimeout, positionMailbox.Publish)
 	mediaWorker := newMediaWorker(mprisClient, mediaWorkerTimeout, mediaSeekOutcomes)
+	mediaWorker.SetInteractionSink(mediaInteractions)
 	positionSampler.SetSeekEpochSource(mediaWorker.SeekEpoch)
 	workspaceSteps := make(chan int, 8)
 	volumeSteps := make(chan int, 8)
@@ -271,21 +279,27 @@ func main() {
 	var instance *island.Island
 	callbacks := island.Callbacks{
 		OnStopRecording: func() { postSignal(recordingStops) },
+		OnStopRecordingInstance: func(pid int, startTicks uint64) {
+			select {
+			case recordingInstanceStops <- recordingStopTarget{pid: pid, startTicks: startTicks}:
+			default:
+			}
+		},
 		OnMediaPrev: func(generation uint64) {
 			postMediaJob(mediaJobs, mediaJob{
-				kind: mediaJobPrevious, verb: "prev", generation: generation,
+				kind: mediaJobPrevious, verb: "prev", generation: generation, issuedAt: time.Now(),
 				deadline: newMediaJobDeadline(mediaWorkerTimeout),
 			})
 		},
 		OnMediaPlayPause: func(generation uint64) {
 			postMediaJob(mediaJobs, mediaJob{
-				kind: mediaJobPlayPause, verb: "play-pause", generation: generation,
+				kind: mediaJobPlayPause, verb: "play-pause", generation: generation, issuedAt: time.Now(),
 				deadline: newMediaJobDeadline(mediaWorkerTimeout),
 			})
 		},
 		OnMediaNext: func(generation uint64) {
 			postMediaJob(mediaJobs, mediaJob{
-				kind: mediaJobNext, verb: "next", generation: generation,
+				kind: mediaJobNext, verb: "next", generation: generation, issuedAt: time.Now(),
 				deadline: newMediaJobDeadline(mediaWorkerTimeout),
 			})
 		},
@@ -296,7 +310,7 @@ func main() {
 				anchor = instance.MediaPositionAnchor()
 			}
 			return postMediaJob(mediaJobs, mediaJob{
-				kind: mediaJobSeekAbsolute, verb: "seek", generation: generation,
+				kind: mediaJobSeekAbsolute, verb: "seek", generation: generation, issuedAt: time.Now(),
 				seekOpID: seekOpID, anchorEpoch: mediaWorker.SeekEpoch(),
 				target: position, anchor: anchor, hasAnchor: anchor.Known,
 				deadline: newMediaJobDeadline(mediaWorkerTimeout),
@@ -428,7 +442,7 @@ func main() {
 		syncWorkspaces(now)
 		syncMedia(now)
 		if systemClient != nil {
-			instance.SetRecording(systemClient.Snapshot().Recording, now)
+			instance.SetRecordingState(recordingStateFromSnapshot(systemClient.Snapshot()), now)
 		}
 	}
 
@@ -829,6 +843,10 @@ func main() {
 					instance.CompleteMediaSeek(outcome.generation, outcome.seekOpID, outcome.seekEpoch, outcome.target, outcome.hasTarget, outcome.dispatchedAt, now)
 				}
 			}
+		case interaction := <-mediaInteractions:
+			if *benchMorph == 0 {
+				instance.ApplyMediaInteraction(mediaInteractionKind(interaction.kind), interaction.generation, interaction.issuedAt, time.Now())
+			}
 		case <-clockClient.Updates():
 			if *benchMorph == 0 {
 				instance.Refresh(time.Now())
@@ -879,7 +897,28 @@ func main() {
 			}
 		case <-systemUpdates:
 			if *benchMorph == 0 && systemClient != nil {
-				instance.SetRecording(systemClient.Snapshot().Recording, time.Now())
+				instance.SetRecordingState(recordingStateFromSnapshot(systemClient.Snapshot()), time.Now())
+			}
+		case target := <-recordingInstanceStops:
+			if *benchMorph == 0 {
+				target := target
+				probe := func() (bool, error) {
+					return system.RecordingIdentityMatches(target.pid, target.startTicks), nil
+				}
+				targetStop := func(ctx context.Context) error {
+					err := system.StopOrRunRecordingTarget(ctx, target.pid, target.startTicks)
+					if err != nil {
+						postSignal(recordingStopFailures)
+					}
+					return err
+				}
+				if reply := requestRecordingStop(runCtx, probe, &recordingStopInFlight, &recordingWG, targetStop, logRecordingFailure); reply != "ok stopping" {
+					instance.SetRecordingStopInFlight(false, time.Now())
+				}
+			}
+		case <-recordingStopFailures:
+			if *benchMorph == 0 {
+				instance.SetRecordingStopInFlight(false, time.Now())
 			}
 		case <-recordingStops:
 			if *benchMorph == 0 {
@@ -1008,6 +1047,30 @@ func startActionWorker[T any](ctx context.Context, jobs <-chan T, handle func(T)
 			}
 		}
 	}()
+}
+
+func recordingStateFromSnapshot(snapshot system.Snapshot) island.RecordingState {
+	info := snapshot.RecordingInfo
+	return island.RecordingState{
+		Active:     snapshot.Recording,
+		PID:        info.PID,
+		StartTicks: info.StartTicks,
+		StartBoot:  info.StartBoot,
+		StartKnown: snapshot.Recording && info.StartKnown,
+	}
+}
+
+func mediaInteractionKind(kind mediaJobKind) island.MediaInteractionKind {
+	switch kind {
+	case mediaJobPrevious:
+		return island.MediaInteractionPrev
+	case mediaJobPlayPause:
+		return island.MediaInteractionPlayPause
+	case mediaJobNext:
+		return island.MediaInteractionNext
+	default:
+		return island.MediaInteractionSeek
+	}
 }
 
 func closeClients(clockClient *clock.Clock, audioClient *audio.Client, brightnessClient *brightness.Client,

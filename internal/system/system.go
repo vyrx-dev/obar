@@ -78,23 +78,25 @@ func (s Sampling) fast() bool {
 // functions; tests replace them so a disabled mask can be proven to make no
 // read at all.
 type readers struct {
-	cpu       func(path string) (idle, total uint64, err error)
-	memory    func(path string) (totalKB, availableKB uint64, err error)
-	disk      func(path string) (unix.Statfs_t, error)
-	recording func(root string, selfPID int) (bool, error)
+	cpu             func(path string) (idle, total uint64, err error)
+	memory          func(path string) (totalKB, availableKB uint64, err error)
+	disk            func(path string) (unix.Statfs_t, error)
+	recording       func(root string, selfPID int) (bool, error)
+	recordingDetail func(root string, selfPID int) (RecordingInfo, bool, error)
 }
 
 // Snapshot is the last reading of each module. An OK flag is false until its
 // source has produced a readable value; a later read failure keeps the last
 // good value rather than blanking the label.
 type Snapshot struct {
-	CPUPercent  int
-	CPUOK       bool
-	MemoryGiB   float64
-	MemoryOK    bool
-	DiskPercent int
-	DiskOK      bool
-	Recording   bool
+	CPUPercent    int
+	CPUOK         bool
+	MemoryGiB     float64
+	MemoryOK      bool
+	DiskPercent   int
+	DiskOK        bool
+	Recording     bool
+	RecordingInfo RecordingInfo
 }
 
 // Client keeps the last snapshot and signals Updates after every tick.
@@ -155,6 +157,7 @@ func newClient() *Client {
 		},
 	}
 	c.readers.recording = c.recordingRunning
+	c.readers.recordingDetail = c.recordingDetail
 	return c
 }
 
@@ -430,12 +433,22 @@ func (c *Client) refreshDisk() {
 // refreshRecording runs on the same 2 s tick as CPU and memory, so the dot
 // appears and disappears within one Waybar interval without a second timer.
 func (c *Client) refreshRecording() {
-	active, err := c.readers.recording(procRootPath, os.Getpid())
+	var info RecordingInfo
+	active := false
+	var err error
+	if c.readers.recordingDetail != nil {
+		info, active, err = c.readers.recordingDetail(procRootPath, os.Getpid())
+	} else if c.readers.recording != nil {
+		active, err = c.readers.recording(procRootPath, os.Getpid())
+	}
 	if err != nil {
 		c.logOnce(fmt.Errorf("recording: %w", err))
 		return
 	}
-	c.setRecording(active)
+	if !active {
+		info = RecordingInfo{}
+	}
+	c.setRecording(active, info)
 }
 
 // recordingRunning checks the last match first. Recheck process identity,
@@ -443,6 +456,11 @@ func (c *Client) refreshRecording() {
 // now belong to another program.
 func (c *Client) recordingRunning(root string, selfPID int) (bool, error) {
 	return c.recordingRunningForUID(root, selfPID, os.Getuid())
+}
+
+// recordingDetail returns the system snapshot's detailed recorder identity.
+func (c *Client) recordingDetail(root string, selfPID int) (RecordingInfo, bool, error) {
+	return c.recordingDetailForUID(root, selfPID, os.Getuid())
 }
 
 // IsRecording performs a live /proc scan for any supported screen recorder
@@ -478,6 +496,14 @@ func isRecording(root string, selfPID, selfUID int) (bool, error) {
 }
 
 func (c *Client) recordingRunningForUID(root string, selfPID, selfUID int) (bool, error) {
+	_, active, err := c.recordingDetailForUID(root, selfPID, selfUID)
+	return active, err
+}
+
+// recordingDetailForUID reuses the cached matching recorder PID and returns
+// its process identity plus start timestamp when readable. It performs the
+// same single /proc scan as before; stat parsing runs only for a match.
+func (c *Client) recordingDetailForUID(root string, selfPID, selfUID int) (RecordingInfo, bool, error) {
 	if c.procBuffer == nil {
 		c.procBuffer = make([]byte, 4096)
 	}
@@ -487,13 +513,13 @@ func (c *Client) recordingRunningForUID(root string, selfPID, selfUID int) (bool
 			procOwnedAndAlive(root, pid, selfUID, c.procBuffer)
 	}
 	if pid := c.recorderPID; pid != "" && pid != self && matches(pid) {
-		return true, nil
+		return c.inspectRecorder(root, pid), true, nil
 	}
 	c.recorderPID = ""
 
 	directory, err := os.Open(root)
 	if err != nil {
-		return false, err
+		return RecordingInfo{}, false, err
 	}
 	defer directory.Close()
 	for {
@@ -501,14 +527,14 @@ func (c *Client) recordingRunningForUID(root string, selfPID, selfUID int) (bool
 		for _, name := range names {
 			if name != self && isPID(name) && matches(name) {
 				c.recorderPID = name
-				return true, nil
+				return c.inspectRecorder(root, name), true, nil
 			}
 		}
 		if err == io.EOF {
-			return false, nil
+			return RecordingInfo{}, false, nil
 		}
 		if err != nil {
-			return false, err
+			return RecordingInfo{}, false, err
 		}
 	}
 }
@@ -635,10 +661,15 @@ func stopRecording(ctx context.Context, procRoot string, selfPID, selfUID int, o
 			target.Close()
 		}
 	}()
+	return stopRecordingTargets(ctx, targets, pollInterval, gracePeriod)
+}
+
+// stopRecordingTargets runs the shared graceful SIGINT then bounded SIGKILL
+// escalation against already pinned targets.
+func stopRecordingTargets(ctx context.Context, targets []recordingTarget, pollInterval, gracePeriod time.Duration) error {
 	if len(targets) == 0 {
 		return nil
 	}
-
 	var signalErr error
 	recordSignalErr := func(err error) {
 		if err != nil && !errors.Is(err, unix.ESRCH) && signalErr == nil {
@@ -877,9 +908,10 @@ func (c *Client) setDisk(percentage int, ok bool) {
 	c.mu.Unlock()
 }
 
-func (c *Client) setRecording(active bool) {
+func (c *Client) setRecording(active bool, info RecordingInfo) {
 	c.mu.Lock()
 	c.snapshot.Recording = active
+	c.snapshot.RecordingInfo = info
 	c.mu.Unlock()
 }
 

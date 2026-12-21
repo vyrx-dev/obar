@@ -491,3 +491,94 @@ func TestFillAndStrokeRoundRectSinglePassOuterCoverage(t *testing.T) {
 		t.Fatalf("interior pixel = %+v, want %+v", interior, fill)
 	}
 }
+
+func TestFillVerticalCapsuleFFractionalMonotonicSymmetricAndClipped(t *testing.T) {
+	for _, scale := range []int32{1, 2, 3} {
+		width := float64(2 * scale)
+		radius := float64(scale)
+		const canvasH = 96
+		const canvasW = 32
+		x := float64(8)
+		centerY := 48.0
+		var prevTotal uint64
+		for step := 40; step <= 160; step++ {
+			height := float64(step) / 10 // 4.0 .. 16.0 logical-ish
+			canvas := &Canvas{Pix: make([]byte, canvasW*canvasH*4), W: canvasW, H: canvasH, Stride: canvasW * 4}
+			canvas.FillVerticalCapsuleF(x, centerY-height*float64(scale)/2, centerY+height*float64(scale)/2,
+				width, radius, color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
+			var total uint64
+			for y := int32(0); y < canvasH; y++ {
+				for px := int32(0); px < canvasW; px++ {
+					alpha := canvas.Pix[int(y)*int(canvas.Stride)+int(px)*4+3]
+					total += uint64(alpha)
+					insideX := float64(px) >= x && float64(px)+1 <= x+width
+					if alpha != 0 && !insideX {
+						t.Fatalf("scale %d height %.1f: pixel (%d,%d) outside horizontal bounds", scale, height, px, y)
+					}
+					// Vertical symmetry around centerY in a 96 px canvas.
+					mirror := canvas.Pix[int(canvasH-1-int(y))*int(canvas.Stride)+int(px)*4+3]
+					if alpha != mirror {
+						t.Fatalf("scale %d height %.1f: row %d alpha %d != mirrored row %d alpha %d", scale, height, y, alpha, canvasH-1-y, mirror)
+					}
+				}
+			}
+			if step > 40 && total < prevTotal {
+				t.Fatalf("scale %d: increasing height decreased total coverage %d -> %d", scale, prevTotal, total)
+			}
+			prevTotal = total
+		}
+
+		// Fractional height changes alter the fractional edge alpha; two close
+		// heights must not produce identical coverage masks.
+		drawAt := func(height float64) *Canvas {
+			c := &Canvas{Pix: make([]byte, canvasW*canvasH*4), W: canvasW, H: canvasH, Stride: canvasW * 4}
+			c.FillVerticalCapsuleF(x, centerY-height*float64(scale)/2, centerY+height*float64(scale)/2,
+				width, radius, color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
+			return c
+		}
+		a := drawAt(5.0)
+		b := drawAt(5.1)
+		diff := false
+		for i := range a.Pix {
+			if a.Pix[i] != b.Pix[i] {
+				diff = true
+				break
+			}
+		}
+		if !diff {
+			t.Fatalf("scale %d: fractional height change did not alter edge coverage", scale)
+		}
+
+		// Clip restricts coverage to the clip rectangle.
+		clipped := &Canvas{Pix: make([]byte, canvasW*canvasH*4), W: canvasW, H: canvasH, Stride: canvasW * 4}
+		clipped.SetClip(0, 0, 8, canvasH)
+		clipped.FillVerticalCapsuleF(x, 30, 66, width, radius, color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
+		for y := int32(0); y < canvasH; y++ {
+			for px := int32(8); px < 12; px++ {
+				if alpha := clipped.Pix[int(y)*int(clipped.Stride)+int(px)*4+3]; alpha != 0 {
+					t.Fatalf("scale %d: clipped pixel (%d,%d) alpha %d, want 0", scale, px, y, alpha)
+				}
+			}
+		}
+
+		// Translucent source never exceeds its own alpha (no double-blending).
+		const alpha = 200
+		translucent := &Canvas{Pix: make([]byte, canvasW*canvasH*4), W: canvasW, H: canvasH, Stride: canvasW * 4}
+		translucent.FillVerticalCapsuleF(x, 30, 66, width, radius, color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: alpha})
+		for i := 3; i < len(translucent.Pix); i += 4 {
+			if got := translucent.Pix[i]; got > alpha {
+				t.Fatalf("scale %d: translucent capsule alpha %d > source %d", scale, got, alpha)
+			}
+		}
+	}
+
+	// Zero allocations on an already allocated canvas.
+	canvas := &Canvas{Pix: make([]byte, 40*80*4), W: 40, H: 80, Stride: 40 * 4}
+	allocs := testing.AllocsPerRun(100, func() {
+		canvas.Clear()
+		canvas.FillVerticalCapsuleF(20, 20, 60, 4, 2, color.RGBA{R: 0xd4, G: 0xd4, B: 0xd4, A: 0xff})
+	})
+	if allocs != 0 {
+		t.Fatalf("FillVerticalCapsuleF allocations = %v, want 0", allocs)
+	}
+}

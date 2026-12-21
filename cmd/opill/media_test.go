@@ -1663,3 +1663,84 @@ func TestMediaWorkerSameEpochMutationsRejectStaleAnchors(t *testing.T) {
 		}
 	})
 }
+
+func TestMediaWorkerPublishesInteractionsOnlyOnSuccess(t *testing.T) {
+	client := &fakeMediaClient{}
+	track := baseMediaTrack()
+	client.setTrack(track, true, ":1.7")
+	outcomes := make(chan mediaSeekOutcome, 8)
+	interactions := make(chan mediaInteraction, 8)
+	worker := newMediaWorker(client, time.Second, outcomes)
+	worker.SetInteractionSink(interactions)
+	issued := time.Unix(1700000000, 123)
+
+	// Successful transport dispatch publishes generation, kind and issue time.
+	nextReply := make(chan string, 1)
+	worker.handle(context.Background(), mediaJob{
+		kind: mediaJobNext, verb: "next", generation: 9, issuedAt: issued, reply: nextReply,
+	})
+	if reply := <-nextReply; reply != "ok next" {
+		t.Fatalf("next reply = %q", reply)
+	}
+	select {
+	case interaction := <-interactions:
+		if interaction.generation != 9 || interaction.kind != mediaJobNext || !interaction.issuedAt.Equal(issued) {
+			t.Fatalf("interaction = %+v, want gen9 next %v", interaction, issued)
+		}
+	default:
+		t.Fatal("successful transport published no interaction")
+	}
+
+	// Unsupported control fails without publishing an interaction.
+	disabled := baseMediaTrack()
+	disabled.CanGoPrevious = false
+	client.setTrack(disabled, true, ":1.7")
+	prevReply := make(chan string, 1)
+	worker.handle(context.Background(), mediaJob{
+		kind: mediaJobPrevious, verb: "prev", generation: 9, issuedAt: issued, reply: prevReply,
+	})
+	if reply := <-prevReply; reply == "ok prev" {
+		t.Fatalf("disabled prev succeeded: %q", reply)
+	}
+	select {
+	case interaction := <-interactions:
+		t.Fatalf("failed transport published interaction %+v", interaction)
+	default:
+	}
+
+	// Successful seek completion publishes one interaction.
+	client.setTrack(track, true, ":1.7")
+	seekReply := make(chan string, 1)
+	worker.handle(context.Background(), mediaJob{
+		kind: mediaJobSeekAbsolute, verb: "seek", generation: 9, issuedAt: issued,
+		target: 30 * time.Second, reply: seekReply,
+	})
+	if reply := <-seekReply; reply != "ok seek" {
+		t.Fatalf("seek reply = %q", reply)
+	}
+	select {
+	case interaction := <-interactions:
+		if interaction.generation != 9 || interaction.kind != mediaJobSeekAbsolute || !interaction.issuedAt.Equal(issued) {
+			t.Fatalf("seek interaction = %+v", interaction)
+		}
+	default:
+		t.Fatal("successful seek published no interaction")
+	}
+	// Play/pause is published too; the island deliberately lets the
+	// authoritative playback snapshot clear suppression instead.
+	playPauseReply := make(chan string, 1)
+	worker.handle(context.Background(), mediaJob{
+		kind: mediaJobPlayPause, verb: "play-pause", generation: 9, issuedAt: issued, reply: playPauseReply,
+	})
+	if reply := <-playPauseReply; reply != "ok play-pause" {
+		t.Fatalf("play-pause reply = %q", reply)
+	}
+	select {
+	case interaction := <-interactions:
+		if interaction.kind != mediaJobPlayPause {
+			t.Fatalf("play-pause interaction kind = %v", interaction.kind)
+		}
+	default:
+		t.Fatal("successful play-pause published no interaction")
+	}
+}

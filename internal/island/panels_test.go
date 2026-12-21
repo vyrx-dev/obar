@@ -493,6 +493,9 @@ func newGestureIsland(t *testing.T, mask PanelMask) (*Island, *gestureCounters) 
 
 func pressPill(island *Island, button uint32) {
 	island.onPress(50, 50, button, 1)
+	if button == wl.BtnLeft {
+		island.onRelease(50, 50, button, 1)
+	}
 }
 
 func TestRightClickNeverPausesMediaAndOpensQuick(t *testing.T) {
@@ -533,10 +536,12 @@ func TestRightClickNeverPausesMediaAndOpensQuick(t *testing.T) {
 
 func TestLeftRightMiddlePanelOpenSwitchCloseAndMaskGating(t *testing.T) {
 	island, counters := newGestureIsland(t, PanelMaskAll)
-	if island.SetPanel(PanelNotifications, time.Now()) != PanelNotifications {
+	now := time.Now()
+	if island.SetPanel(PanelNotifications, now) != PanelNotifications {
 		t.Fatal("failed to open notifications")
 	}
-	island.SetPanel(PanelNone, time.Now())
+	island.SetPanel(PanelNone, now)
+	island.Advance(now.Add(MorphDuration * 2))
 
 	// Resting left opens Media and left again closes.
 	pressPill(island, wl.BtnLeft)
@@ -575,14 +580,16 @@ func TestLeftRightMiddlePanelOpenSwitchCloseAndMaskGating(t *testing.T) {
 		t.Fatalf("left-click open Quick = %v, want none", island.Panel())
 	}
 
-	// Resting recording stop still fires without opening a panel.
-	island.hits = gestureHits(PanelNone, false, true)
+	// Compact recording is status-only: there is no direct compact stop hit.
+	island.Advance(time.Now().Add(MorphDuration * 2))
+	island.hits = gestureHits(PanelNone, false, false)
 	island.onPress(10, 10, wl.BtnLeft, 1)
-	if counters.stop != 1 || island.Panel() != PanelNone {
-		t.Fatalf("resting recording click = stop %d panel %v", counters.stop, island.Panel())
+	island.onRelease(10, 10, wl.BtnLeft, 1)
+	if counters.stop != 0 || island.Panel() != PanelMedia {
+		t.Fatalf("compact recording area = stop %d panel %v, want no stop and media expand", counters.stop, island.Panel())
 	}
 
-	// Media transport and recording clicks fire callbacks and touch the panel.
+	// Media transport and expanded Stop fire callbacks after matching release.
 	island.hits = gestureHits(PanelMedia, true, true)
 	island.SetPanel(PanelMedia, time.Now())
 	island.mu.Lock()
@@ -591,11 +598,16 @@ func TestLeftRightMiddlePanelOpenSwitchCloseAndMaskGating(t *testing.T) {
 		CanControl: true, CanPlay: true, CanPause: true, CanGoNext: true, CanGoPrevious: true,
 	}
 	island.mu.Unlock()
+	island.state.SetRecordingState(RecordingState{Active: true, PID: 123, StartTicks: 456, StartKnown: true}, time.Now())
 	island.onPress(25, 25, wl.BtnLeft, 1)
 	island.onPress(45, 25, wl.BtnLeft, 1)
 	island.onPress(65, 25, wl.BtnLeft, 1)
-	island.onPress(10, 10, wl.BtnLeft, 1)
-	if counters.mediaPrev != 1 || counters.mediaPlayPause != 1 || counters.mediaNext != 1 || counters.stop != 2 {
+	island.onPress(10, 10, wl.BtnLeft, 2)
+	if counters.stop != 0 {
+		t.Fatal("Stop dispatched on press instead of release")
+	}
+	island.onRelease(10, 10, wl.BtnLeft, 2)
+	if counters.mediaPrev != 1 || counters.mediaPlayPause != 1 || counters.mediaNext != 1 || counters.stop != 1 {
 		t.Fatalf("media controls = prev %d play %d next %d stop %d", counters.mediaPrev, counters.mediaPlayPause, counters.mediaNext, counters.stop)
 	}
 	if island.Panel() != PanelMedia {
@@ -628,7 +640,7 @@ func TestLeftRightMiddlePanelOpenSwitchCloseAndMaskGating(t *testing.T) {
 		t.Fatal("zero mask did not allow Media")
 	}
 
-	// Quick-only mask gates Media and Wallpaper but still allows recording stop.
+	// Quick-only mask gates Media and Wallpaper; compact recording has no stop hit.
 	quickOnly, quickCounters := newGestureIsland(t, PanelMaskQuick)
 	pressPill(quickOnly, wl.BtnLeft)
 	if quickOnly.Panel() != PanelNone {
@@ -640,8 +652,9 @@ func TestLeftRightMiddlePanelOpenSwitchCloseAndMaskGating(t *testing.T) {
 	}
 	quickOnly.hits = gestureHits(PanelNone, false, true)
 	quickOnly.onPress(10, 10, wl.BtnLeft, 1)
-	if quickCounters.stop != 1 {
-		t.Fatal("Quick-only mask blocked recording stop")
+	quickOnly.onRelease(10, 10, wl.BtnLeft, 1)
+	if quickCounters.stop != 0 {
+		t.Fatal("compact recording area dispatched a stop")
 	}
 	pressPill(quickOnly, wl.BtnRight)
 	if quickOnly.Panel() != PanelQuick {

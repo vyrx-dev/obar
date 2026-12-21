@@ -76,7 +76,7 @@ func benchmarkDrawCompactMedia(b *testing.B, scale int32) {
 		Playing: true, Visible: true, CanControl: true, CanPlay: true, CanPause: true,
 		TrackGeneration: 1,
 	}
-	frame.EQPhase = 7
+	frame.EQElapsed = 7 * theme.IslandEQInterval
 	frame.Artwork = benchArtwork(scale)
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -97,7 +97,7 @@ func benchmarkDrawExpandedArt(b *testing.B, scale int32) {
 	}
 	frame.MediaPosKnown = true
 	frame.MediaPosition = 93 * time.Second
-	frame.EQPhase = 7
+	frame.EQElapsed = 7 * theme.IslandEQInterval
 	frame.Artwork = benchArtwork(scale)
 	b.ReportAllocs()
 	b.ResetTimer()

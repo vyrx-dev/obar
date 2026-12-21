@@ -45,6 +45,7 @@ type ipcRequest struct {
 	percent    int
 	generation uint64
 	seekOpID   uint64
+	issuedAt   time.Time
 	reply      chan string
 	deadline   time.Time
 	ctx        context.Context
@@ -171,7 +172,9 @@ func handleIPCRequest(line string, requests chan<- ipcRequest) string {
 		return problem
 	}
 	timeout := ipcRequestTimeout(request)
-	request.deadline = time.Now().Add(timeout)
+	now := time.Now()
+	request.issuedAt = now
+	request.deadline = now.Add(timeout)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	request.ctx = ctx

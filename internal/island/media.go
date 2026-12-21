@@ -21,15 +21,9 @@ type Artwork struct {
 	Small *image.NRGBA
 }
 
-// eqWave and eqOffsets drive the allocation-free five-bar synthetic
-// equalizer. Compact bars span 4..14 px; expanded bars add 2 px.
-var eqWave = [...]int32{
-	4, 6, 8, 12, 14, 12, 10, 8,
-	6, 4, 6, 10, 12, 10, 8, 6,
-}
-var eqOffsets = [...]int{0, 5, 11, 3, 8}
-
-var eqPausedExpanded = [5]int32{4, 6, 4, 6, 4}
+// eqPausedExpanded is the static expanded paused waveform. Compact paused
+// media rests on the clock instead.
+var eqPausedExpanded = theme.IslandEQPausedExpanded
 
 // mediaVisibleFor reports whether mode/panel can display media artwork, EQ or
 // the media card. This is intentionally independent of Panel() alone: Phase 1
@@ -39,13 +33,15 @@ func mediaVisibleFor(mode Mode, panel PanelKind) bool {
 }
 
 // mediaAnimationAllowed is the sole recurring animation permission for the
-// five-bar EQ and timeline updates.
+// five-bar EQ and timeline updates. Paused media never animates.
 func mediaAnimationAllowed(state *State, closed, externalPacing bool) bool {
-	if state == nil || closed || externalPacing {
-		return false
-	}
-	mediaVisible := state.Mode == ModeMedia || (state.Mode == ModeExpanded && state.Panel() == PanelMedia)
-	return mediaVisible && state.Media.Visible && state.Media.Playing
+	return state != nil &&
+		!closed &&
+		!externalPacing &&
+		mediaVisibleFor(state.Mode, state.Panel()) &&
+		state.Media.Visible &&
+		state.Media.Playing &&
+		!state.Media.Paused
 }
 
 // mediaCardVisible reports whether the expanded media card is effectively
@@ -100,35 +96,41 @@ func mediaSubtitle(media MediaInfo) string {
 	}
 }
 
-// eqHeights samples the five synthetic bar heights for the quantized phase.
-// Expanded playing bars add 2 px; paused expanded media draws its static dim
-// waveform without advancing.
-func eqHeights(phase int64, expanded, playing bool) [5]int32 {
+// eqHeights samples the five continuous equalizer bar heights for elapsed
+// monotonic time. The primary travelling sine keeps visual continuity across
+// the bars; each bar adds a slower independent secondary sine. Expanded
+// playing bars add 2 px; paused expanded media draws its static waveform.
+func eqHeights(elapsed time.Duration, expanded, playing bool) [5]float64 {
 	if !playing {
 		return eqPausedExpanded
 	}
-	index := phase % int64(len(eqWave))
-	if index < 0 {
-		index += int64(len(eqWave))
+	t := elapsed.Seconds()
+	if t < 0 {
+		t = 0
 	}
-	var heights [5]int32
-	for bar := range heights {
-		height := eqWave[(index+int64(eqOffsets[bar]))%int64(len(eqWave))]
+	var heights [5]float64
+	for i := range heights {
+		primary := 2*math.Pi*t/theme.IslandEQPrimaryPeriod +
+			theme.IslandEQPrimaryOffset - theme.IslandEQPrimarySlope*float64(i)
+		secondary := 2*math.Pi*t/theme.IslandEQPeriods[i] + theme.IslandEQPhases[i]
+		h := theme.IslandEQBaseHeight + theme.IslandEQPrimaryAmp*math.Sin(primary) +
+			theme.IslandEQSecondaryAmp*math.Sin(secondary)
 		if expanded {
-			height += 2
+			h += theme.IslandEQExpandedOffset
 		}
-		heights[bar] = height
+		heights[i] = h
 	}
 	return heights
 }
 
-// eqPhase quantizes monotonic elapsed time into 50 ms sample units. Skipping
-// missed units is inherent: only the current sample is ever painted.
-func eqPhase(origin, now time.Time) int64 {
+// eqElapsed returns non-negative monotonic elapsed time since the animation
+// epoch. A delayed compositor callback samples the current time directly, so
+// missed frames are never replayed.
+func eqElapsed(origin, now time.Time) time.Duration {
 	if origin.IsZero() || now.Before(origin) {
 		return 0
 	}
-	return int64(now.Sub(origin) / theme.IslandEQInterval)
+	return now.Sub(origin)
 }
 
 func mediaRate(rate float64) float64 {
@@ -181,6 +183,17 @@ func (p mediaPosition) elapsed(now time.Time, playing bool, rate float64, length
 	}
 	return current
 }
+
+// MediaInteractionKind identifies one successful manual media action whose
+// completion may clear a compact Clock preference.
+type MediaInteractionKind uint8
+
+const (
+	MediaInteractionPrev MediaInteractionKind = iota
+	MediaInteractionPlayPause
+	MediaInteractionNext
+	MediaInteractionSeek
+)
 
 // MediaAnchor is a snapshot of the island's current timeline anchor plus the
 // metadata needed by seek dispatch to compute a relative offset without
@@ -349,6 +362,7 @@ type mediaCardLayout struct {
 	playPause floatRect
 	next      floatRect
 	stop      floatRect
+	recording floatRect
 	fits      bool
 	slotWidth float64
 }
@@ -445,6 +459,12 @@ func layoutMediaCard(m pillMetrics, timestampSlot float64) mediaCardLayout {
 			y: originY + float64(theme.IslandMediaStopY),
 			w: float64(theme.IslandMediaStopWidth),
 			h: float64(theme.IslandMediaStopHeight),
+		},
+		recording: floatRect{
+			x: originX + float64(theme.IslandRecordingInfoX),
+			y: originY + float64(theme.IslandRecordingInfoY),
+			w: float64(theme.IslandRecordingInfoWidth),
+			h: float64(theme.IslandRecordingInfoHeight),
 		},
 		fits:      m.pillW+0.001 >= float64(theme.IslandMediaWidth) && m.pillH+0.001 >= float64(theme.IslandMediaHeight),
 		slotWidth: timestampSlot,
