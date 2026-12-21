@@ -1101,11 +1101,12 @@ func main() {
 	// The persisted view is read before the first frame. An explicit -position
 	// still wins for this session and is not written back; a later settled
 	// drag, tray, opacity or media press writes the new choice.
-	loadedSettings, settingsErr := settings.Load()
+	loadedSettings, settingsErr, seedErr := settings.LoadAndSeed()
 	if settingsErr != nil {
 		log.Printf("obar: settings: %v", settingsErr)
-	} else if err := settings.SeedDefaults(); err != nil {
-		log.Printf("obar: settings: %v", err)
+	}
+	if seedErr != nil {
+		log.Printf("obar: settings: %v", seedErr)
 	}
 	timerProgress := loadedSettings.TimerProgress
 	barState, effectivePosition := initialBarState(loadedSettings, positionFlagged, flagPosition)
@@ -1874,7 +1875,7 @@ func main() {
 	var wallpaperScanCancel context.CancelFunc
 	// wallpaperPickerOpen pauses the startup cache warm while a picker is up,
 	// so the picker's own child never queues behind the backfill.
-	var wallpaperPickerOpen atomic.Bool
+	wallpaperPickerOpen := wallpaper.NewPauseGate()
 	var wallpaperScanFailureOnce sync.Once
 	var wallpaperSkipOnce sync.Once
 	var wallpaperApplyFailureOnce sync.Once
@@ -2426,7 +2427,7 @@ func main() {
 		m := wallpaperMenu
 		bar := wallpaperMenuBar
 		wallpaperMenu, wallpaperMenuBar = nil, nil
-		wallpaperPickerOpen.Store(false)
+		wallpaperPickerOpen.SetPaused(false)
 		wallpaperGeneration++
 		wallpaperWorker.setGeneration(wallpaperGeneration)
 		if wallpaperScanCancel != nil {
@@ -2491,7 +2492,7 @@ func main() {
 				m.Destroy()
 				// Drop results already queued for the closed generation. A
 				// picker open again owns live results, so leave them alone.
-				if !wallpaperPickerOpen.Load() {
+				if !wallpaperPickerOpen.Paused() {
 				drain:
 					for {
 						select {
@@ -2543,7 +2544,7 @@ func main() {
 				log.Printf("obar: wallpaper: no directory in the scan list")
 			})
 			wallpaperMenu, wallpaperMenuBar = m, b
-			wallpaperPickerOpen.Store(true)
+			wallpaperPickerOpen.SetPaused(true)
 			return
 		}
 		err := m.OpenWallpaperPicker(nil, "no wallpapers found", true, randomWallpaperIndex, onApply, onVisible)
@@ -2553,7 +2554,7 @@ func main() {
 			return
 		}
 		wallpaperMenu, wallpaperMenuBar = m, b
-		wallpaperPickerOpen.Store(true)
+		wallpaperPickerOpen.SetPaused(true)
 		ctx, cancel := context.WithCancel(context.Background())
 		wallpaperScanCancel = cancel
 		go scanWallpapers(ctx, wallpaperRoots, generation, func(result wallpaperScanResult) bool {
@@ -4479,7 +4480,7 @@ func main() {
 		delete(wallpaperMenus, b)
 		if wallpaperMenu == wallpaperCard {
 			wallpaperMenu, wallpaperMenuBar = nil, nil
-			wallpaperPickerOpen.Store(false)
+			wallpaperPickerOpen.SetPaused(false)
 			wallpaperGeneration++
 			wallpaperWorker.setGeneration(wallpaperGeneration)
 			if wallpaperScanCancel != nil {
@@ -5501,7 +5502,7 @@ func main() {
 			for _, b := range bars {
 				scales = append(scales, b.Scale())
 			}
-			go startWallpaperWarm(warmCtx, wallpaperCache, previewTool, wallpaperRoots, &wallpaperPickerOpen, scales)
+			go startWallpaperWarm(warmCtx, wallpaperCache, previewTool, wallpaperRoots, wallpaperPickerOpen, scales)
 		case <-wallpaperRestoreStarts:
 			outputs := make([]string, 0, len(bars))
 			for _, b := range bars {

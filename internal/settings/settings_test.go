@@ -788,3 +788,296 @@ func TestMalformedLegacyJSONPropagatesError(t *testing.T) {
 		t.Fatalf("SaveMediaPlayer() created config.toml despite malformed layout.json: %v", err)
 	}
 }
+
+func TestLoadAndSeedCompleteConfigNotRewritten(t *testing.T) {
+	configDir(t)
+	original := DefaultConfigTOML()
+	path := writeConfigFile(t, original)
+	infoBefore, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+
+	time.Sleep(15 * time.Millisecond)
+	values, loadErr, seedErr := LoadAndSeed()
+	if loadErr != nil || seedErr != nil {
+		t.Fatalf("LoadAndSeed() = load %v, seed %v", loadErr, seedErr)
+	}
+	if values.BarPosition != BarPositionBottom || values.WallpaperDir != wallpaper.DefaultConfigDir() ||
+		values.BorderRadius == nil || *values.BorderRadius != 0 || !values.TimerProgress {
+		t.Fatalf("LoadAndSeed() values = %+v", values)
+	}
+	infoAfter, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat after: %v", err)
+	}
+	if !infoAfter.ModTime().Equal(infoBefore.ModTime()) {
+		t.Fatal("LoadAndSeed rewrote complete config.toml")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	if string(after) != original {
+		t.Fatalf("LoadAndSeed changed complete config.toml")
+	}
+}
+
+func TestLoadAndSeedPatchesMissingKeysAndReturnsLoadedValues(t *testing.T) {
+	configDir(t)
+	path := writeConfigFile(t, "# keep comment\n[bar]\nposition = \"top\"\n")
+
+	values, loadErr, seedErr := LoadAndSeed()
+	if loadErr != nil || seedErr != nil {
+		t.Fatalf("LoadAndSeed() = load %v, seed %v", loadErr, seedErr)
+	}
+	if values.BarPosition != BarPositionTop {
+		t.Fatalf("BarPosition = %q, want top returned", values.BarPosition)
+	}
+	if !values.TimerProgress {
+		t.Fatal("TimerProgress = false, want true default")
+	}
+	seeded, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read seeded config: %v", err)
+	}
+	text := string(seeded)
+	if !strings.Contains(text, "# keep comment") {
+		t.Fatalf("LoadAndSeed dropped comment:\n%s", text)
+	}
+	if !strings.Contains(text, `position = "top"`) {
+		t.Fatalf("LoadAndSeed replaced present value:\n%s", text)
+	}
+	if !strings.Contains(text, `surface_opacity = "opaque"`) || !strings.Contains(text, `[wallpaper]`) {
+		t.Fatalf("LoadAndSeed did not patch missing defaults:\n%s", text)
+	}
+	reloaded, err := LoadReload()
+	if err != nil {
+		t.Fatalf("LoadReload() after LoadAndSeed = %v", err)
+	}
+	if reloaded.BarPosition != BarPositionTop || reloaded.SurfaceOpacity != SurfaceOpacityOpaque ||
+		reloaded.WallpaperDir != wallpaper.DefaultConfigDir() {
+		t.Fatalf("reloaded values = %+v", reloaded)
+	}
+}
+
+func TestLoadAndSeedLeavesSymlinkUntouched(t *testing.T) {
+	dir := configDir(t)
+	target := filepath.Join(dir, "dots-config.toml")
+	original := "# nixos managed\n[bar]\nposition = \"top\"\n\n[media]\nplayer = \"spotify\"\n"
+	if err := os.WriteFile(target, []byte(original), 0o644); err != nil {
+		t.Fatalf("write target: %v", err)
+	}
+	path := configPath(t)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	values, loadErr, seedErr := LoadAndSeed()
+	if loadErr != nil || seedErr != nil {
+		t.Fatalf("LoadAndSeed() = load %v, seed %v", loadErr, seedErr)
+	}
+	if values.BarPosition != BarPositionTop || values.MediaPlayer != "spotify" {
+		t.Fatalf("LoadAndSeed() values = %+v", values)
+	}
+	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("LoadAndSeed replaced symlink: %v", err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != original {
+		t.Fatalf("symlink target modified: %q", got)
+	}
+}
+
+func TestLoadAndSeedMigratesLegacyLayoutJSON(t *testing.T) {
+	dir := configDir(t)
+	legacyPath := filepath.Join(dir, "obar", "layout.json")
+	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	legacyJSON := `{
+  "version": 1,
+  "settings": {
+    "mediaPlayer": "spotify",
+    "barPosition": "top",
+    "timerProgress": false
+  }
+}`
+	if err := os.WriteFile(legacyPath, []byte(legacyJSON), 0o644); err != nil {
+		t.Fatalf("write legacy layout.json: %v", err)
+	}
+
+	values, loadErr, seedErr := LoadAndSeed()
+	if loadErr != nil || seedErr != nil {
+		t.Fatalf("LoadAndSeed() = load %v, seed %v", loadErr, seedErr)
+	}
+	if values.MediaPlayer != "spotify" || values.BarPosition != BarPositionTop || values.TimerProgress {
+		t.Fatalf("LoadAndSeed() values = %+v", values)
+	}
+	if _, err := os.Stat(legacyPath); err != nil {
+		t.Fatalf("legacy layout.json was removed: %v", err)
+	}
+	if _, err := os.Stat(configPath(t)); err != nil {
+		t.Fatalf("config.toml was not created: %v", err)
+	}
+	migrated, err := LoadReload()
+	if err != nil {
+		t.Fatalf("LoadReload() after migration = %v", err)
+	}
+	if migrated.MediaPlayer != "spotify" || migrated.BarPosition != BarPositionTop || migrated.TimerProgress {
+		t.Fatalf("migrated values = %+v", migrated)
+	}
+}
+
+func TestLoadAndSeedCreatesDefaultConfigWhenMissing(t *testing.T) {
+	configDir(t)
+	values, loadErr, seedErr := LoadAndSeed()
+	if loadErr != nil || seedErr != nil {
+		t.Fatalf("LoadAndSeed() = load %v, seed %v", loadErr, seedErr)
+	}
+	if values.MediaPlayer != "" || !values.TimerProgress || values.DiskPathsSet {
+		t.Fatalf("LoadAndSeed() values = %+v", values)
+	}
+	assertDiskPathList(t, values.DiskPaths, DefaultDiskPaths)
+	if !reflect.DeepEqual(values.Modules, DefaultModules()) {
+		t.Fatalf("Modules = %+v, want DefaultModules()", values.Modules)
+	}
+	raw, err := os.ReadFile(configPath(t))
+	if err != nil {
+		t.Fatalf("read created config: %v", err)
+	}
+	if !strings.Contains(string(raw), "# obar configuration") {
+		t.Fatalf("created config is not DefaultConfigTOML:\n%s", raw)
+	}
+	reloaded, err := LoadReload()
+	if err != nil {
+		t.Fatalf("LoadReload() on created config = %v", err)
+	}
+	if reloaded.BarPosition != BarPositionBottom || reloaded.WallpaperDir != wallpaper.DefaultConfigDir() {
+		t.Fatalf("reloaded values = %+v", reloaded)
+	}
+}
+
+func TestLoadAndSeedLeavesMalformedConfigUntouched(t *testing.T) {
+	configDir(t)
+	broken := "[bar\nposition = broken"
+	path := writeConfigFile(t, broken)
+
+	values, loadErr, seedErr := LoadAndSeed()
+	if loadErr == nil {
+		t.Fatal("LoadAndSeed() accepted malformed config.toml")
+	}
+	if seedErr != nil {
+		t.Fatalf("LoadAndSeed() seedErr = %v, want nil on load failure", seedErr)
+	}
+	if !values.TimerProgress {
+		t.Fatalf("LoadAndSeed() values = %+v, want TimerProgress true default", values)
+	}
+	if got, _ := os.ReadFile(path); string(got) != broken {
+		t.Fatalf("malformed config.toml modified: %q", got)
+	}
+}
+
+func TestLoadAndSeedPropagatesMalformedLegacyJSON(t *testing.T) {
+	dir := configDir(t)
+	legacyPath := filepath.Join(dir, "obar", "layout.json")
+	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(legacyPath, []byte("{not valid json"), 0o644); err != nil {
+		t.Fatalf("write malformed legacy: %v", err)
+	}
+
+	values, loadErr, seedErr := LoadAndSeed()
+	if loadErr == nil {
+		t.Fatal("LoadAndSeed() shadowed malformed legacy layout.json with defaults")
+	}
+	if seedErr != nil {
+		t.Fatalf("LoadAndSeed() seedErr = %v, want nil on load failure", seedErr)
+	}
+	if !values.TimerProgress {
+		t.Fatalf("LoadAndSeed() values = %+v, want TimerProgress true default", values)
+	}
+	if _, statErr := os.Stat(configPath(t)); !os.IsNotExist(statErr) {
+		t.Fatalf("LoadAndSeed() created config.toml despite malformed layout.json: %v", statErr)
+	}
+}
+
+func TestLoadAndSeedReturnsLoadedValuesWhenSeedingFails(t *testing.T) {
+	dir := configDir(t)
+	path := writeConfigFile(t, "# keep comment\n[bar]\nposition = \"top\"\n")
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	configDirPath := filepath.Dir(path)
+	if err := os.Chmod(configDirPath, 0o555); err != nil {
+		t.Fatalf("chmod config dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(configDirPath, 0o755) })
+
+	values, loadErr, seedErr := LoadAndSeed()
+	if loadErr != nil {
+		t.Fatalf("LoadAndSeed() loadErr = %v, want nil for valid config", loadErr)
+	}
+	if seedErr == nil {
+		t.Fatalf("LoadAndSeed() seedErr = nil, want write failure in read-only directory %s", dir)
+	}
+	if values.BarPosition != BarPositionTop {
+		t.Fatalf("BarPosition = %q, want top from loaded config", values.BarPosition)
+	}
+	if !values.TimerProgress {
+		t.Fatal("TimerProgress = false, want true default")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read config after failed seed: %v", err)
+	}
+	if string(after) != string(original) {
+		t.Fatalf("config modified despite read-only directory: %q", after)
+	}
+}
+
+func TestLoadAndSeedDanglingSymlinkFallsBackToLegacy(t *testing.T) {
+	dir := configDir(t)
+	legacyPath := filepath.Join(dir, "obar", "layout.json")
+	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	legacyJSON := `{
+  "version": 1,
+  "settings": {
+    "mediaPlayer": "spotify",
+    "barPosition": "top",
+    "timerProgress": false
+  }
+}`
+	if err := os.WriteFile(legacyPath, []byte(legacyJSON), 0o644); err != nil {
+		t.Fatalf("write legacy layout.json: %v", err)
+	}
+	path := configPath(t)
+	target := filepath.Join(dir, "missing-config.toml")
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	values, loadErr, seedErr := LoadAndSeed()
+	if loadErr != nil || seedErr != nil {
+		t.Fatalf("LoadAndSeed() = load %v, seed %v, want nil errors", loadErr, seedErr)
+	}
+	if values.MediaPlayer != "spotify" || values.BarPosition != BarPositionTop || values.TimerProgress {
+		t.Fatalf("LoadAndSeed() values = %+v, want legacy values", values)
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("dangling config.toml symlink was replaced: %v", err)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("symlink target was created: %v", err)
+	}
+	if got, err := os.ReadFile(legacyPath); err != nil || string(got) != legacyJSON {
+		t.Fatalf("legacy layout.json modified: %q (err=%v)", got, err)
+	}
+}

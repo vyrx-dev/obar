@@ -242,6 +242,14 @@ func (g *Geometry) SetTarget(mode Mode, workspaceCount int, recording bool, now 
 // smoothly morph each dot between its previous interpolated shape and its new
 // target using EaseOutQuint. It reports whether a workspace morph started.
 func (g *Geometry) SetWorkspaces(workspaces []Workspace, now time.Time) bool {
+	return g.SetWorkspacesAnimated(workspaces, true, now)
+}
+
+// SetWorkspacesAnimated updates the workspace dot targets at now. When animate
+// is false every dot snaps directly to its target and any in-flight workspace
+// morph is cleared, so updates hidden under another mode never allocate or
+// request morph frames. It reports whether a workspace morph started.
+func (g *Geometry) SetWorkspacesAnimated(workspaces []Workspace, animate bool, now time.Time) bool {
 	g.ensureDuration()
 	count := len(workspaces)
 	if count > maxCompactWorkspaces {
@@ -251,6 +259,18 @@ func (g *Geometry) SetWorkspaces(workspaces []Workspace, now time.Time) bool {
 		g.WorkspaceDotCount = 0
 		g.wsAnimating = false
 		g.wsReady = false
+		return false
+	}
+	if !animate {
+		for i := 0; i < count; i++ {
+			target := workspaceDotTarget(workspaces[i])
+			g.wsAnims[i] = workspaceDotAnim{id: workspaces[i].ID, from: target, to: target, cur: target}
+			g.WorkspaceDots[i] = target
+		}
+		g.WorkspaceDotCount = count
+		g.wsStarted = now
+		g.wsAnimating = false
+		g.wsReady = true
 		return false
 	}
 	if !g.wsReady {

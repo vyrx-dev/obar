@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -138,17 +137,20 @@ func TestWarmPausesWhilePickerIsOpen(t *testing.T) {
 	dir := t.TempDir()
 	warmSource(t, dir, "one.png")
 
-	var paused atomic.Bool
-	paused.Store(true)
+	gate := NewPauseGate()
+	gate.SetPaused(true)
+	if !gate.Paused() {
+		t.Fatal("PauseGate.Paused() = false after SetPaused(true)")
+	}
 	done := make(chan WarmStats, 1)
 	go func() {
 		done <- Warm(context.Background(), WarmOptions{
-			Dirs:   []string{dir},
-			Cache:  NewCacheAt(t.TempDir()),
-			Tool:   shim,
-			Gap:    time.Millisecond,
-			Paused: paused.Load,
-			Logf:   func(string, ...any) {},
+			Dirs:  []string{dir},
+			Cache: NewCacheAt(t.TempDir()),
+			Tool:  shim,
+			Pause: gate,
+			Gap:   time.Millisecond,
+			Logf:  func(string, ...any) {},
 		})
 	}()
 
@@ -156,7 +158,10 @@ func TestWarmPausesWhilePickerIsOpen(t *testing.T) {
 	if calls := countCalls(t, logPath); calls != 0 {
 		t.Fatalf("child calls while paused = %d, want none", calls)
 	}
-	paused.Store(false)
+	gate.SetPaused(false)
+	if gate.Paused() {
+		t.Fatal("PauseGate.Paused() = true after SetPaused(false)")
+	}
 	select {
 	case stats := <-done:
 		if stats.Warmed != 1 {
@@ -167,6 +172,91 @@ func TestWarmPausesWhilePickerIsOpen(t *testing.T) {
 	}
 	if calls := countCalls(t, logPath); calls != 1 {
 		t.Fatalf("child calls = %d, want one after resume", calls)
+	}
+}
+
+func TestPauseGateWaitWakesImmediatelyOnReopen(t *testing.T) {
+	gate := NewPauseGate()
+	gate.SetPaused(false) // idempotent on an already open gate
+	gate.SetPaused(true)
+	done := make(chan bool, 1)
+	go func() {
+		done <- gate.Wait(context.Background())
+	}()
+	time.Sleep(20 * time.Millisecond)
+	gate.SetPaused(false)
+	select {
+	case ok := <-done:
+		if !ok {
+			t.Fatal("Wait returned false after SetPaused(false)")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Wait did not wake when the gate reopened")
+	}
+	gate.SetPaused(false) // repeated close must stay a no-op
+	if !gate.Wait(context.Background()) {
+		t.Fatal("Wait returned false on an open gate")
+	}
+}
+
+func TestPauseGateWaitAbortsImmediatelyOnCancel(t *testing.T) {
+	gate := NewPauseGate()
+	gate.SetPaused(true)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan bool, 1)
+	go func() {
+		done <- gate.Wait(ctx)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case ok := <-done:
+		if ok {
+			t.Fatal("Wait returned true after cancellation")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Wait did not exit when the context was cancelled")
+	}
+	if gate.Wait(ctx) {
+		t.Fatal("Wait returned true with an already cancelled context")
+	}
+}
+
+func TestWarmPausedAbortsOnContextCancel(t *testing.T) {
+	shim, logPath := warmShim(t, "fake-jpeg-bytes")
+	dir := t.TempDir()
+	warmSource(t, dir, "one.png")
+
+	gate := NewPauseGate()
+	gate.SetPaused(true)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan WarmStats, 1)
+	go func() {
+		done <- Warm(ctx, WarmOptions{
+			Dirs:  []string{dir},
+			Cache: NewCacheAt(t.TempDir()),
+			Tool:  shim,
+			Pause: gate,
+			Gap:   time.Millisecond,
+			Logf:  func(string, ...any) {},
+		})
+	}()
+
+	time.Sleep(150 * time.Millisecond)
+	if calls := countCalls(t, logPath); calls != 0 {
+		t.Fatalf("child calls while paused = %d, want none", calls)
+	}
+	cancel()
+	select {
+	case stats := <-done:
+		if stats.Warmed != 0 {
+			t.Fatalf("stats = %+v, want no warmed files after cancel", stats)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("paused warm ignored the cancelled context")
+	}
+	if calls := countCalls(t, logPath); calls != 0 {
+		t.Fatalf("child calls after cancel = %d, want none", calls)
 	}
 }
 

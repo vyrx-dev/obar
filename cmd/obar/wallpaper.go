@@ -143,17 +143,16 @@ func wallpaperPreviewSizes(scales []int32) []wallpaper.PreviewSize {
 // the first frame. It pauses while a picker is open and returns when the ctx is
 // cancelled, so a shut-down bar leaves no child behind and a warm bar owns no
 // timer. Without a preview tool it stays silent; the picker already logged it.
-func startWallpaperWarm(ctx context.Context, cache *wallpaper.Cache, tool *wallpaper.PreviewTool, dirs []string, pickerOpen *atomic.Bool, scales []int32) {
+func startWallpaperWarm(ctx context.Context, cache *wallpaper.Cache, tool *wallpaper.PreviewTool, dirs []string, pickerOpen *wallpaper.PauseGate, scales []int32) {
 	if tool == nil {
 		return
 	}
-	paused := func() bool { return pickerOpen != nil && pickerOpen.Load() }
 	wallpaper.Warm(ctx, wallpaper.WarmOptions{
-		Dirs:   dirs,
-		Sizes:  wallpaperPreviewSizes(scales),
-		Cache:  cache,
-		Tool:   tool,
-		Paused: paused,
+		Dirs:  dirs,
+		Sizes: wallpaperPreviewSizes(scales),
+		Cache: cache,
+		Tool:  tool,
+		Pause: pickerOpen,
 	})
 }
 

@@ -63,6 +63,40 @@ dir = " ~/Art "
 	}
 }
 
+func TestRecordingIndicatorConfig(t *testing.T) {
+	if !DefaultConfig().RecordingIndicator {
+		t.Fatal("DefaultConfig().RecordingIndicator = false, want true")
+	}
+
+	omitted, err := ParseConfig([]byte("[island]\noutput = \"eDP-1\"\n"))
+	if err != nil {
+		t.Fatalf("ParseConfig(omitted) error = %v", err)
+	}
+	if !omitted.RecordingIndicator {
+		t.Fatal("omitted recording_indicator parsed as false, want default true")
+	}
+
+	disabled, err := ParseConfig([]byte("[island]\nrecording_indicator = false\n"))
+	if err != nil {
+		t.Fatalf("ParseConfig(recording_indicator=false) error = %v", err)
+	}
+	if disabled.RecordingIndicator {
+		t.Fatal("recording_indicator = false parsed as true")
+	}
+
+	enabled, err := ParseConfig([]byte("[island]\nrecording_indicator = true\n"))
+	if err != nil {
+		t.Fatalf("ParseConfig(recording_indicator=true) error = %v", err)
+	}
+	if !enabled.RecordingIndicator {
+		t.Fatal("recording_indicator = true parsed as false")
+	}
+
+	if !strings.Contains(DefaultConfigTOML, "recording_indicator = true") {
+		t.Fatal("DefaultConfigTOML missing recording_indicator = true")
+	}
+}
+
 func TestEnsureDefaultConfigSeedsAndNeverOverwrites(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
