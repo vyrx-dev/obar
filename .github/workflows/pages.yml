@@ -26,6 +26,7 @@ jobs:
 
       - name: Validate website
         run: |
+          python3 website/tools/export_docs.py --check
           python3 website/tools/check.py
           node --check website/assets/site.js
 

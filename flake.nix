@@ -35,6 +35,8 @@
       packages.${system} = {
         default = obar;
         inherit obar;
+        inter = pkgs.inter;
+        caskaydia-cove = pkgs.nerd-fonts.caskaydia-cove;
       };
 
       devShells.${system}.default = pkgs.mkShell {
@@ -62,6 +64,8 @@
           # regenerate them.
           export OBAR_WLR_PROTOCOLS="${pkgs.wlr-protocols}/share/wlr-protocols"
           export OBAR_WAYLAND_PROTOCOLS="${pkgs.wayland-protocols}/share/wayland-protocols"
+          export OBAR_INTER_FONT_DIR="${pkgs.inter}/share/fonts"
+          export OBAR_NERD_FONT_DIR="${pkgs.nerd-fonts.caskaydia-cove}/share/fonts"
         '';
       };
     };

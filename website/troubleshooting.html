@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Troubleshooting · OBAR</title>
-<meta name="description" content="Practical fixes for OBAR: missing fonts and icons, absent workspaces, notification daemon conflicts, blur halos, charge-limit permissions, GitHub and AI module issues, tray icons, and resetting the layout.">
+<title>Troubleshooting · Obar</title>
+<meta name="description" content="Symptom-first diagnostics for Obar and opill: missing modules, fonts, workspaces, notification ownership, blur halos, charge limits, GitHub, AI usage, tray icons, outputs and resetting configuration.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
-<script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+<script>(function(){document.documentElement.classList.add("js");try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -16,7 +16,7 @@
   <div class="topbar-inner">
     <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
     <div class="topbar-actions">
-      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to dark mode">
         <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
         <svg class="i moon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
       </button>
@@ -36,28 +36,18 @@
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg>
         </button>
       </div>
-      <nav class="side-nav" aria-label="Wiki">
+      <nav class="side-nav" aria-label="Documentation">
         <p class="side-label">Start</p>
         <a href="index.html"><span>Overview</span></a>
         <a href="installation.html"><span>Installation</span></a>
-        <p class="side-label">Customize</p>
-        <details class="config-nav">
-          <summary>Configuration</summary>
-          <a href="configuration.html"><span>Settings</span></a>
-          <a href="configuration.html#layout-editor"><span>Arrange modules</span></a>
-          <a href="configuration.html#gestures"><span>Mouse shortcuts</span></a>
-          <a href="configuration.html#live-reload"><span>Reload and reset</span></a>
-          <a href="commands.html"><span>Command line</span></a>
-        </details>
+        <p class="side-label">Use</p>
+        <a href="configuration.html"><span>Configuration</span></a>
         <a href="modules.html"><span>Modules</span></a>
-        <a href="blur.html"><span>Blur &amp; transparency</span></a>
+        <a href="commands.html"><span>Commands</span></a>
         <a href="notifications-osd.html"><span>Notifications &amp; OSD</span></a>
-        <a href="battery-power.html"><span>Battery &amp; power</span></a>
         <p class="side-label">Help</p>
         <a href="troubleshooting.html" aria-current="page"><span>Troubleshooting</span></a>
-        <a href="index.html#planned"><span>Planned</span></a>
         <p class="side-label">Develop</p>
-        <a href="extending.html"><span>Extending OBAR</span></a>
         <a href="contributing.html"><span>Contributing</span></a>
       </nav>
     </div>
@@ -67,17 +57,23 @@
   <main class="content" id="main">
     <header class="page-head">
       <h1>Troubleshooting</h1>
-      <p class="lead">Find the symptom below. If a module is missing, first check that it’s enabled in the <a href="configuration.html#layout-editor">layout editor</a> or listed in <code>modules.left</code>, <code>modules.center</code> or <code>modules.right</code> in <code>config.toml</code>.</p>
+      <p class="lead">Start with the symptom that matches, run the diagnostic command and apply the concrete fix. If the bar is missing entirely, first confirm the binary and session and check that another bar is not already occupying the edge.</p>
+      <p class="md-link"><a href="docs.md">View as Markdown</a></p>
     </header>
 
-    <div class="note">
-      <span class="note-label">Start with the obvious</span>
-      <p>Confirm the binary and session first: <code>obar -version</code>, <code>echo "$WAYLAND_DISPLAY"</code>, and <code>echo "$DBUS_SESSION_BUS_ADDRESS"</code>. If another bar is running, stop it. OBAR does not share a reserved strip with Waybar. If the bar is not visible at all, check <code>niri msg layers</code> or your compositor's layer list for a surface named <code>obar</code>.</p>
+    <h2 id="missing-modules">The bar or a module is missing</h2>
+    <p>Confirm the binary and session environment, then check that the module is enabled in the <a href="configuration.html#layout-editor">layout editor</a> or listed in <code>modules.left</code>, <code>modules.center</code> or <code>modules.right</code> in <code>config.toml</code>. Stop any other bar such as Waybar; Obar does not share a reserved strip with it. If the bar is not visible at all, inspect your compositor's layer list for a surface named <code>obar</code>.</p>
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">obar -version
+echo "$WAYLAND_DISPLAY"
+echo "$DBUS_SESSION_BUS_ADDRESS"
+niri msg layers</code></pre>
     </div>
+    <p>A hidden module can still open its card over IPC, and closing that card releases any backend used only by the card. <code>workspaces</code>, <code>recording</code> and <code>tray</code> do not open standalone cards; <code>tray</code> opens a per-item menu instead, while modules such as <code>disk</code> open their own card with <code>obar --menu disk</code>. If a card is missing content, check that the module is enabled in config and that its backend or configured paths are available.</p>
 
     <h2 id="fonts">Boxes instead of glyphs, or text looks wrong</h2>
-    <p>Body text is Inter; module glyphs come from CaskaydiaCove Nerd Font. A missing font does not crash the bar: a missing Nerd Font codepoint falls back to the text label or a blank, but it looks broken.</p>
-
+    <p>Body text uses Inter; module glyphs use CaskaydiaCove Nerd Font. A missing font does not crash the bar, but missing Nerd Font codepoints fall back to a text label or a blank. Check both families and weights with fontconfig.</p>
     <div class="code">
       <div class="code-head"><span>bash · font checks</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">fc-match "Inter"
@@ -85,63 +81,46 @@ fc-match "CaskaydiaCove Nerd Font"
 fc-list | grep -i "CaskaydiaCove Nerd Font" | head
 fc-list | grep -i "Inter" | head</code></pre>
     </div>
-
-    <p>Both <code>fc-match</code> commands should name the requested family, not a generic fallback such as DejaVu Sans. Inter must include weights 400 and 600; the bar requests semibold for module values. On Nix, the flake provides <code>inter</code> and <code>nerd-fonts.caskaydia-cove</code>. On another distribution, install those packages and run <code>fc-cache -f</code>.</p>
-
-    <p>If only a few glyphs are boxes, the font is present but lacks a codepoint. OBAR logs the missing codepoint once and falls back. Middle-clicking a text-capable module also switches it to a text label, which is a useful immediate workaround.</p>
+    <p>Both <code>fc-match</code> commands should name the requested family, not a generic fallback such as DejaVu Sans. Inter needs weights 400 and 600 because module values request semibold. On Nix, the flake provides <code>inter</code> and <code>nerd-fonts.caskaydia-cove</code>. On another distribution install those packages and run <code>fc-cache -f</code>. If only a few glyphs are boxes, the font is present but lacks a codepoint; Obar logs the missing codepoint once and falls back. Middle-clicking a text-capable module switches it to a label as an immediate workaround.</p>
 
     <h2 id="workspaces">Workspaces are missing</h2>
-    <p>The workspace module is Niri-only today. It reads the compositor's JSON event stream from <code>$NIRI_SOCKET</code>. If the variable is unset, or you are running Hyprland, Sway, River, dwl or another compositor, the cells are simply absent; the rest of the bar is unchanged.</p>
-
+    <p>The workspace module reads Niri's JSON event stream from <code>$NIRI_SOCKET</code>. If the variable is unset, or you run Hyprland, Sway, River, dwl or another compositor, the row is simply absent and the rest of the bar is unchanged.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">echo "$NIRI_SOCKET"
 ls -l "$NIRI_SOCKET"
 niri msg workspaces</code></pre>
     </div>
-
-    <p>If <code>$NIRI_SOCKET</code> is empty, OBAR was probably started from a context that did not inherit the Niri environment. Start it from <code>spawn-at-startup</code> inside the Niri config, or export the variable before launching. Multi-compositor workspace support is planned, not implemented; do not expect <code>ext_workspace_v1</code> to populate the row yet.</p>
+    <p>If <code>$NIRI_SOCKET</code> is empty, Obar probably started outside the Niri environment. Start it from <code>spawn-at-startup</code> inside the Niri config, or export the variable before launching. Multi-compositor workspace support is not implemented yet.</p>
 
     <h2 id="notify-conflict">Notifications do not appear</h2>
-    <p>OBAR owns <code>org.freedesktop.Notifications</code>. If <code>dunst</code>, <code>mako</code>, <code>swaync</code> or another daemon already owns the name, OBAR waits without queueing; it does not steal the name or display a duplicate stream.</p>
-
+    <p>Obar owns <code>org.freedesktop.Notifications</code>. If another daemon already owns the name, Obar waits without queueing rather than stealing the name or duplicating notifications. Check who owns the name and stop the other daemon.</p>
     <div class="code">
       <div class="code-head"><span>bash · who owns the name?</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">busctl --user status org.freedesktop.Notifications
 busctl --user list | grep -F org.freedesktop.Notifications
-systemctl --user status dunst.service 2>/dev/null
-systemctl --user status mako.service 2>/dev/null</code></pre>
+systemctl --user status dunst.service 2&gt;/dev/null
+systemctl --user status mako.service 2&gt;/dev/null</code></pre>
     </div>
-
-    <p>Stop the other daemon and restart OBAR, or remove the other daemon from your session autostart. Then test with a client that does not depend on a specific daemon:</p>
-
+    <p>Stop the other daemon and restart Obar, or remove it from session autostart, then test with a generic client:</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">notify-send "OBAR" "notification path is working"
+      <pre><code class="language-bash">notify-send "Obar" "notification path is working"
 obar --notify history</code></pre>
     </div>
-
-    <p>If notifications arrive but are silent or suppressed, check Do Not Disturb in the Notification Center's bell, or run <code>obar --notify dnd</code>. See <a href="notifications-osd.html#daemon">Notifications &amp; OSD</a>.</p>
+    <p>If notifications arrive but stay hidden, check Do Not Disturb in the Notification Center bell or run <code>obar --notify dnd</code>. The companion pill does not own the notification name in this build; run <code>obar</code> for notifications.</p>
 
     <h2 id="blur-halo">Blur halo, blurry menus, or a frosted full screen</h2>
-    <p>Almost always a layer rule that is too broad, or compositor-level opacity. Blur only <code>obar</code>, <code>obar-menu</code>, <code>obar-osd</code> and <code>obar-notify</code>. A rule such as <code>^obar</code> also matches <code>obar-menu-catcher</code>, the invisible full-screen click catcher, and <code>obar-drag-preview</code>, the drag ghost.</p>
-
+    <p>This is almost always a layer rule that is too broad, or compositor-level opacity. Blur only <code>obar</code>, <code>obar-menu</code>, <code>obar-osd</code> and <code>obar-notify</code>. A pattern such as <code>^obar</code> also matches <code>obar-menu-catcher</code>, the invisible full-screen click catcher, and <code>obar-drag-preview</code>, the drag ghost.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">niri msg layers
 grep -n "layer-rule\|namespace\|blur\|xray" ~/.config/niri/config.kdl</code></pre>
     </div>
+    <p>Compare your rule with the exact KDL in <a href="configuration.html#niri">Configuration: Niri</a> and anchor each namespace with <code>$</code>. Remove any compositor <code>opacity</code> rule on the bar; it fades text, icons and borders, ignores Obar's per-shape regions and can reintroduce a corner halo. Use the dim surface setting or double-click toggle instead. In opaque mode Obar submits an empty blur region, so a halo that remains while opaque means a catch-all rule is blurring the layer.</p>
 
-    <p>Look for the six namespaces in the layer list. Then compare your rule with the exact KDL in <a href="blur.html#niri">Blur &amp; transparency</a>. Anchor each expression with <code>$</code>. If you set compositor <code>opacity</code> on the bar, remove it: it fades text and icons and can reintroduce the corner halo. Use the double-click surface toggle instead.</p>
-
-    <p>In opaque mode the bar submits an empty blur region, so a correctly configured compositor should show no blur at all. If a halo remains while opaque, the compositor is falling back to whole-surface blur; check for a catch-all rule.</p>
-
-    <h2 id="charge-limit">Charge limit only shows 80% / 100%, or says permission denied</h2>
-    <p>There are two different controls, and they look different on purpose.</p>
-
-    <h3>Only 80% and 100%</h3>
-    <p>That is the UPower path. <code>EnableChargeThreshold(bool)</code> is an on/off switch; the hardware owns the cap. OBAR shows the configured limit (or 80%) and 100%. To get the three presets (60% max lifespan, 80% balanced, 100% full charge), your user needs write access to the sysfs attribute:</p>
-
+    <h2 id="charge-limit">Charge limit only shows 80% and 100%, or says permission denied</h2>
+    <p>There are two different controls and they look different on purpose. Only 80% and 100% means the UPower path is active: <code>EnableChargeThreshold(bool)</code> is an on or off switch and the hardware owns the cap. To get the three presets (60% max lifespan, 80% balanced, 100% full charge), your user needs write access to the sysfs attribute.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">upower --version
@@ -149,17 +128,10 @@ cat /sys/class/power_supply/BAT0/charge_control_end_threshold
 ls -l /sys/class/power_supply/BAT0/charge_control_end_threshold
 test -w /sys/class/power_supply/BAT0/charge_control_end_threshold &amp;&amp; echo writable</code></pre>
     </div>
-
-    <p>If the file is not writable, apply the udev rule in <a href="battery-power.html#udev">Battery &amp; power</a> and trigger the device again. If the file does not exist, the laptop does not expose a software threshold; UPower's method is the only available control, or none at all.</p>
-
-    <h3>“Charge limit needs permission”</h3>
-    <p>The UPower call reached PolicyKit and was denied, or the sysfs write failed with a permission error. Check that you are in the active local session, that the polkit agent is running, and that your user is in the group that owns the attribute. On a remote or non-graphical session, the active-session policy may refuse the call by design.</p>
-
-    <p>If <code>upower --version</code> is below 1.90.5, the method is unavailable; the sysfs rule is the path. If the row is read-only even with the file present, the attribute is not writable by your user yet. See <a href="battery-power.html#degradation">Graceful degradation</a> for the full table.</p>
+    <p>If the file is not writable, apply the udev rule in <a href="modules.html#battery-udev">Battery: udev</a> and trigger the device again. If the file does not exist, the laptop does not expose a software threshold and UPower's method is the only available control, or none at all. A <code>charge limit needs permission</code> row means the UPower call reached PolicyKit and was denied, or the sysfs write failed with a permission error; check that you are in the active local session, that a polkit agent is running and that your user is in the owning group. Below UPower 1.90.5 the boolean method is unavailable and sysfs is the only path. See <a href="modules.html#battery-degradation">graceful degradation</a> for the full table.</p>
 
     <h2 id="github">GitHub module is empty or rate-limited</h2>
-    <p>The module appears only when <code>gh</code> is installed, authenticated, and able to read notifications. It is hidden, not shown as zero, when the CLI is missing or <code>gh auth status</code> fails.</p>
-
+    <p>The module appears only when <code>gh</code> is installed, authenticated and able to read notifications. It is hidden, not shown as zero, when the CLI is missing or <code>gh auth status</code> fails.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">command -v gh
@@ -167,39 +139,32 @@ gh auth status
 gh auth refresh -h github.com -s notifications
 gh api rate_limit</code></pre>
     </div>
-
-    <p>The notifications endpoint needs the <code>notifications</code> scope. Re-authenticate with it if <code>gh auth status</code> lists a token without that scope. Check that you did not launch the bar with <code>-github=false</code>. If the count is zero, the module dims but stays visible; that is normal.</p>
-
-    <p>When GitHub returns a rate-limit response, OBAR backs off instead of retrying in a tight loop. Wait for the reset shown by <code>gh api rate_limit</code>, then reopen the card. OBAR runs one <code>gh api</code> command at a time and never reads, passes or logs the token.</p>
+    <p>The notifications endpoint needs the <code>notifications</code> scope. Re-authenticate with it if <code>gh auth status</code> lists a token without that scope, and check that the bar did not start with <code>-github=false</code>. A zero count dims the module but keeps it visible, which is normal. When GitHub returns a rate-limit response Obar backs off instead of retrying in a tight loop; wait for the reset shown by <code>gh api rate_limit</code> and reopen the card. Obar runs one <code>gh api</code> command at a time and never reads, passes or logs the token.</p>
 
     <h2 id="ai">AI usage module is hidden</h2>
-    <p>The module is a read-only client for <code>ai-usagebar usage --json</code>. If the binary is not on the <code>PATH</code> of the bar's process, the module shows <code>ai --</code> or is hidden and the card says the CLI is unavailable. No credentials are read by OBAR itself.</p>
-
+    <p>The module is a read-only client for <code>ai-usagebar usage --json</code>. If the binary is not on the <code>PATH</code> of the bar's process, the module shows <code>ai --</code> or is hidden and the card says the CLI is unavailable. Obar itself reads no credentials.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">command -v ai-usagebar
 ai-usagebar usage --json | head -c 400</code></pre>
     </div>
-
-    <p>If the command works in your shell but not in the bar, the autostart environment is the problem. A compositor launched from a display manager may not see a user-local <code>~/.local/bin</code>; use an absolute path or extend <code>PATH</code> in the session. The CLI needs its own provider credentials and network access, but OBAR does not read or forward them.</p>
-
-    <p>The CLI's 60-second cache and 300-second vendor poll floor set the refresh guardrails. Opening the card and pressing refresh cannot force a faster upstream read.</p>
+    <p>If the command works in your shell but not in the bar, the autostart environment is the problem. A compositor launched from a display manager may not see a user-local <code>~/.local/bin</code>; use an absolute path or extend <code>PATH</code> in the session. The CLI owns provider credentials and network access. Its 60-second cache and 300-second vendor poll floor set the refresh guardrails, so opening the card and pressing refresh cannot force a faster upstream read.</p>
 
     <h2 id="tray">Tray icons are missing or passive</h2>
-    <p>OBAR is a StatusNotifierItem host and watcher. If no watcher exists it acquires the name and acts as host; if another watcher exists it registers with that one and acts only as host. With neither role working, no icons appear and the rest of the bar is unchanged.</p>
-
+    <p>Obar is a StatusNotifierItem host and watcher. If no watcher exists it acquires the name and acts as host; if another watcher exists it registers with that one and acts only as host. With neither role working, no icons appear and the rest of the bar is unchanged.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">busctl --user list | grep -F StatusNotifierWatcher
 busctl --user list | grep -F StatusNotifierItem
 niri msg layers</code></pre>
     </div>
+    <p>Passive tray items are hidden by default; restart Obar with <code>-tray-show-passive</code> to show them. If two watchers fight over the name, stop the other one; Obar does not try to take a name that is already owned. A tray item that supplies only an SVG is rasterised in-process, so missing <code>rsvg-convert</code> is not the cause; a missing image still draws a dim placeholder rather than disappearing.</p>
 
-    <p>If an item is intentionally passive, it is hidden by default. Restart OBAR with <code>-tray-show-passive</code> to show those items. If two watchers fight over the name, stop the other one; OBAR does not try to take a name that is already owned. A tray item that supplies only an SVG is rasterised in-process, so missing <code>rsvg-convert</code> is not the cause; a missing image still draws a dim placeholder rather than disappearing.</p>
+    <h2 id="outputs">Output selection and opill limits</h2>
+    <p><code>obar</code> draws one bar on every connected output and its cards open on the output you click. <code>opill</code> renders on one selected output: set <code>island.output</code> in <code>opill/config.toml</code> to a connector name such as <code>eDP-1</code>, or pass <code>-output</code> for one run. An empty value follows the focused or primary output. Wallpaper changes still apply across all outputs. Restart <code>opill</code> after editing its config; it does not hot-reload. The media panel is the only enabled panel in this build, and the pill does not own <code>org.freedesktop.Notifications</code> yet. If <code>exclusive_zone = true</code> leaves too much space above windows, set it to <code>false</code>; windows can then extend beneath the floating pill.</p>
 
     <h2 id="reset">Reset the configuration</h2>
-    <p>Delete the config file and restart the bar. At startup OBAR creates a fresh commented <code>config.toml</code> with the default module columns and all supported settings. A running bar keeps its previous live state when the file is deleted until it restarts.</p>
-
+    <p>Delete the config file and restart the bar. At startup Obar creates a fresh commented <code>config.toml</code> with the default module columns and supported settings. A running bar keeps its live state when the file is deleted until it restarts.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">cfg="${XDG_CONFIG_HOME:-$HOME/.config}/obar"
@@ -207,16 +172,11 @@ rm "$cfg/config.toml"
 pkill -x obar
 obar &amp;</code></pre>
     </div>
+    <p>If a legacy <code>$cfg/layout.json</code> is still present, removing only <code>config.toml</code> re-imports that legacy file into the new <code>config.toml</code> on the next start, while keeping the legacy file intact. For factory defaults remove or move both files. To reset without restarting, save an empty <code>config.toml</code> or remove specific tables and keys: external edits reload automatically and defaults apply to the live bar. The next save fills absent defaults back into the file, so back it up first to keep changes.</p>
+    <p>If an external edit does not apply, check the TOML and the log line starting <code>obar: settings reload:</code>. Malformed TOML or an invalid known setting such as <code>border_radius = 20</code> is rejected and the previous live state is kept until the file is corrected; there is no <code>--reload</code> command. A <code>-position</code> flag also keeps overriding <code>bar.position</code> on screen for that session. The companion pill has its own file: delete <code>${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml</code> and restart <code>opill</code> to restore its defaults.</p>
 
-    <aside class="note"><strong>Legacy layout.json still exists?</strong> If <code>$cfg/layout.json</code> is present, removing only <code>config.toml</code> makes OBAR re-import that legacy file into the new <code>config.toml</code> on the next start (the legacy file is kept intact). For factory defaults, remove or move both files: <code>rm "$cfg/config.toml" "$cfg/layout.json"</code>.</aside>
-
-    <p>To reset without restarting, save an empty <code>config.toml</code> or remove specific tables or keys: external edits reload automatically and defaults apply to the live bar. The next OBAR save fills all absent defaults back into the file. Back up the file first if you want to keep your changes.</p>
-    <p>If an external edit does not apply, check the TOML and the log line starting <code>obar: settings reload:</code>. Malformed TOML or an invalid known setting such as <code>border_radius = 20</code> is rejected and the previous live state is kept until the file is corrected; there is no <code>--reload</code> command. A <code>-position</code> flag also keeps overriding <code>bar.position</code> on screen for that session.</p>
-    <p>The companion pill has its own file: delete <code>${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml</code> and restart <code>opill</code> to restore its defaults. <code>opill</code> does not hot-reload config edits in <code>v0.1.0</code>.</p>
-
-    <h2 id="diagnostics">Collecting a useful report</h2>
-    <p>If none of the above fits, these outputs make a bug report actionable without exposing notification contents or tokens:</p>
-
+    <h2 id="report">Reporting an issue</h2>
+    <p>If none of the above fits, collect these outputs for a bug report. They provide session context without exposing notification contents or tokens.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">obar -version
@@ -226,21 +186,20 @@ echo "$DBUS_SESSION_BUS_ADDRESS"
 echo "$NIRI_SOCKET"
 niri msg layers
 upower --version
-powerprofilesctl get 2>/dev/null
+powerprofilesctl get 2&gt;/dev/null
 fc-match Inter
 fc-match "CaskaydiaCove Nerd Font"</code></pre>
     </div>
-
-    <p>Include the compositor and version, whether the issue survives an opaque/translucent toggle, and which module is affected. Do not paste <code>gh</code> tokens, notification bodies or <code>~/.config/gh/hosts.yml</code>.</p>
+    <p>Include the compositor and version, whether the issue survives an opaque and dim toggle, and which module is affected. Do not paste <code>gh</code> tokens, notification bodies or <code>~/.config/gh/hosts.yml</code>. Open an issue at <a href="https://github.com/vyrx-dev/obar/issues">github.com/vyrx-dev/obar/issues <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>.</p>
 
     <nav class="pager" aria-label="Previous and next">
-      <a class="prev" href="battery-power.html">
+      <a class="prev" href="notifications-osd.html">
         <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
-        <span class="pager-title">Battery &amp; power management</span>
+        <span class="pager-title">Notifications &amp; OSD</span>
       </a>
-      <a class="next" href="extending.html">
+      <a class="next" href="contributing.html">
         <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
-        <span class="pager-title">Extending OBAR</span>
+        <span class="pager-title">Contributing</span>
       </a>
     </nav>
   </main>
@@ -248,16 +207,18 @@ fc-match "CaskaydiaCove Nerd Font"</code></pre>
   <aside class="toc" aria-label="On this page">
     <p class="toc-label">On this page</p>
     <nav>
-      <a href="#fonts">Fonts &amp; missing icons</a>
+      <a href="#missing-modules">Missing bar or module</a>
+      <a href="#fonts">Fonts and glyphs</a>
       <a href="#workspaces">Workspaces missing</a>
-      <a href="#notify-conflict">Notifications do not appear</a>
+      <a href="#notify-conflict">Notifications</a>
       <a href="#blur-halo">Blur halo</a>
       <a href="#charge-limit">Charge limit</a>
-      <a href="#github">GitHub empty</a>
-      <a href="#ai">AI module hidden</a>
+      <a href="#github">GitHub module</a>
+      <a href="#ai">AI usage module</a>
       <a href="#tray">Tray icons</a>
-      <a href="#reset">Reset the configuration</a>
-      <a href="#diagnostics">Collect a report</a>
+      <a href="#outputs">Outputs and opill</a>
+      <a href="#reset">Reset configuration</a>
+      <a href="#report">Reporting an issue</a>
     </nav>
   </aside>
 </div>

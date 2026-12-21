@@ -14,13 +14,19 @@ import (
 // The clock timer only wakes the bar at minute boundaries; the text itself is
 // sampled at paint time so a late wake always shows the current minute.
 func DrawClock(canvas *render.Canvas, faces *render.FaceSet, scale, rightLimit int32) (left, right int32) {
+	return DrawClockAt(canvas, faces, scale, rightLimit, time.Now())
+}
+
+// DrawClockAt is DrawClock with an explicit sampled time, letting deterministic
+// offscreen captures pin the rendered minute without changing runtime behavior.
+func DrawClockAt(canvas *render.Canvas, faces *render.FaceSet, scale, rightLimit int32, now time.Time) (left, right int32) {
 	if faces == nil {
 		return 0, 0
 	}
 	if rightLimit <= 0 || rightLimit > canvas.W {
 		rightLimit = canvas.W
 	}
-	text := time.Now().Format("15:04")
+	text := now.Format("15:04")
 	width := int32(faces.MeasureStringBold(text))
 	right = rightLimit - theme.ClockRightInset*scale
 	left = right - width

@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Configuration · OBAR</title>
-<meta name="description" content="Edit config.toml for obar and opill, preview bar and popup placement, move modules, and look up settings, defaults and legacy migration.">
+<title>Configuration · Obar</title>
+<meta name="description" content="Edit obar and opill config.toml files, arrange modules, configure gestures, overlay placement, translucency and the companion pill.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
-<script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+<script>(function(){document.documentElement.classList.add("js");try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -16,7 +16,7 @@
   <div class="topbar-inner">
     <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
     <div class="topbar-actions">
-      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to dark mode">
         <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
         <svg class="i moon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
       </button>
@@ -36,28 +36,18 @@
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg>
         </button>
       </div>
-      <nav class="side-nav" aria-label="Wiki">
+      <nav class="side-nav" aria-label="Documentation">
         <p class="side-label">Start</p>
         <a href="index.html"><span>Overview</span></a>
         <a href="installation.html"><span>Installation</span></a>
-        <p class="side-label">Customize</p>
-        <details class="config-nav" open>
-          <summary>Configuration</summary>
-          <a href="configuration.html" aria-current="page"><span>Settings</span></a>
-          <a href="configuration.html#layout-editor"><span>Arrange modules</span></a>
-          <a href="configuration.html#gestures"><span>Mouse shortcuts</span></a>
-          <a href="configuration.html#live-reload"><span>Reload and reset</span></a>
-          <a href="commands.html"><span>Command line</span></a>
-        </details>
+        <p class="side-label">Use</p>
+        <a href="configuration.html" aria-current="page"><span>Configuration</span></a>
         <a href="modules.html"><span>Modules</span></a>
-        <a href="blur.html"><span>Blur &amp; transparency</span></a>
+        <a href="commands.html"><span>Commands</span></a>
         <a href="notifications-osd.html"><span>Notifications &amp; OSD</span></a>
-        <a href="battery-power.html"><span>Battery &amp; power</span></a>
         <p class="side-label">Help</p>
         <a href="troubleshooting.html"><span>Troubleshooting</span></a>
-        <a href="index.html#planned"><span>Planned</span></a>
         <p class="side-label">Develop</p>
-        <a href="extending.html"><span>Extending OBAR</span></a>
         <a href="contributing.html"><span>Contributing</span></a>
       </nav>
     </div>
@@ -67,26 +57,39 @@
   <main class="content" id="main">
     <header class="page-head" id="file">
       <h1>Configuration</h1>
-      <p>Edit <code>~/.config/obar/config.toml</code> and save to apply changes live. If you set <code>XDG_CONFIG_HOME</code>, the file is in <code>$XDG_CONFIG_HOME/obar/</code>. A legacy <code>layout.json</code> in the same directory is imported automatically on first launch when <code>config.toml</code> is missing, and the old file is kept intact.</p>
-      <p>Right-click empty space on the bar to <a href="#layout-editor">move and hide modules</a> without editing the file. The companion pill uses a separate <a href="#opill-config"><code>opill/config.toml</code></a>.</p>
-      <nav class="quick-links" aria-label="Configuration shortcuts">
-        <a href="#reference">Settings</a><a href="#placement">Placement preview</a><a href="#module-rows">Modules</a><a href="#example">Default file</a><a href="#opill-config">Pill config</a><a href="commands.html">Command line</a>
-      </nav>
+      <p class="lead">Edit <code>${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml</code> and save to apply changes live. Right-click empty space on the bar to move and hide modules without editing the file. The companion pill uses a separate <a href="#opill-config"><code>opill/config.toml</code></a>.</p>
+      <p class="md-link"><a href="docs.md">View as Markdown</a></p>
     </header>
 
-    <h2 id="reference">Settings</h2>
-    <p id="view-settings">Edit keys in their named TOML table in <code>config.toml</code>. Remove a key to restore its default.</p>
+    <h2 id="reference">A working config</h2>
+    <p id="view-settings">TOML tables group settings by surface. Save the file and Obar applies the valid configuration immediately; remove a key to restore its default. A small working example:</p>
+    <div class="code">
+      <div class="code-head"><span>toml · config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-toml">[bar]
+position = "top"
+surface_opacity = "dim"
+border_radius = 14
+
+[modules]
+left = ["workspaces"]
+center = ["media"]
+right = ["bluetooth", "wifi", "volume", "battery", "clock"]
+
+[overlays]
+notify_position = "auto"
+osd_position = "top"</code></pre>
+    </div>
 
     <h3 id="theming">Bar, popups and overlays</h3>
     <div class="table-wrap view-settings">
       <table>
         <thead><tr><th>Key</th><th>Values</th><th>Default</th><th>Effect</th></tr></thead>
         <tbody>
-          <tr><td><code>bar.position</code></td><td><code>bottom</code> · <code>top</code></td><td><code>bottom</code></td><td>Drag the bar to either edge. The <code>-position</code> flag takes priority for this session.</td></tr>
-          <tr><td><code>bar.surface_opacity</code></td><td><code>opaque</code> · <code>dim</code></td><td><code>opaque</code></td><td>Double-click empty space to switch to 85% opacity. See <a href="blur.html">compositor blur</a>.</td></tr>
-          <tr><td><code>bar.border_radius</code></td><td>integer 0–16</td><td><code>0</code></td><td>Round popup corners in logical pixels. The bar stays square.</td></tr>
-          <tr><td><code>overlays.notify_position</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code></td><td>With <code>auto</code>, notifications appear opposite the bar.</td></tr>
-          <tr><td><code>overlays.osd_position</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code></td><td>Place the volume and brightness indicators independently of notifications.</td></tr>
+          <tr><td><code>bar.position</code></td><td><code>bottom</code>, <code>top</code></td><td><code>bottom</code></td><td>Screen edge for the bar. Drag the bar to either edge; the <code>-position</code> flag overrides this for one session.</td></tr>
+          <tr><td><code>bar.surface_opacity</code></td><td><code>opaque</code>, <code>dim</code></td><td><code>opaque</code></td><td>Dim lowers base surface alpha to 217/255 (about 0.85). Double-click empty space to toggle it. See <a href="#translucency">translucency</a>.</td></tr>
+          <tr><td><code>bar.border_radius</code></td><td>integer 0 to 16</td><td><code>0</code></td><td>Round menu card and OSD corners in logical pixels. The bar itself stays square.</td></tr>
+          <tr><td><code>overlays.notify_position</code></td><td><code>auto</code>, <code>top</code>, <code>bottom</code></td><td><code>auto</code></td><td>Notification strip edge. <code>auto</code> sits opposite the bar. See <a href="#placement">placement</a>.</td></tr>
+          <tr><td><code>overlays.osd_position</code></td><td><code>auto</code>, <code>top</code>, <code>bottom</code></td><td><code>auto</code></td><td>Brightness and volume capsule edge, independent of notifications.</td></tr>
         </tbody>
       </table>
     </div>
@@ -96,11 +99,11 @@
       <table>
         <thead><tr><th>Key</th><th>Values</th><th>Default</th><th>Effect</th></tr></thead>
         <tbody>
-          <tr><td><code>bar.workspace_style</code></td><td><code>numbers</code> · <code>pills</code></td><td><code>numbers</code></td><td>Middle-click the workspace row to switch styles. Requires Niri.</td></tr>
-          <tr><td><code>bar.tray_mode</code></td><td><code>normal</code> · <code>drawer</code></td><td><code>normal</code></td><td>Show all icons or reveal them when you hover over the arrow.</td></tr>
-          <tr><td><code>modules.left</code>, <code>modules.center</code>, <code>modules.right</code></td><td>arrays of module IDs</td><td><code>workspaces</code> · <code>media</code> · right chain</td><td>Enabled modules per column, ordered left to right. Omit an ID to disable that module.</td></tr>
-          <tr><td><code>modules.text</code></td><td>array of IDs</td><td><code>[]</code></td><td>Replace icons with labels. Use <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code> or <code>updates</code>.</td></tr>
-          <tr><td><code>modules.hidden</code></td><td>array of <code>section:id</code></td><td>omitted</td><td>Optional memory for a disabled module placed outside its default section, e.g. <code>"left:disk"</code>. Lines typically appear after editing in the layout editor.</td></tr>
+          <tr><td><code>bar.workspace_style</code></td><td><code>numbers</code>, <code>pills</code></td><td><code>numbers</code></td><td>Workspace row form. Middle-click the row to switch. Requires Niri.</td></tr>
+          <tr><td><code>bar.tray_mode</code></td><td><code>normal</code>, <code>drawer</code></td><td><code>normal</code></td><td>Show all tray icons, or keep them behind a hover drawer.</td></tr>
+          <tr><td><code>modules.left</code>, <code>modules.center</code>, <code>modules.right</code></td><td>arrays of module IDs</td><td>workspaces, media, full right chain</td><td>Enabled modules per column, ordered left to right. Omit an ID to disable that module.</td></tr>
+          <tr><td><code>modules.text</code></td><td>array of module IDs</td><td><code>[]</code></td><td>Draw text labels instead of icons. Supported IDs: <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code>, <code>updates</code>.</td></tr>
+          <tr><td><code>modules.hidden</code></td><td>array of <code>section:id</code></td><td>omitted</td><td>Optional memory for a hidden module placed outside its default section, such as <code>'left:disk'</code>.</td></tr>
         </tbody>
       </table>
     </div>
@@ -110,122 +113,272 @@
       <table>
         <thead><tr><th>Key</th><th>Values</th><th>Default</th><th>Effect</th></tr></thead>
         <tbody>
-          <tr><td><code>media.compact</code></td><td><code>false</code> · <code>true</code></td><td><code>false</code></td><td>Show just the headphones icon when enabled.</td></tr>
-          <tr><td><code>media.player</code></td><td>player ID</td><td><code>""</code></td><td>Choose a player in the media menu. An empty string restores automatic selection.</td></tr>
-          <tr><td><code>timer.progress</code></td><td><code>true</code> · <code>false</code></td><td><code>true</code></td><td>Set to <code>false</code> to hide the countdown line. The timer still alerts you.</td></tr>
-          <tr><td><code>disk.paths</code></td><td>0–6 paths</td><td><code>5 folders</code></td><td>Scan <code>~/Downloads</code>, <code>~/Desktop</code>, <code>~/Music</code>, <code>~/Pictures</code> and <code>~/Videos</code> by default. Use <code>[]</code> to skip the folder scan.</td></tr>
-          <tr><td><code>wallpaper.dir</code></td><td>directory path</td><td><code>~/Pictures/Wallpapers</code></td><td>Directory scanned by the wallpaper picker. Overridden per session by <code>-wallpaper-dir</code>.</td></tr>
+          <tr><td><code>media.player</code></td><td>player key or bus name</td><td><code>""</code></td><td>Preferred MPRIS player. Pick a player in the media menu; an empty value restores automatic selection.</td></tr>
+          <tr><td><code>media.compact</code></td><td><code>false</code>, <code>true</code></td><td><code>false</code></td><td>Show only the headphones icon instead of icon and title.</td></tr>
+          <tr><td><code>timer.progress</code></td><td><code>true</code>, <code>false</code></td><td><code>true</code></td><td>Set to <code>false</code> to hide the countdown line. Timer alarms still work.</td></tr>
+          <tr><td><code>disk.paths</code></td><td>0 to 6 paths</td><td><code>~/Downloads</code>, <code>~/Desktop</code>, <code>~/Music</code>, <code>~/Pictures</code>, <code>~/Videos</code></td><td>Folders scanned for the Disk card. Use <code>[]</code> to skip the folder scan.</td></tr>
+          <tr><td><code>wallpaper.dir</code></td><td>directory path</td><td><code>~/Pictures/Wallpapers</code></td><td>Directory scanned by the wallpaper picker. The <code>-wallpaper-dir</code> flag overrides it for one session.</td></tr>
         </tbody>
       </table>
     </div>
 
-    <h2 id="placement">Placement preview</h2>
-    <p>With both overlays set to <code>auto</code>, moving the bar also moves notifications and the volume indicator. Pin either overlay to keep it on one edge. If it shares the bar’s edge, OBAR leaves room for the bar.</p>
-    <div class="placement" hidden>
-      <div class="placement-fields">
-        <label>Bar<select name="position"><option>bottom</option><option>top</option></select></label>
-        <label>Notifications<select name="notify_position"><option>auto</option><option>top</option><option>bottom</option></select></label>
-        <label>Volume and brightness<select name="osd_position"><option>auto</option><option>top</option><option>bottom</option></select></label>
-      </div>
-      <div class="screen" aria-hidden="true">
-        <div class="strip"><span>1　2　3</span><span>10:24</span></div>
-        <div class="toast-sample"><svg class="i"><use href="assets/icons.svg#bell"/></svg><span>Notification</span></div>
-        <div class="level-sample">60%</div>
-      </div>
-    </div>
-    <p>Copy the matching tables into <code>config.toml</code>.</p>
-    <div class="code" id="placement-code">
-      <div class="code-head"><span>toml · config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-ini">[bar]
-position = "bottom"
+    <h2 id="layout-editor">Arrange modules in the bar</h2>
+    <p>Right-click empty bar space or run <code>obar --menu layout</code>. Drag a module within a column to reorder it, drag it across columns to move it, and uncheck it to hide it without losing its place. Obar saves each settled drop or toggle and preserves your comments and unrelated keys.</p>
 
-[overlays]
-notify_position = "auto"
-osd_position = "auto"</code></pre>
-    </div>
+    <figure class="pond pond-below" id="layout-figure">
+      <div class="pond-anchors" style="--shot-w: 492px">
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="Native layout editor capture, scroll horizontally if needed">
+          <img src="assets/screenshots/menu-layout.png" width="492" height="457" loading="lazy" decoding="async" alt="Native layout editor card with left, center and right columns of module rows.">
+        </div>
+        <dl class="pond-columns">
+          <div style="--x: 19.92%; --note-w: 140px; --note-shift: -50%"><dt>Left</dt><dd>Start of the bar. Workspaces sits here by default.</dd></div>
+          <div style="--x: 50%; --note-w: 140px; --note-shift: -50%"><dt>Center</dt><dd>Centered group. Media sits here by default.</dd></div>
+          <div style="--x: 80.08%; --note-w: 140px; --note-shift: -50%"><dt>Right</dt><dd>Right chain. Uncheck a row to hide it without losing its place.</dd></div>
+        </dl>
+      </div>
+      <figcaption>Native layout editor at 1:1 scale, border_radius = 14, with dim surfaces.</figcaption>
+    </figure>
 
-    <h2 id="layout-editor">Layout editor</h2>
-    <p>Right-click empty bar space or run <code>obar --menu layout</code>. Drag a module within a column to reorder it or across columns to move it. Uncheck a module to hide it without losing its place. OBAR saves each drop or toggle.</p>
-    <svg class="lane-sketch" viewBox="0 0 560 122" role="img" aria-label="Drag the clock from the right column to the center. The other modules keep their order.">
-      <g stroke="currentColor" fill="none" opacity=".6">
-        <path d="M7 8H553V46H7Z M187 8V46M373 8V46"/>
-        <path d="M7 77H553V115H7Z M187 77V115M373 77V115"/>
-      </g>
-      <g fill="currentColor" font-size="16">
-        <text x="24" y="33">1　2　3</text><text x="24" y="102">1　2　3</text>
-        <text x="396" y="33">wifi　vol</text><text x="450" y="102">wifi　vol</text>
-      </g>
-      <g fill="var(--accent-ink)" font-size="17" font-weight="600"><text x="486" y="33">10:24</text><text x="257" y="102">10:24</text></g>
-      <path d="M508 40C500 77 331 38 284 83M288 70L282 84L298 81" stroke="var(--accent-ink)" stroke-width="2.2" stroke-linecap="round" fill="none"/>
-    </svg>
     <h3 id="module-rows">Module columns</h3>
-    <p>To hide Disk by hand, remove <code>"disk"</code> from <code>modules.right</code>. OBAR remembers it as disabled in its default section. To remember a hidden module placed outside its default section, list it as <code>section:id</code> in optional <code>modules.hidden</code>.</p>
+    <p>To hide Disk by hand, remove <code>"disk"</code> from <code>modules.right</code>; Obar remembers it as disabled in its default section. To remember a hidden module placed outside its default section, list it as <code>section:id</code> in optional <code>modules.hidden</code>.</p>
     <div class="code">
       <div class="code-head"><span>toml · config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-ini">[modules]
+      <pre><code class="language-toml">[modules]
 left = ["workspaces"]
 center = ["media"]
 right = ["recording", "tray", "updates", "cpu", "memory", "ai", "github", "bluetooth", "wifi", "volume", "battery", "clock"]
 text = []
 hidden = ["left:disk"]</code></pre>
     </div>
-    <p>Use the module IDs from the <a href="modules.html#reference">module reference</a>. Each array is ordered left to right inside its column. A known ID missing from all three enabled arrays is disabled; unknown IDs are dropped, the first duplicate wins, and legacy <code>nix</code> migrates to <code>updates</code>. The layout editor rewrites these arrays in place and preserves your comments and unrelated keys.</p>
+    <p>Use the IDs from the <a href="modules.html#reference">module reference</a>. Each array is ordered left to right inside its column. At startup, a known ID missing from all three enabled arrays is disabled, unknown IDs are dropped, the first duplicate wins, and legacy <code>nix</code> migrates to <code>updates</code>. On live reload, an unknown module ID in <code>modules.left</code>, <code>modules.center</code> or <code>modules.right</code> rejects the edit and keeps the last working configuration.</p>
+
     <h3 id="gestures">Mouse shortcuts</h3>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Gesture</th><th>Action</th></tr></thead>
         <tbody>
-          <tr><td>Right-click empty bar</td><td>Toggle the three-lane layout editor.</td></tr>
-          <tr><td>Middle-click empty bar</td><td>Open the wallpaper picker carousel.</td></tr>
-          <tr><td>Left-click, hold and drag</td><td>Move the bar between the bottom and top edges. A settled drop saves <code>bar.position</code>.</td></tr>
-          <tr><td>Double-click empty bar</td><td>Toggle base surface opacity between <code>1.0</code> and <code>0.85</code>.</td></tr>
+          <tr><td>Right-click empty bar</td><td>Open or close the layout editor.</td></tr>
+          <tr><td>Middle-click empty bar</td><td>Open the wallpaper picker.</td></tr>
+          <tr><td>Hold and drag empty bar</td><td>Move the bar between the bottom and top edges. A settled drop saves <code>bar.position</code>.</td></tr>
+          <tr><td>Double-click empty bar</td><td>Toggle base surface opacity between opaque and dim.</td></tr>
           <tr><td>Middle-click an icon module</td><td>Switch that module between its glyph and its text label.</td></tr>
-          <tr><td>Middle-click media</td><td>Toggle between the headphones + title label and the headphones alone.</td></tr>
-          <tr><td>Middle-click tray</td><td>Toggle normal icon row and hover drawer.</td></tr>
-          <tr><td>Middle-click clock</td><td>Open the timer card. Right-click opens the Notification Center; DND lives there and in <code>obar --notify dnd</code>.</td></tr>
+          <tr><td>Middle-click media</td><td>Toggle between the headphones and title label and the headphones alone.</td></tr>
+          <tr><td>Middle-click tray</td><td>Toggle the normal icon row and the hover drawer.</td></tr>
+          <tr><td>Middle-click workspaces</td><td>Switch between numbered and pill styles.</td></tr>
+          <tr><td>Left-click an inactive workspace</td><td>Focus it. Scroll over the row to step through workspaces on that output.</td></tr>
+          <tr><td>Left-click the clock</td><td>Open the month calendar. Click the month or year title to return to today.</td></tr>
+          <tr><td>Middle-click the clock</td><td>Open the countdown timer card.</td></tr>
+          <tr><td>Right-click the clock</td><td>Open the Notification Center; Do Not Disturb lives in its bell.</td></tr>
+          <tr><td>Right-click media</td><td>Toggle play or pause.</td></tr>
+          <tr><td>Right-click volume; scroll on it</td><td>Toggle mute; scroll to step the output level and raise the OSD.</td></tr>
         </tbody>
       </table>
     </div>
 
-    <h2 id="live-reload">Reload, reset and migration</h2>
-    <p>OBAR creates <code>config.toml</code> on first launch. A save applies immediately through a directory watch, and interactive changes use a surgical TOML patch that keeps your comments, blank lines, formatting and unknown keys. OBAR fills in missing defaults when it starts or next writes the file.</p>
-    <p>If <code>config.toml</code> does not exist yet and a legacy <code>~/.config/obar/layout.json</code> is present, OBAR imports the legacy values into a fresh <code>config.toml</code> and leaves <code>layout.json</code> intact. Once <code>config.toml</code> exists, it is the only file OBAR reads and writes.</p>
-    <aside class="note"><strong>Changes missing?</strong> Invalid TOML or an invalid known setting such as <code>border_radius = 20</code> (outside <code>0..16</code>) stops the whole edit from loading. OBAR keeps your last working configuration. Check the log for <code>obar: settings reload:</code>, fix the value and save again.</aside>
-    <p>To reset without deleting the file, save an empty <code>config.toml</code> or remove individual tables or keys; defaults apply on reload and the next save writes them back. Back up the file first if you want to keep your changes. If a legacy <code>layout.json</code> is still on disk, deleting only <code>config.toml</code> re-imports that legacy file on the next start, so remove or update it too if you want factory defaults.</p>
-
-    <h2 id="opill-config">Companion pill config</h2>
-    <p><code>opill</code> seeds <code>${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml</code> on first run. Edit the file and restart <code>opill</code> to apply changes; unlike <code>obar</code>, <code>opill</code> does not hot-reload its config in <code>v0.1.0</code>. The <code>-config</code>, <code>-opacity</code> and <code>-output</code> flags override the file for that run.</p>
+    <h2 id="placement">Where overlays appear</h2>
+    <figure class="diagram" id="placement-diagram">
+      <div class="diagram-wide">
+        <svg viewBox="0 0 720 214" role="img" aria-labelledby="placement-title placement-desc">
+          <title id="placement-title">Where automatic notifications and the OSD appear</title>
+          <desc id="placement-desc">A monitor with a top bar places automatic notifications and the OSD near the bottom. A monitor with a bottom bar places them near the top.</desc>
+          <g class="sketch">
+            <path d="M40 42 C80 41.6 190 42.4 238 42 C239.5 42 240 43 240 44.5 L239.6 168.5 C239.6 169.8 238.8 170.5 237.5 170.5 L41.5 170 C40.2 170 40 169.2 40 168 L40.4 44 C40.4 42.8 41 42 42 42"/>
+            <path d="M420 42 C470 41.7 570 42.2 618 42 C619.4 42 620 43 620 44.3 L619.7 168.6 C619.7 169.7 618.9 170.4 617.6 170.4 L421.4 170 C420.3 170 420 169.2 420 168 L420.3 44 C420.3 42.8 420.9 42 421.7 42"/>
+            <path d="M126 170 L126 182 M98 184 L154 184 M506 170 L506 182 M478 184 L534 184" class="soft"/>
+          </g>
+          <g class="sage-stroke">
+            <path d="M44 46.5 C90 46.8 190 46.2 236 46.5" class="thick"/>
+            <path d="M424 165.5 C470 165.3 570 165.7 616 165.5" class="thick"/>
+          </g>
+          <g class="overlay-shape">
+            <rect x="150" y="122" width="70" height="16" rx="3"/>
+            <rect x="84" y="143" width="70" height="10" rx="5"/>
+            <path d="M93 148 L145 148" class="sage-stroke"/>
+            <rect x="500" y="52" width="70" height="16" rx="3"/>
+            <rect x="466" y="73" width="70" height="10" rx="5"/>
+            <path d="M475 78 L527 78" class="sage-stroke"/>
+          </g>
+          <text class="diagram-label" x="140" y="24" text-anchor="middle">Top bar</text>
+          <text class="diagram-label" x="520" y="24" text-anchor="middle">Bottom bar</text>
+          <text class="diagram-label" x="140" y="206" text-anchor="middle">Auto overlays at the bottom</text>
+          <text class="diagram-label" x="520" y="206" text-anchor="middle">Auto overlays at the top</text>
+        </svg>
+      </div>
+      <div class="diagram-narrow">
+        <svg viewBox="0 0 280 400" role="img" aria-labelledby="placement-narrow-title placement-narrow-desc">
+          <title id="placement-narrow-title">Where automatic notifications and the OSD appear</title>
+          <desc id="placement-narrow-desc">Stacked diagrams: a top bar puts automatic overlays at the bottom; a bottom bar puts them at the top.</desc>
+          <g class="sketch">
+            <path d="M38 28 C90 27.6 190 28.4 242 28 C243.4 28 244 29 244 30.3 L243.6 136.5 C243.6 137.7 242.8 138.4 241.5 138.4 L39.5 138 C38.2 138 38 137.2 38 136 L38.3 30 C38.3 28.8 39 28 39.7 28"/>
+            <path d="M38 228 C90 227.7 190 228.3 242 228 C243.4 228 244 229 244 230.3 L243.6 336.5 C243.6 337.7 242.8 338.4 241.5 338.4 L39.5 338 C38.2 338 38 337.2 38 336 L38.3 230 C38.3 228.8 39 228 39.7 228"/>
+          </g>
+          <g class="sage-stroke">
+            <path d="M42 32.5 C90 32.8 190 32.2 240 32.5" class="thick"/>
+            <path d="M42 333.5 C90 333.3 190 333.7 240 333.5" class="thick"/>
+          </g>
+          <g class="overlay-shape">
+            <rect x="152" y="92" width="66" height="15" rx="3"/>
+            <rect x="88" y="112" width="66" height="10" rx="5"/>
+            <path d="M97 117 L147 117" class="sage-stroke"/>
+            <rect x="152" y="240" width="66" height="15" rx="3"/>
+            <rect x="88" y="260" width="66" height="10" rx="5"/>
+            <path d="M97 265 L147 265" class="sage-stroke"/>
+          </g>
+          <text class="diagram-label" x="140" y="16" text-anchor="middle">Top bar</text>
+          <text class="diagram-label" x="140" y="160" text-anchor="middle">Auto overlays at the bottom</text>
+          <text class="diagram-label" x="140" y="216" text-anchor="middle">Bottom bar</text>
+          <text class="diagram-label" x="140" y="360" text-anchor="middle">Auto overlays at the top</text>
+        </svg>
+      </div>
+      <p class="diagram-alternative">Left, or top in the narrow diagram: a top bar puts automatic overlays at the bottom. Right, or bottom when narrow: a bottom bar puts automatic overlays at the top.</p>
+      <figcaption>How <code>notify_position = "auto"</code> and <code>osd_position = "auto"</code> resolve against each bar edge.</figcaption>
+    </figure>
     <div class="code">
-      <div class="code-head"><span>toml · opill/config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-ini"># opill configuration
-# Edit values below and restart opill to apply changes.
+      <div class="code-head"><span>toml · config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-toml">[bar]
+position = "top"
 
-[island]
-# Surface transparency: "opaque" or "dim" (compositor blur where supported)
-surface_opacity = "opaque"
-# Reserve top screen space via Wayland layer-shell exclusive zone so windows
-# never extend underneath the floating pill (true or false)
-exclusive_zone = true
-# Target output connector name, e.g. "eDP-1" (empty = focused/primary output)
-output = ""
-
-[media]
-# Preferred MPRIS player key or bus name (empty = automatic)
-player = ""
-
-[wallpaper]
-# Directory scanned by the wallpaper picker (empty = XDG Pictures/Wallpapers)
-dir = ""</code></pre>
+[overlays]
+notify_position = "top"
+osd_position = "auto"</code></pre>
     </div>
-    <p>In <code>v0.1.0</code>, the pill renders on one selected output while wallpaper changes still apply to all named outputs, and <code>opill</code> does not include a built-in <code>org.freedesktop.Notifications</code> daemon yet (run <code>obar</code> or a standalone daemon if you need notifications). See <a href="https://github.com/vyrx-dev/obar/blob/main/OPILL_TODO.md">OPILL_TODO.md <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> for the companion roadmap and current limitations.</p>
+    <p>A pinned overlay that shares the bar's edge clears the bar height and margin with the native gap. The bar's exclusive zone and its external margin stay independent: the zone reserves the bar height, while <code>-margin</code> moves the bar inward from the edge.</p>
+
+    <h2 id="translucency">What gets blurred</h2>
+    <figure class="diagram" id="translucency-diagram">
+      <div class="diagram-wide">
+        <svg viewBox="0 0 720 230" role="img" aria-labelledby="blur-title blur-desc">
+          <title id="blur-title">What gets blurred in translucent mode</title>
+          <desc id="blur-desc">Three flat layers with a slight horizontal offset: wallpaper, a rounded compositor blur region, and a crisp native foreground whose text stays sharp.</desc>
+          <g class="sketch">
+            <path d="M24 54 C80 53.6 180 54.4 236 54 C237.4 54 238 55 238 56.3 L237.6 176.5 C237.6 177.7 236.8 178.4 235.5 178.4 L25.5 178 C24.2 178 24 177.2 24 176 L24.3 56 C24.3 54.8 25 54 25.7 54"/>
+            <path d="M34 146 C72 124 100 128 128 112 C152 98 176 90 228 84" class="soft"/>
+            <path d="M34 162 C84 144 132 148 176 132 C198 124 218 124 228 120" class="soft"/>
+            <circle cx="84" cy="86" r="14"/>
+          </g>
+          <g class="blur-region">
+            <path d="M218 44 C278 43.5 388 44.5 438 44 C440.2 44 441 45 441 47.3 L440.6 160.5 C440.6 162.3 439.6 163.3 437.8 163.3 L220.2 163 C218.4 163 218 162 218 160 L218.4 46.5 C218.4 44.8 219.2 44 220.4 44"/>
+          </g>
+          <path class="sketch sage-stroke" d="M322 30 C318 36 315 42 313 50"/>
+          <path class="sage-stroke" d="M307 45 L313 51 L319 44" fill="none"/>
+          <text class="diagram-label" x="326" y="26">Compositor blur region</text>
+          <g class="sketch">
+            <path d="M424 34 C502 33.5 620 34.4 650 34 C651.6 34 652 35 652 36.4 L651.6 162.5 C651.6 163.8 650.7 164.4 649.5 164.4 L425.5 164 C424.2 164 424 163.2 424 162 L424.3 36 C424.3 34.8 425 34 425.8 34"/>
+          </g>
+          <g class="foreground-mark">
+            <path d="M440 50 C470 49.7 592 50.3 636 50 C637 50 638 51 638 52 L637.7 72 C637.7 73 636.8 73.4 636 73.4 L440.3 73 C439.3 73 439 72.3 439 71 L439.3 52 C439.3 51 439.8 50 440.5 50" />
+            <circle cx="459" cy="61.5" r="3.4"/>
+            <path d="M477 61.5 L498 61.5"/>
+            <path d="M610 61.5 L626 61.5"/>
+          </g>
+          <text class="diagram-label" x="538" y="126" text-anchor="middle">Text stays sharp.</text>
+          <text class="diagram-label" x="130" y="202" text-anchor="middle">Wallpaper</text>
+          <text class="diagram-label" x="330" y="202" text-anchor="middle">Blur region</text>
+          <text class="diagram-label" x="538" y="202" text-anchor="middle">Native foreground</text>
+        </svg>
+      </div>
+      <div class="diagram-narrow">
+        <svg viewBox="0 0 280 440" role="img" aria-labelledby="blur-narrow-title blur-narrow-desc">
+          <title id="blur-narrow-title">What gets blurred in translucent mode</title>
+          <desc id="blur-narrow-desc">Three flat layers stacked vertically: wallpaper, a rounded compositor blur region, and a crisp native foreground whose text stays sharp.</desc>
+          <g class="sketch">
+            <path d="M20 32 C66 31.7 150 32.3 194 32 C195.2 32 196 33 196 34.2 L195.6 122.5 C195.6 123.5 194.8 124.2 193.6 124.2 L21.4 124 C20.2 124 20 123.2 20 122 L20.3 34 C20.3 33 20.8 32 21.5 32"/>
+            <path d="M30 104 C62 88 84 92 108 82 C130 72 154 68 190 66" class="soft"/>
+            <circle cx="68" cy="54" r="10"/>
+          </g>
+          <g class="blur-region">
+            <path d="M36 154 C94 153.6 188 154.4 232 154 C234 154 235 155 235 156.8 L234.6 242.5 C234.6 244 233.6 245 232 245 L38 244.8 C36.4 244.8 36 244 36 242.4 L36.4 156.5 C36.4 155 37 154 38 154"/>
+          </g>
+          <path class="sketch sage-stroke" d="M134 142 C134 146 132 149 129 152"/>
+          <path class="sage-stroke" d="M123 148 L129 154 L136 149" fill="none"/>
+          <text class="diagram-label" x="140" y="136" text-anchor="middle">Compositor blur region</text>
+          <g class="sketch">
+            <path d="M54 276 C116 275.6 198 276.4 242 276 C243.5 276 244 277 244 278.4 L243.6 366.5 C243.6 367.8 242.7 368.5 241.5 368.5 L55.5 368 C54.2 368 54 367.2 54 366 L54.3 278 C54.3 276.8 55 276 55.8 276"/>
+          </g>
+          <g class="foreground-mark">
+            <path d="M70 294 C100 293.7 218 294.3 228 294 C229 294 230 295 230 296 L229.7 316 C229.7 317 228.8 317.4 228 317.4 L70.3 317 C69.3 317 69 316.3 69 315 L69.3 296 C69.3 295 69.8 294 70.5 294"/>
+            <circle cx="89" cy="305.5" r="3.2"/>
+            <path d="M107 305.5 L128 305.5"/>
+            <path d="M206 305.5 L218 305.5"/>
+          </g>
+          <text class="diagram-label" x="150" y="350" text-anchor="middle">Text stays sharp.</text>
+          <text class="diagram-label" x="140" y="398" text-anchor="middle">Wallpaper, blur, foreground</text>
+        </svg>
+      </div>
+      <p class="diagram-alternative">The compositor blurs the wallpaper inside a rounded region behind the bar and cards. Obar draws its native foreground afterwards, so text, icons and strokes stay sharp.</p>
+      <figcaption>Why lowering a whole window with compositor opacity softens text, while Obar lowers only the base surface.</figcaption>
+    </figure>
+    <p id="dim-mode">Double-click empty bar space, or set the dim surface level directly:</p>
+    <div class="code">
+      <div class="code-head"><span>toml · config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-toml">[bar]
+surface_opacity = "dim"</code></pre>
+    </div>
+    <p>Dim mode lowers only the base fill of the bar, menu cards, the OSD capsule and notification toasts to 217/255. Text, icons, borders, dividers and inner panels stay opaque. Obar binds <code>ext_background_effect_v1</code> when the compositor advertises it and submits per-shape blur regions derived from the same geometry it paints, including inward rounding so HiDPI edges and animations never leak into transparent corners. In opaque mode it submits an explicit empty region, never a null region, so a compositor with no opacity effect pays nothing and draws no corner halo. Compositors without layer blur still render the 217/255 translucent surface without the backdrop blur; only the blur behind it depends on compositor support.</p>
+    <h3 id="namespaces">Layer namespaces</h3>
+    <p>Blur only the four visible surfaces. Never blur the full-screen click catcher or the drag preview; a broad expression such as <code>^obar</code> matches both.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Namespace</th><th>Role</th><th>Blur?</th></tr></thead>
+        <tbody>
+          <tr><td><code>obar</code></td><td>Bar strip on the top layer.</td><td>Yes</td></tr>
+          <tr><td><code>obar-menu</code></td><td>Popup cards, prompts and pickers.</td><td>Yes</td></tr>
+          <tr><td><code>obar-osd</code></td><td>Brightness and volume capsule.</td><td>Yes</td></tr>
+          <tr><td><code>obar-notify</code></td><td>Notification strip, one rounded region per toast.</td><td>Yes</td></tr>
+          <tr><td><code>obar-menu-catcher</code></td><td>Transparent full-screen outside-click catcher.</td><td>Never</td></tr>
+          <tr><td><code>obar-drag-preview</code></td><td>Temporary drag ghost strip.</td><td>Never</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3 id="niri">Niri</h3>
+    <p>Verified against Niri 26.04 and later. Match each full namespace exactly and enable background blur with <code>xray</code>.</p>
+    <div class="code">
+      <div class="code-head"><span>kdl · ~/.config/niri/config.kdl</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-kdl">layer-rule {
+    match namespace="^obar$"
+    match namespace="^obar-menu$"
+    match namespace="^obar-osd$"
+    match namespace="^obar-notify$"
+    background-effect {
+        blur true
+        xray true
+    }
+}</code></pre>
+    </div>
+    <h3 id="hyprland">Hyprland</h3>
+    <p>Documented for compositors with layer blur rules. The snippet is not locally tested by the project; adjust it to your Hyprland version if the syntax has moved.</p>
+    <div class="code">
+      <div class="code-head"><span>ini · hyprland.conf</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-ini">layerrule = blur, ^obar$
+layerrule = xray 1, ^obar$
+layerrule = ignorealpha 0.1, ^obar$
+
+layerrule = blur, ^obar-menu$
+layerrule = xray 1, ^obar-menu$
+layerrule = ignorealpha 0.1, ^obar-menu$
+
+layerrule = blur, ^obar-osd$
+layerrule = xray 1, ^obar-osd$
+layerrule = ignorealpha 0.1, ^obar-osd$
+
+layerrule = blur, ^obar-notify$
+layerrule = xray 1, ^obar-notify$
+layerrule = ignorealpha 0.1, ^obar-notify$</code></pre>
+    </div>
+    <p>Do not set compositor <code>opacity</code> on the layer: it fades text and icons along with the background and ignores Obar's per-shape regions. Use <code>bar.surface_opacity</code> or the double-click gesture and let the compositor blur the background behind the surface. While opaque, Obar submits an empty blur region, so a remaining halo means a catch-all compositor rule is blurring the surface anyway.</p>
+
+    <h2 id="live-reload">Reload, reset and migration</h2>
+    <p>Obar creates <code>config.toml</code> on first launch. A directory watch applies external saves immediately, and interactive changes use a surgical TOML patch that keeps comments, blank lines, formatting and unknown keys. Obar fills missing defaults on startup or the next save.</p>
+    <p>If <code>config.toml</code> is missing and a legacy <code>layout.json</code> exists in the same directory, Obar imports the legacy values into a fresh <code>config.toml</code> and leaves <code>layout.json</code> intact. Once <code>config.toml</code> exists, it is the only settings file Obar reads and writes.</p>
+    <p>Invalid TOML, or an invalid known setting such as <code>border_radius = 20</code> outside <code>0..16</code>, stops the whole edit from loading and Obar keeps the last working configuration. Check the log for <code>obar: settings reload:</code>, fix the value and save again. To reset without restarting, save an empty file or remove tables and keys; defaults apply on reload. Back up the file first. If a legacy <code>layout.json</code> is still present, deleting only <code>config.toml</code> re-imports it on the next start, so remove or update it too for factory defaults.</p>
 
     <h3 id="example">Default config.toml</h3>
-    <p id="top-level">The generated <code>obar</code> file contains commented sections for every supported setting and the default module columns. TOML supports <code>#</code> comments, and OBAR preserves them across layout edits. The <code>wallpaper.dir</code> value below shows a typical home layout; OBAR resolves your XDG Pictures directory on first run.</p>
+    <p id="top-level">The generated file contains commented sections for every supported setting and the default module columns. TOML supports <code>#</code> comments, and Obar preserves them across layout edits. The <code>wallpaper.dir</code> value below shows a typical home layout; Obar resolves your XDG Pictures directory on first run.</p>
     <details class="defaults">
       <summary>Complete default file</summary>
       <div class="code">
-      <div class="code-head"><span>toml · config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-ini"># obar configuration
+        <div class="code-head"><span>toml · config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+        <pre><code class="language-toml"># obar configuration
 # Edit values below; obar hot-reloads changes automatically.
 
 [bar]
@@ -258,7 +411,7 @@ text = []
 [media]
 # Preferred MPRIS player key or bus name (empty = automatic)
 player = ""
-# Compact title-only media label (true or false)
+# Show only the headphones icon (true or false)
 compact = false
 
 [timer]
@@ -272,19 +425,69 @@ paths = ["~/Downloads", "~/Desktop", "~/Music", "~/Pictures", "~/Videos"]
 [wallpaper]
 # Directory scanned by the wallpaper picker (default: XDG Pictures/Wallpapers)
 dir = "~/Pictures/Wallpapers"</code></pre>
-    </div>
+      </div>
     </details>
 
-    <p>See <a id="flags" href="commands.html#flags">startup options</a> or <a id="ipc" href="commands.html#ipc">commands for a running bar</a>.</p>
+    <h2 id="opill-config">Companion pill config</h2>
+    <p><code>opill</code> seeds <code>${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml</code> on first run. Edit the file and restart <code>opill</code> to apply changes; it does not hot-reload its config in this build. The <code>-config</code>, <code>-opacity</code> and <code>-output</code> flags override the file for that run. A working example:</p>
+    <div class="code">
+      <div class="code-head"><span>toml · opill/config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-toml">[island]
+surface_opacity = "dim"
+exclusive_zone = true
+output = "eDP-1"
+recording_indicator = true
+
+[media]
+player = ""
+
+[wallpaper]
+dir = ""</code></pre>
+    </div>
+
+    <div class="pill-figures">
+      <figure class="shot">
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="Native compact playing media pill capture, scroll horizontally if needed">
+          <img src="assets/screenshots/pill-media.png" width="288" height="50" loading="lazy" decoding="async" alt="Compact floating pill showing headphones and the title Night Drive on a softly blurred alpine dusk wallpaper.">
+        </div>
+        <figcaption>Native compact playing media pill at 1:1 scale.</figcaption>
+      </figure>
+      <figure class="shot">
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="Native expanded media controls capture, scroll horizontally if needed">
+          <img src="assets/screenshots/pill-expanded.png" width="376" height="134" loading="lazy" decoding="async" alt="Expanded floating island showing the clock 10:24, Night Drive by Violet Arc, and previous, pause and next controls on a softly blurred wallpaper.">
+        </div>
+        <figcaption>Native expanded media controls at 1:1 scale.</figcaption>
+      </figure>
+    </div>
+
+    <p>The expanded media panel is the only enabled panel in this build. <code>exclusive_zone = true</code> reserves 34 px at the top (6 px top margin plus the 28 px compact pill) so tiled windows never sit under the pill. With <code>exclusive_zone = false</code>, windows may extend beneath the floating pill. Set <code>island.output</code> to a connector name such as <code>eDP-1</code>; an empty value targets the focused or primary output. <code>recording_indicator</code> shows a red dot while a supported recorder runs, and clicking the dot sends the native stop action or runs <code>OBAR_RECORD_CMD</code>. Wallpaper changes apply across all outputs, while the pill renders on one selected output, and <code>opill</code> does not include a built-in <code>org.freedesktop.Notifications</code> daemon yet.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Pill gesture</th><th>Action</th></tr></thead>
+        <tbody>
+          <tr><td>Left-click the compact pill</td><td>Open the expanded media controls.</td></tr>
+          <tr><td>Left-click the expanded pill or outside it</td><td>Collapse back to the compact pill.</td></tr>
+          <tr><td>Left-click previous, play or pause, next</td><td>Send the transport command to the selected MPRIS player.</td></tr>
+          <tr><td>Scroll on the compact pill</td><td>Step to the previous or next workspace through Niri.</td></tr>
+          <tr><td>Scroll in the expanded media controls</td><td>Step the volume level.</td></tr>
+          <tr><td>Scroll while a volume OSD is visible</td><td>Step the volume level. The brightness OSD is display-only in this build; scrolling it does not step a level.</td></tr>
+          <tr><td>Left-click the recording dot</td><td>Stop the active recording through the native stop path or <code>OBAR_RECORD_CMD</code>.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Commands for the pill live in <a href="commands.html#opill">Commands</a>. See <a href="https://github.com/vyrx-dev/obar/blob/main/OPILL_TODO.md">OPILL_TODO.md <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> for the companion roadmap and current limitations.</p>
+
+    <p>See <a id="flags" href="commands.html#flags">startup options</a> or <a id="ipc" href="commands.html#ipc">commands for a running shell</a>.</p>
 
     <nav class="pager" aria-label="Previous and next">
       <a class="prev" href="installation.html">
         <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
-        <span class="pager-title">Installation &amp; getting started</span>
+        <span class="pager-title">Installation</span>
       </a>
-      <a class="next" href="commands.html">
+      <a class="next" href="modules.html">
         <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
-        <span class="pager-title">Command line</span>
+        <span class="pager-title">Modules</span>
       </a>
     </nav>
   </main>
@@ -292,17 +495,21 @@ dir = "~/Pictures/Wallpapers"</code></pre>
   <aside class="toc" aria-label="On this page">
     <p class="toc-label">On this page</p>
     <nav>
-      <a href="#reference">Settings</a>
+      <a href="#reference">A working config</a>
       <a class="sub" href="#theming">Bar, popups and overlays</a>
-      <a class="sub" href="#module-settings">Workspaces, tray, modules and labels</a>
-      <a class="sub" href="#media-settings">Media, timer, storage and wallpapers</a>
-      <a href="#placement">Placement preview</a>
+      <a class="sub" href="#module-settings">Workspaces and modules</a>
+      <a class="sub" href="#media-settings">Media and storage</a>
       <a href="#layout-editor">Layout editor</a>
       <a class="sub" href="#module-rows">Module columns</a>
       <a class="sub" href="#gestures">Mouse shortcuts</a>
-      <a href="#live-reload">Reload, reset and migration</a>
-      <a href="#opill-config">Companion pill config</a>
+      <a href="#placement">Overlay placement</a>
+      <a href="#translucency">Translucency</a>
+      <a class="sub" href="#namespaces">Layer namespaces</a>
+      <a class="sub" href="#niri">Niri</a>
+      <a class="sub" href="#hyprland">Hyprland</a>
+      <a href="#live-reload">Reload and migration</a>
       <a class="sub" href="#example">Default config.toml</a>
+      <a href="#opill-config">Companion pill</a>
     </nav>
   </aside>
 </div>
