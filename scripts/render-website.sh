@@ -25,43 +25,75 @@ trap cleanup EXIT
 mkdir -p "$tmp/config" "$tmp/cache" "$tmp/data" "$tmp/run" "$tmp/tmp" "$tmp/fontcache"
 chmod 700 "$tmp/run"
 
-# Resolve the pinned Nix font files in the ambient development shell, then
-# restrict fontconfig to their directories so captures cannot pick up user or
-# host fonts. Re-verify the strict configuration before any capture starts.
-inter_regular="$(fc-match -f '%{file}' 'Inter:weight=regular')"
-inter_semibold="$(fc-match -f '%{file}' 'Inter:weight=semibold')"
-nerd_semibold="$(fc-match -f '%{file}' 'CaskaydiaCove Nerd Font:weight=semibold')"
-for font_file in "$inter_regular" "$inter_semibold" "$nerd_semibold"; do
-  case "$font_file" in
+# Resolve the exact pinned Nix font derivations before invoking fontconfig,
+# then restrict fontconfig to their directories so captures cannot pick up
+# user or host fonts. The development shell exports the pinned directories;
+# direct runs resolve them from this flake's locked nixpkgs instead.
+inter_font_dir="${OBAR_INTER_FONT_DIR:-}"
+nerd_font_dir="${OBAR_NERD_FONT_DIR:-}"
+if [ -z "$inter_font_dir" ]; then
+  inter_font_dir="$(nix build --no-link --print-out-paths --no-write-lock-file "$repo_root#inter")/share/fonts"
+fi
+if [ -z "$nerd_font_dir" ]; then
+  nerd_font_dir="$(nix build --no-link --print-out-paths --no-write-lock-file "$repo_root#caskaydia-cove")/share/fonts"
+fi
+
+validate_font_dir() {
+  local label="$1" dir="$2"
+  case "$dir" in
     /nix/store/*) ;;
     *)
-      echo "render-website: font did not resolve to a pinned Nix store file: $font_file" >&2
+      echo "render-website: $label font directory is not a Nix store path: ${dir:-<unset>}" >&2
       exit 1
       ;;
   esac
-  if [ ! -f "$font_file" ]; then
-    echo "render-website: resolved font file is missing: $font_file" >&2
+  if [ ! -d "$dir" ]; then
+    echo "render-website: $label font directory is missing: $dir" >&2
     exit 1
   fi
-done
-inter_dir="$(dirname "$inter_regular")"
-nerd_dir="$(dirname "$nerd_semibold")"
+}
+validate_font_dir Inter "$inter_font_dir"
+validate_font_dir "CaskaydiaCove Nerd Font" "$nerd_font_dir"
+
 cat > "$tmp/fonts.conf" <<EOF
 <?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
 <fontconfig>
-  <dir>${inter_dir}</dir>
-  <dir>${nerd_dir}</dir>
+  <dir>${inter_font_dir}</dir>
+  <dir>${nerd_font_dir}</dir>
   <cachedir>${tmp}/fontcache</cachedir>
 </fontconfig>
 EOF
 export FONTCONFIG_FILE="$tmp/fonts.conf"
-if [ "$(fc-match -f '%{file}' 'Inter:weight=regular')" != "$inter_regular" ] ||
-   [ "$(fc-match -f '%{file}' 'Inter:weight=semibold')" != "$inter_semibold" ] ||
-   [ "$(fc-match -f '%{file}' 'CaskaydiaCove Nerd Font:weight=semibold')" != "$nerd_semibold" ]; then
-  echo "render-website: strict fontconfig did not resolve the pinned Inter and Nerd Font files" >&2
-  exit 1
-fi
+
+verify_font_file() {
+  local label="$1" font_file="$2" expected_dir="$3"
+  case "$font_file" in
+    /nix/store/*) ;;
+    *)
+      echo "render-website: $label did not resolve to a pinned Nix store file: $font_file" >&2
+      exit 1
+      ;;
+  esac
+  if [ ! -f "$font_file" ]; then
+    echo "render-website: resolved $label font file is missing: $font_file" >&2
+    exit 1
+  fi
+  case "$font_file" in
+    "$expected_dir"/*) ;;
+    *)
+      echo "render-website: $label resolved outside $expected_dir: $font_file" >&2
+      exit 1
+      ;;
+  esac
+}
+
+inter_regular="$(fc-match -f '%{file}' 'Inter:weight=regular')"
+inter_semibold="$(fc-match -f '%{file}' 'Inter:weight=semibold')"
+nerd_semibold="$(fc-match -f '%{file}' 'CaskaydiaCove Nerd Font:weight=semibold')"
+verify_font_file "Inter regular" "$inter_regular" "$inter_font_dir"
+verify_font_file "Inter semibold" "$inter_semibold" "$inter_font_dir"
+verify_font_file "CaskaydiaCove Nerd Font semibold" "$nerd_semibold" "$nerd_font_dir"
 
 # Keep the Go toolchain's shared module and build caches while isolating the
 # capture process from user configuration, cached data and runtime state.

@@ -991,7 +991,7 @@ figcaption {
   margin: 0;
 }
 
-@container pond (max-width: 700px) {
+@container pond (max-width: 711px) {
   .pond-stage {
     display: block;
   }
@@ -1716,7 +1716,7 @@ figcaption {
   }
 }
 
-@container pond (max-width: 700px) {
+@container pond (max-width: 711px) {
   .bar-wide {
     display: none;
   }

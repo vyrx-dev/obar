@@ -158,7 +158,7 @@ Overview Ko-fi line and the `FUNDING` array aligned with `.github/FUNDING.yml`.
 `<figcaption>` and `<dl>`. Leaders are straight 1 px dashed rules (3 px dash and
 3 px gap, minimum 40 px) in CSS; no SVG elbow leaders. Coordinates come from
 measured native geometry and manifest anchors. Maximum three callouts per menu;
-the five-state OSD uses one aligned label per row. Below a 700 px figure
+the five-state OSD uses one aligned label per row. At a 711 px or narrower figure
 container, stack the capture above its description list and replace long leaders
 with short dashed rules. Required labels:
 

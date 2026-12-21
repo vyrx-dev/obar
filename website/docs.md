@@ -979,7 +979,7 @@ echo "$DBUS_SESSION_BUS_ADDRESS"
 niri msg layers
 ```
 
-A hidden module can still open its card over IPC, and closing that card releases any backend used only by the card. The tray is the only module without a standalone card; modules such as `disk` open their own card with `obar --menu disk`. If a card is missing content, check that the module is enabled in config and that its backend or configured paths are available.
+A hidden module can still open its card over IPC, and closing that card releases any backend used only by the card. `workspaces`, `recording` and `tray` do not open standalone cards; `tray` opens a per-item menu instead, while modules such as `disk` open their own card with `obar --menu disk`. If a card is missing content, check that the module is enabled in config and that its backend or configured paths are available.
 
 ## Boxes instead of glyphs, or text looks wrong
 

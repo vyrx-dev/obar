@@ -918,7 +918,7 @@ def check_css_js(pages: dict[str, Page]) -> None:
         "#365d40",
         "#a5c7a7",
         "--measure: 760px",
-        "@container pond (max-width: 700px)",
+        "@container pond (max-width: 711px)",
     ]
     for needle in required_css:
         if needle.lower() not in css.lower():
