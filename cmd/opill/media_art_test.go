@@ -534,3 +534,166 @@ func TestMediaArtCoordinatorSameRemoteURITrackReusesPreparedCover(t *testing.T) 
 		t.Fatalf("after reuse key=%+v loaded=%v current=%v", key, loaded, current)
 	}
 }
+
+func TestMediaArtCoordinatorHiddenCancelsRebindAndDropsLateCompletions(t *testing.T) {
+	makePrepared := func() *island.Artwork {
+		source := image.NewNRGBA(image.Rect(0, 0, 52, 52))
+		for i := range source.Pix {
+			source.Pix[i] = 0xff
+		}
+		prepared, ok := prepareArtwork(source, 1)
+		if !ok {
+			t.Fatal("prepareArtwork failed")
+		}
+		return prepared
+	}
+
+	t.Run("hidden same-remote in-flight track change cancels instead of rebinding", func(t *testing.T) {
+		coordinator := newMediaArtCoordinator(1)
+		defer coordinator.Close()
+		uri := "https://i.scdn.co/image/abcdef123"
+		oldKey := mediaArtKey{trackGeneration: 1, uri: uri, scale: 1}
+		coordinator.mu.Lock()
+		coordinator.key = oldKey
+		coordinator.hasKey = true
+		coordinator.requesting = true
+		coordinator.requestGeneration = 9
+		coordinator.mu.Unlock()
+
+		if !coordinator.Sync(2, uri, false) {
+			t.Fatal("hidden track change did not report key clear")
+		}
+		coordinator.mu.Lock()
+		requesting := coordinator.requesting
+		generation := coordinator.requestGeneration
+		result := coordinator.result
+		coordinator.mu.Unlock()
+		if requesting {
+			t.Fatal("hidden in-flight same-remote change rebound an active request")
+		}
+		if generation <= 9 {
+			t.Fatalf("hidden cancel did not invalidate request generation: %d", generation)
+		}
+		if result != nil {
+			t.Fatalf("hidden key change published result %+v", result)
+		}
+		select {
+		case <-coordinator.Wake():
+			t.Fatal("hidden in-flight track change woke the main loop")
+		case <-time.After(30 * time.Millisecond):
+		}
+		// A late completion from the invalidated generation must be dropped.
+		coordinator.publishResult(9, oldKey, makePrepared(), true)
+		coordinator.mu.Lock()
+		late := coordinator.result
+		coordinator.mu.Unlock()
+		if late != nil {
+			t.Fatalf("late completion accepted after hidden cancel: %+v", late)
+		}
+		select {
+		case <-coordinator.Wake():
+			t.Fatal("late completion after hidden cancel woke the main loop")
+		case <-time.After(30 * time.Millisecond):
+		}
+	})
+
+	t.Run("visibility loss cancels pending work and drops queued completion", func(t *testing.T) {
+		coordinator := newMediaArtCoordinator(1)
+		defer coordinator.Close()
+		uri := "https://i.scdn.co/image/abcdef123"
+		key := mediaArtKey{trackGeneration: 5, uri: uri, scale: 1}
+		prepared := makePrepared()
+		coordinator.mu.Lock()
+		coordinator.key = key
+		coordinator.hasKey = true
+		coordinator.requesting = true
+		coordinator.requestGeneration = 14
+		coordinator.result = &mediaArtResult{
+			requestGeneration: 14, trackGeneration: 5, key: key, artwork: prepared, ok: true,
+		}
+		coordinator.mu.Unlock()
+
+		if coordinator.Sync(5, uri, false) {
+			t.Fatal("same-key visibility loss reported key clear")
+		}
+		coordinator.mu.Lock()
+		requesting := coordinator.requesting
+		generation := coordinator.requestGeneration
+		result := coordinator.result
+		current := coordinator.current
+		loaded := coordinator.loaded
+		coordinator.mu.Unlock()
+		if requesting || result != nil {
+			t.Fatalf("visibility loss left requesting=%v result=%+v", requesting, result)
+		}
+		if generation <= 14 {
+			t.Fatalf("visibility loss did not invalidate pending generation: %d", generation)
+		}
+		if current != prepared || loaded {
+			t.Fatalf("visibility loss retained current=%v loaded=%v, want prepared retained and loaded false", current, loaded)
+		}
+		select {
+		case <-coordinator.Wake():
+			t.Fatal("visibility loss woke main loop with a late completion")
+		case <-time.After(30 * time.Millisecond):
+		}
+
+		// Returning to visibility republishes the retained prepared cover
+		// without touching the loader/network.
+		if coordinator.Sync(5, uri, true) {
+			t.Fatal("visible restore reported key clear")
+		}
+		select {
+		case <-coordinator.Wake():
+		case <-time.After(time.Second):
+			t.Fatal("visible restore did not republish retained prepared cover")
+		}
+		art, accepted, ok := coordinator.Accept(5)
+		if !accepted || !ok || art != prepared {
+			t.Fatalf("Accept after restore = (%v, %v, %v), want retained prepared cover", art, accepted, ok)
+		}
+	})
+
+	t.Run("hidden same-remote completed cover retained without wake", func(t *testing.T) {
+		coordinator := newMediaArtCoordinator(1)
+		defer coordinator.Close()
+		uri := "https://i.scdn.co/image/abcdef123"
+		prepared := makePrepared()
+		coordinator.mu.Lock()
+		coordinator.key = mediaArtKey{trackGeneration: 10, uri: uri, scale: 1}
+		coordinator.hasKey = true
+		coordinator.loaded = true
+		coordinator.current = prepared
+		coordinator.requestGeneration = 20
+		coordinator.mu.Unlock()
+
+		if !coordinator.Sync(11, uri, false) {
+			t.Fatal("hidden same-remote new generation did not report key change")
+		}
+		coordinator.mu.Lock()
+		current := coordinator.current
+		loaded := coordinator.loaded
+		result := coordinator.result
+		coordinator.mu.Unlock()
+		if current != prepared || loaded || result != nil {
+			t.Fatalf("hidden reuse state current=%v loaded=%v result=%+v", current, loaded, result)
+		}
+		select {
+		case <-coordinator.Wake():
+			t.Fatal("hidden same-remote track change woke main loop")
+		case <-time.After(30 * time.Millisecond):
+		}
+		if coordinator.Sync(11, uri, true) {
+			t.Fatal("visible restore reported key clear")
+		}
+		select {
+		case <-coordinator.Wake():
+		case <-time.After(time.Second):
+			t.Fatal("visible restore did not publish retained cover")
+		}
+		art, accepted, ok := coordinator.Accept(11)
+		if !accepted || !ok || art != prepared {
+			t.Fatalf("Accept = (%v, %v, %v), want retained cover", art, accepted, ok)
+		}
+	})
+}

@@ -89,16 +89,19 @@ func TestLoaderCachesOneEntryReturnsOriginalURIAndNormalizesSpotify(t *testing.T
 	}
 	mu.Unlock()
 
-	// Direct CDN URL maps to the same normalized key and returns synchronously.
-	syncHit := false
-	loader.Request(cdnURL, 96, func(uri string, cover *image.NRGBA, ok bool) {
-		syncHit = true
-		if !ok || cover == nil || uri != cdnURL {
-			t.Fatalf("cache hit callback uri=%q ok=%v cover=%v", uri, ok, cover)
+	// Direct CDN URL and explicit :443 Spotify URL map to the same normalized
+	// key and return synchronously.
+	for _, cachedURL := range []string{cdnURL, "https://open.spotify.com:443/image/ab67616d00001e02d56e829cb8db19f77b1c79d1"} {
+		syncHit := false
+		loader.Request(cachedURL, 96, func(uri string, cover *image.NRGBA, ok bool) {
+			syncHit = true
+			if !ok || cover == nil || uri != cachedURL {
+				t.Fatalf("cache hit callback uri=%q ok=%v cover=%v", uri, ok, cover)
+			}
+		})
+		if !syncHit {
+			t.Fatalf("normalized cache hit (%s) did not complete synchronously", cachedURL)
 		}
-	})
-	if !syncHit {
-		t.Fatal("normalized cache hit did not complete synchronously")
 	}
 	mu.Lock()
 	if len(fetched) != 1 {
@@ -500,5 +503,127 @@ func TestLoaderDecodesWebPAndCachesContentErrors(t *testing.T) {
 		if deadline := loader.RetryAt(uri, 96); !deadline.Equal(clock.Now().Add(5 * time.Minute)) {
 			t.Fatalf("%s content failure retryAt = %v, want +5min", uri, deadline)
 		}
+	}
+}
+
+func TestLoaderNegativeCacheHitSupersedesOutstandingWork(t *testing.T) {
+	pngData := pngBytes(t, 16, 16)
+	startedB := make(chan struct{})
+	var fetches atomic.Int32
+	var mu sync.Mutex
+	fetchA404 := true
+	loader, _ := newFakeLoader(func(ctx context.Context, uri string) ([]byte, error) {
+		fetches.Add(1)
+		switch uri {
+		case "https://example.com/a404.png":
+			mu.Lock()
+			fail := fetchA404
+			mu.Unlock()
+			if fail {
+				return nil, &httpStatusError{code: 404}
+			}
+			return pngData, nil
+		case "https://example.com/bblocked.png":
+			close(startedB)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		default:
+			return pngData, nil
+		}
+	})
+	deliveriesA := make(chan loaderDelivery, 4)
+	deliveriesB := make(chan loaderDelivery, 4)
+	loader.Request("https://example.com/a404.png", 96, func(uri string, cover *image.NRGBA, ok bool) {
+		deliveriesA <- loaderDelivery{uri, cover, ok}
+	})
+	if got := awaitDelivery(t, deliveriesA); got.ok {
+		t.Fatalf("A 404 reported ok: %+v", got)
+	}
+	loader.Request("https://example.com/bblocked.png", 96, func(uri string, cover *image.NRGBA, ok bool) {
+		deliveriesB <- loaderDelivery{uri, cover, ok}
+	})
+	select {
+	case <-startedB:
+	case <-time.After(time.Second):
+		t.Fatal("B fetch did not start")
+	}
+	// Requesting A again must return the cached failure synchronously AND
+	// cancel the unrelated outstanding B fetch, suppressing its callback.
+	start := time.Now()
+	syncReturned := false
+	loader.Request("https://example.com/a404.png", 96, func(uri string, cover *image.NRGBA, ok bool) {
+		syncReturned = true
+		if uri != "https://example.com/a404.png" || ok || cover != nil {
+			t.Fatalf("cached failure callback = %q %v %v", uri, ok, cover)
+		}
+	})
+	if !syncReturned || time.Since(start) > 200*time.Millisecond {
+		t.Fatal("cached failure did not return synchronously")
+	}
+	expectNoDelivery(t, deliveriesB, 150*time.Millisecond)
+	if deadline := loader.RetryAt("https://example.com/bblocked.png", 96); !deadline.IsZero() {
+		t.Fatalf("superseded B cached a failure until %v", deadline)
+	}
+	// B's cancellation must not have populated the positive cache either.
+	loader.mu.Lock()
+	cache := loader.cache
+	loader.mu.Unlock()
+	if cache != nil && cache.key.uri == "https://example.com/bblocked.png" {
+		t.Fatal("superseded B populated the positive cache")
+	}
+	// Confirm B's worker eventually exited cleanly and A's failure remains
+	// cached without retrying during its cooldown.
+	if deadline := loader.RetryAt("https://example.com/a404.png", 96); deadline.IsZero() {
+		t.Fatal("A failure cooldown disappeared")
+	}
+}
+
+func TestLoaderPositiveCacheHitWinsDuringUnrelatedNetworkCooldown(t *testing.T) {
+	pngData := pngBytes(t, 16, 16)
+	var fetches atomic.Int32
+	loader, clock := newFakeLoader(func(ctx context.Context, uri string) ([]byte, error) {
+		fetches.Add(1)
+		switch uri {
+		case "https://example.com/cached.png":
+			return pngData, nil
+		case "https://example.com/offline.png":
+			return nil, &networkFailureError{err: errors.New("network is unreachable")}
+		default:
+			return pngData, nil
+		}
+	})
+	deliveries := make(chan loaderDelivery, 8)
+	loader.Request("https://example.com/cached.png", 96, func(uri string, cover *image.NRGBA, ok bool) {
+		deliveries <- loaderDelivery{uri, cover, ok}
+	})
+	if got := awaitDelivery(t, deliveries); !got.ok {
+		t.Fatalf("cache prime failed: %+v", got)
+	}
+	loader.Request("https://example.com/offline.png", 96, func(uri string, cover *image.NRGBA, ok bool) {
+		deliveries <- loaderDelivery{uri, cover, ok}
+	})
+	if got := awaitDelivery(t, deliveries); got.ok {
+		t.Fatalf("offline request reported ok: %+v", got)
+	}
+	if deadline := loader.RetryAt("https://example.com/other.png", 96); !deadline.Equal(clock.Now().Add(10 * time.Second)) {
+		t.Fatalf("network cooldown deadline = %v, want +10s", deadline)
+	}
+	// Positive cache hit must still return synchronously during the network
+	// cooldown instead of being rejected by the cooldown check.
+	before := fetches.Load()
+	syncHit := false
+	loader.Request("https://example.com/cached.png", 96, func(uri string, cover *image.NRGBA, ok bool) {
+		syncHit = ok && cover != nil && uri == "https://example.com/cached.png"
+	})
+	if !syncHit || fetches.Load() != before {
+		t.Fatalf("cached hit during network cooldown sync=%v fetches=%d->%d", syncHit, before, fetches.Load())
+	}
+	// An unrelated uncached key remains blocked by the global cooldown.
+	blocked := false
+	loader.Request("https://example.com/other.png", 96, func(uri string, cover *image.NRGBA, ok bool) {
+		blocked = !ok && cover == nil
+	})
+	if !blocked || fetches.Load() != before {
+		t.Fatalf("uncached key during cooldown blocked=%v fetches=%d->%d", blocked, before, fetches.Load())
 	}
 }

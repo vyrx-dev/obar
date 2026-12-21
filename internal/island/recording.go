@@ -335,7 +335,9 @@ func drawExpandedRecordingInfo(canvas *render.Canvas, faces *render.FaceSet, sca
 }
 
 func recordingStopEnabled(frame Frame) bool {
-	return frame.Recording && frame.RecordingKnown && !frame.RecordingBusy
+	return frame.Recording && frame.RecordingKnown &&
+		frame.RecordingPID > 0 && frame.RecordingStartTicks > 0 &&
+		!frame.RecordingBusy
 }
 
 type recordingStopPress struct {
@@ -411,7 +413,9 @@ func (i *Island) cancelInvalidStopPressLocked() {
 	}
 	if i.state == nil || i.state.Panel() != press.panel ||
 		!i.state.Recording || !info.Active || !info.StartKnown ||
-		info.PID != press.pid || info.StartTicks != press.startTicks {
+		info.PID != press.pid || info.StartTicks != press.startTicks ||
+		!i.hits.HasRecording || !i.hits.RecordingStopEnabled ||
+		i.hits.RecordingPID != press.pid || i.hits.RecordingStartTicks != press.startTicks {
 		i.stopPress = recordingStopPress{}
 	}
 }

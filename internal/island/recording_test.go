@@ -350,6 +350,26 @@ func TestExpandedRecordingStopPressReleaseIdentityAndInFlightGate(t *testing.T) 
 		}
 	})
 
+	t.Run("recorder replacement before repaint cannot target new recorder", func(t *testing.T) {
+		island, _, calls, _ := setup(t)
+		stop := island.hits.Recording
+		cx, cy := stop.X+stop.Width/2, stop.Y+stop.Height/2
+		// Backend identity changes to a new instance while the old painted
+		// Stop hit still shows PID 77 / ticks 999.
+		island.SetRecordingState(RecordingState{Active: true, PID: 88, StartTicks: 1000, StartBoot: baseBoot, StartKnown: true}, island.currentTime())
+		island.onPress(cx, cy, wl.BtnLeft, 12)
+		island.onRelease(cx, cy, wl.BtnLeft, 12)
+		if calls.instance != 0 || calls.legacy != 0 {
+			t.Fatalf("stale painted Stop targeted new recorder: %+v", calls)
+		}
+		island.mu.Lock()
+		active := island.stopPress.active
+		island.mu.Unlock()
+		if active {
+			t.Fatal("stale painted Stop started a press capture")
+		}
+	})
+
 	t.Run("unknown identity disables stop action", func(t *testing.T) {
 		island := newHeadlessIsland(testBase)
 		stopHeadlessIsland(t, island)
@@ -393,15 +413,29 @@ func TestRecordingStatePreservesKnownStartAcrossSingleAuxFailure(t *testing.T) {
 	if state.SetRecordingState(known, testBase) {
 		t.Fatal("identical recording state reported change")
 	}
-	// Same PID with a transient unknown start keeps the established time.
-	unknown := RecordingState{Active: true, PID: 42}
-	if state.SetRecordingState(unknown, testBase) {
+	// Same PID with the same non-zero start ticks keeps the established time
+	// across a transient conversion failure.
+	unknownSame := RecordingState{Active: true, PID: 42, StartTicks: 100}
+	if state.SetRecordingState(unknownSame, testBase) {
 		t.Fatal("same-identity aux failure reported a change")
 	}
 	if !state.RecordingInfo.StartKnown || state.RecordingInfo.StartTicks != 100 || state.RecordingInfo.StartBoot != 5*time.Second {
 		t.Fatalf("aux failure reset established start: %+v", state.RecordingInfo)
 	}
-	// Changed identity replaces the start time immediately.
+	// Same PID with different start ticks and an unknown converted time must
+	// NOT inherit the old timestamp: REC shows without elapsed and Stop is
+	// disabled until identity is established.
+	unknownChanged := RecordingState{Active: true, PID: 42, StartTicks: 200}
+	if !state.SetRecordingState(unknownChanged, testBase) {
+		t.Fatal("changed unknown identity not reported")
+	}
+	if state.RecordingInfo.StartKnown || state.RecordingInfo.StartTicks != 200 {
+		t.Fatalf("changed unknown identity inherited timestamp: %+v", state.RecordingInfo)
+	}
+	if state.SetRecordingState(unknownChanged, testBase) {
+		t.Fatal("identical unknown identity reported a change")
+	}
+	// A fully known changed identity replaces the start time.
 	changed := RecordingState{Active: true, PID: 42, StartTicks: 200, StartBoot: 9 * time.Second, StartKnown: true}
 	if !state.SetRecordingState(changed, testBase) {
 		t.Fatal("changed identity not reported")
@@ -412,5 +446,106 @@ func TestRecordingStatePreservesKnownStartAcrossSingleAuxFailure(t *testing.T) {
 	// Disappearance clears all metadata.
 	if !state.SetRecordingState(RecordingState{}, testBase) || state.Recording || state.RecordingInfo != (RecordingState{}) {
 		t.Fatalf("disappearance left recording=%v info=%+v", state.Recording, state.RecordingInfo)
+	}
+}
+
+func TestDelayedRecordingFrameCallbackRefreshesStaleDisplayedSecond(t *testing.T) {
+	const startBoot = 100 * time.Second
+	island, clock, invalidations := newRecordingIsland(t, startBoot)
+	clock.now = clock.now.Add(MorphDuration)
+	island.Advance(clock.now)
+	pixels := make([]byte, int(CompactWidth*CompactHeight*4))
+	island.draw(pixels, CompactWidth, CompactHeight, CompactWidth*4, 1)
+	// Painted at 12.25 s elapsed (displayed whole second 12).
+	// Delay the compositor callback to 15.25 s before it arrives.
+	lateBoot := startBoot + 15*time.Second + 250*time.Millisecond
+	island.mu.Lock()
+	island.bootNowFn = func() (time.Duration, bool) { return lateBoot, true }
+	island.mu.Unlock()
+	clock.now = clock.now.Add(3 * time.Second)
+	*invalidations = 0
+	island.onFrame()
+	if *invalidations != 1 {
+		t.Fatalf("delayed callback invalidated %d times, want immediate one-shot refresh", *invalidations)
+	}
+	island.mu.Lock()
+	deadline := island.recordingDeadline
+	timer := island.timer
+	island.mu.Unlock()
+	if !deadline.IsZero() || timer != nil {
+		t.Fatalf("delayed stale callback armed deadline=%v timer=%v, want immediate refresh only", deadline, timer)
+	}
+
+	// The immediate repaint displays second 15; the next callback arms the
+	// aligned boundary to 16 s (750 ms later).
+	island.draw(pixels, CompactWidth, CompactHeight, CompactWidth*4, 1)
+	*invalidations = 0
+	island.onFrame()
+	want := clock.now.Add(750 * time.Millisecond)
+	island.mu.Lock()
+	deadline = island.recordingDeadline
+	timer = island.timer
+	island.mu.Unlock()
+	if !deadline.Equal(want) || timer == nil {
+		t.Fatalf("post-refresh deadline=%v timer=%v, want %v", deadline, timer, want)
+	}
+	if *invalidations != 0 {
+		t.Fatalf("matching refreshed callback invalidated %d times", *invalidations)
+	}
+}
+
+func TestCompleteRecordingStopClearsBusyOnlyForMatchingIdentity(t *testing.T) {
+	baseBoot := 100 * time.Second
+	island := newHeadlessIsland(testBase)
+	stopHeadlessIsland(t, island)
+	clock := &fakeClock{now: testBase}
+	island.nowFn = clock.Now
+	island.faces = testFaces(t, 1)
+	island.enabledPanels = PanelMaskAll
+	island.setSizeFn = func(int32, int32) error { return nil }
+	island.invalidateFn = func() {}
+	island.bootNowFn = func() (time.Duration, bool) { return baseBoot + 10*time.Second, true }
+	calls := 0
+	island.callbacks = Callbacks{OnStopRecording: func() { calls++ }}
+	media := playingMedia(7)
+	media.Length = 3 * time.Minute
+	media.CanSeek = true
+	island.SetMedia(media, clock.now)
+	island.SetRecordingState(RecordingState{Active: true, PID: 77, StartTicks: 999, StartBoot: baseBoot, StartKnown: true}, clock.now)
+	island.SetPanel(PanelMedia, clock.now)
+	clock.now = clock.now.Add(MorphDuration)
+	island.Advance(clock.now)
+	pixels := make([]byte, int(ExpandedWidth*ExpandedHeight*4))
+	island.draw(pixels, ExpandedWidth, ExpandedHeight, ExpandedWidth*4, 1)
+	stop := island.hits.Recording
+	cx, cy := stop.X+stop.Width/2, stop.Y+stop.Height/2
+	island.onPress(cx, cy, wl.BtnLeft, 21)
+	island.onRelease(cx, cy, wl.BtnLeft, 21)
+	if calls != 1 {
+		t.Fatalf("stop callback calls = %d, want 1", calls)
+	}
+	if island.CompleteRecordingStop(88, 1000, clock.now) {
+		t.Fatal("wrong-identity stop completion cleared busy state")
+	}
+	island.mu.Lock()
+	busy := island.recordingStopInFlight
+	island.mu.Unlock()
+	if !busy {
+		t.Fatal("wrong identity completion cleared busy state")
+	}
+	if !island.CompleteRecordingStop(77, 999, clock.now) {
+		t.Fatal("matching stop completion did not clear busy state")
+	}
+	island.mu.Lock()
+	busy = island.recordingStopInFlight
+	recording := island.state.Recording
+	island.mu.Unlock()
+	if busy || !recording {
+		t.Fatalf("after completion busy=%v recording=%v, want false/true until backend confirms", busy, recording)
+	}
+	// Repaint exposes Stop as enabled again for the still-active recorder.
+	island.draw(pixels, ExpandedWidth, ExpandedHeight, ExpandedWidth*4, 1)
+	if !island.hits.RecordingStopEnabled {
+		t.Fatal("Stop stayed disabled after completion")
 	}
 }

@@ -151,26 +151,28 @@ type Island struct {
 	expiries      chan struct{}
 
 	// Effective media presentation state and geometry for the timeline/artwork.
-	mediaViewCompact      bool
-	mediaViewCard         bool
-	mediaCardSession      uint64
-	mediaViewChanges      chan struct{}
-	artwork               *Artwork
-	position              mediaPosition
-	positionStamp         time.Time
-	mediaAuthoritativeGen uint64
-	mediaAuthoritativeAt  time.Time
-	mediaSettledPosGen    uint64
-	mediaSettledPosEpoch  uint64
-	mediaSettledPosAt     time.Time
-	scrub                 mediaScrub
-	gesture               compactGesture
-	paintScale            int32
-	recordingDeadline     time.Time
-	recordingFramePending bool
-	recordingStopInFlight bool
-	stopPress             recordingStopPress
-	bootNowFn             func() (time.Duration, bool)
+	mediaViewCompact       bool
+	mediaViewCard          bool
+	mediaCardSession       uint64
+	mediaViewChanges       chan struct{}
+	artwork                *Artwork
+	position               mediaPosition
+	positionStamp          time.Time
+	mediaAuthoritativeGen  uint64
+	mediaAuthoritativeAt   time.Time
+	mediaSettledPosGen     uint64
+	mediaSettledPosEpoch   uint64
+	mediaSettledPosAt      time.Time
+	scrub                  mediaScrub
+	gesture                compactGesture
+	paintScale             int32
+	recordingDeadline      time.Time
+	recordingFramePending  bool
+	recordingPaintedKnown  bool
+	recordingPaintedSecond int64
+	recordingStopInFlight  bool
+	stopPress              recordingStopPress
+	bootNowFn              func() (time.Duration, bool)
 
 	// Wallpaper picker state and demand wake channel.
 	wallpaper            *wallpaperState
@@ -454,6 +456,8 @@ func (i *Island) Close() {
 	i.stopPress = recordingStopPress{}
 	i.recordingDeadline = time.Time{}
 	i.recordingFramePending = false
+	i.recordingPaintedKnown = false
+	i.recordingPaintedSecond = 0
 	i.recordingStopInFlight = false
 	i.position = mediaPosition{}
 	i.mediaAuthoritativeGen = 0
@@ -1253,6 +1257,36 @@ func (i *Island) resetRecordingStopStateLocked(oldInfo, newInfo RecordingState) 
 	}
 }
 
+// CompleteRecordingStop clears the busy Stop state for one identity-tagged
+// stop operation (success or failure) without hiding the recording status
+// itself; the recording display remains until the backend confirms exit.
+func (i *Island) CompleteRecordingStop(pid int, startTicks uint64, now time.Time) bool {
+	if i == nil {
+		return false
+	}
+	i.mu.Lock()
+	if i.closed || i.state == nil {
+		i.mu.Unlock()
+		return false
+	}
+	if !i.recordingStopInFlight {
+		i.mu.Unlock()
+		return false
+	}
+	info := i.state.RecordingInfo
+	if info.Active && info.StartKnown && info.PID > 0 && info.StartTicks > 0 &&
+		(info.PID != pid || info.StartTicks != startTicks) {
+		i.mu.Unlock()
+		return false
+	}
+	i.recordingStopInFlight = false
+	force := recordingTimeVisible(i.state)
+	action := i.finishUpdateLocked(now, force)
+	i.mu.Unlock()
+	i.applyAction(action)
+	return true
+}
+
 // SetRecordingStopInFlight controls the dimmed/busy expanded Stop state while
 // the backend stop operation runs.
 func (i *Island) SetRecordingStopInFlight(inFlight bool, now time.Time) bool {
@@ -2042,29 +2076,43 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 		eqTime = eqElapsed(i.mediaEpoch, now)
 	}
 	recordingElapsed, recordingKnown := i.recordingFrameValuesLocked()
+	if i.state.Recording && recordingKnown {
+		i.recordingPaintedKnown = true
+		i.recordingPaintedSecond = int64(recordingElapsed / time.Second)
+	} else {
+		i.recordingPaintedKnown = false
+		i.recordingPaintedSecond = 0
+	}
+	recordingPID, recordingStartTicks := 0, uint64(0)
+	if i.state.Recording {
+		recordingPID = i.state.RecordingInfo.PID
+		recordingStartTicks = i.state.RecordingInfo.StartTicks
+	}
 	frame := Frame{
-		Mode:              i.state.Mode,
-		Panel:             i.state.Panel(),
-		Now:               now,
-		Recording:         i.state.Recording,
-		RecordingElapsed:  recordingElapsed,
-		RecordingKnown:    recordingKnown,
-		RecordingBusy:     i.recordingStopInFlight,
-		OSD:               i.state.OSD,
-		Workspaces:        i.state.Workspaces,
-		WorkspaceDots:     i.paintedGeom.WorkspaceDots,
-		WorkspaceDotCount: i.paintedGeom.WorkspaceDotCount,
-		Media:             i.state.Media,
-		Artwork:           i.artwork,
-		EQElapsed:         eqTime,
-		MediaPosition:     mediaPosition,
-		MediaPosKnown:     mediaPositionKnown,
-		MediaScrubbing:    i.scrub.active || i.scrub.pending,
-		Hover:             i.hover,
-		PillW:             i.paintedGeom.W,
-		PillH:             i.paintedGeom.H,
-		PillRadius:        i.paintedGeom.Radius,
-		Wallpaper:         wallpaperFrameValue,
+		Mode:                i.state.Mode,
+		Panel:               i.state.Panel(),
+		Now:                 now,
+		Recording:           i.state.Recording,
+		RecordingElapsed:    recordingElapsed,
+		RecordingKnown:      recordingKnown,
+		RecordingBusy:       i.recordingStopInFlight,
+		RecordingPID:        recordingPID,
+		RecordingStartTicks: recordingStartTicks,
+		OSD:                 i.state.OSD,
+		Workspaces:          i.state.Workspaces,
+		WorkspaceDots:       i.paintedGeom.WorkspaceDots,
+		WorkspaceDotCount:   i.paintedGeom.WorkspaceDotCount,
+		Media:               i.state.Media,
+		Artwork:             i.artwork,
+		EQElapsed:           eqTime,
+		MediaPosition:       mediaPosition,
+		MediaPosKnown:       mediaPositionKnown,
+		MediaScrubbing:      i.scrub.active || i.scrub.pending,
+		Hover:               i.hover,
+		PillW:               i.paintedGeom.W,
+		PillH:               i.paintedGeom.H,
+		PillRadius:          i.paintedGeom.Radius,
+		Wallpaper:           wallpaperFrameValue,
 	}
 	i.prepareFrameTextLocked(&frame, width, scale)
 	hits := Draw(pixels, width, height, stride, scale, frame, i.faces)
@@ -2172,7 +2220,17 @@ func (i *Island) onFrame() {
 	case i.recordingFramePending:
 		i.recordingFramePending = false
 		if bootNow, ok := i.recordingBootNow(); ok && i.state != nil {
-			i.recordingDeadline = nextRecordingDeadline(now, i.state.RecordingInfo.StartBoot, bootNow)
+			elapsedNow, nowKnown := recordingElapsedAtBoot(i.state.RecordingInfo, bootNow)
+			if nowKnown != i.recordingPaintedKnown ||
+				(nowKnown && int64(elapsedNow/time.Second) != i.recordingPaintedSecond) {
+				// The painted duration is already stale after a delayed
+				// callback: request exactly one immediate refresh instead of
+				// leaving the old second on screen until the next boundary.
+				i.recordingDeadline = time.Time{}
+				action.invalidate = true
+			} else {
+				i.recordingDeadline = nextRecordingDeadline(now, i.state.RecordingInfo.StartBoot, bootNow)
+			}
 		}
 	}
 	i.scheduleTimerLocked(now)
@@ -2346,14 +2404,17 @@ func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
 			case HitRecording:
 				i.state.TouchPanel(now)
 				info := i.state.RecordingInfo
-				if panel == PanelMedia && i.mediaCardHitsActiveLocked() && i.hits.HasRecording &&
-					i.state.Recording && info.Active && info.StartKnown && info.PID > 0 &&
+				if panel == PanelMedia && i.mediaCardHitsActiveLocked() &&
+					i.hits.HasRecording && i.hits.RecordingStopEnabled &&
+					i.hits.RecordingPID > 0 && i.hits.RecordingStartTicks > 0 &&
+					i.state.Recording && info.Active && info.StartKnown &&
+					info.PID == i.hits.RecordingPID && info.StartTicks == i.hits.RecordingStartTicks &&
 					!i.recordingStopInFlight && containsPoint(i.hits.Recording, x, y) {
 					i.stopPress = recordingStopPress{
 						active:     true,
 						pressID:    pressID,
-						pid:        info.PID,
-						startTicks: info.StartTicks,
+						pid:        i.hits.RecordingPID,
+						startTicks: i.hits.RecordingStartTicks,
 						panel:      panel,
 						rect:       i.hits.Recording,
 					}
@@ -2525,6 +2586,8 @@ func (i *Island) onRelease(x, y int32, button uint32, pressID uint64) {
 		info := i.state.RecordingInfo
 		valid := i.state.Panel() == press.panel && press.panel == PanelMedia &&
 			i.mediaCardHitsActiveLocked() && i.hits.HasRecording &&
+			i.hits.RecordingStopEnabled &&
+			i.hits.RecordingPID == press.pid && i.hits.RecordingStartTicks == press.startTicks &&
 			containsPoint(press.rect, x, y) &&
 			i.state.Recording && info.Active && info.StartKnown &&
 			info.PID == press.pid && info.StartTicks == press.startTicks &&

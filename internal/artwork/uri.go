@@ -152,7 +152,7 @@ func normalizeHTTPSRaw(raw string) (string, bool) {
 	path := u.EscapedPath()
 	// Rewrite only the exact legacy Spotify artwork hostname with a single
 	// nonempty safe ASCII-alphanumeric image ID; never substring-replace URLs.
-	if host == "open.spotify.com" && port == "" {
+	if host == "open.spotify.com" {
 		const prefix = "/image/"
 		if strings.HasPrefix(u.Path, prefix) {
 			id := u.Path[len(prefix):]

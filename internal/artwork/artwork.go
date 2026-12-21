@@ -222,6 +222,19 @@ func (l *Loader) RetryAt(uri string, size int) time.Time {
 	return deadline
 }
 
+// cancelOutstandingLocked invalidates the active and pending loader work
+// immediately so a cached result or superseding request cannot be overtaken by
+// an older completion.
+func (l *Loader) cancelOutstandingLocked() {
+	l.generation++
+	if l.activeCancel != nil {
+		l.activeCancel()
+		l.activeCancel = nil
+	}
+	l.active = nil
+	l.pending = nil
+}
+
 // Request loads a square thumbnail asynchronously and calls onDone with the
 // caller's original URI. Invalid or empty URIs cancel obsolete work and
 // deliver a fallback synchronously. Cache hits also complete synchronously.
@@ -248,15 +261,11 @@ func (l *Loader) Request(uri string, size int, onDone func(uri string, cover *im
 
 	l.mu.Lock()
 	if l.cache != nil && l.cache.key == key {
+		// Resolve a positive cache hit before any failure or network cooldown,
+		// and supersede any unrelated outstanding work.
 		cover := l.cache.image
-		if l.active != nil || l.pending != nil {
-			l.generation++
-			if l.activeCancel != nil {
-				l.activeCancel()
-				l.activeCancel = nil
-			}
-			l.active = nil
-			l.pending = nil
+		if l.active != nil || l.pending != nil || l.running {
+			l.cancelOutstandingLocked()
 		}
 		l.mu.Unlock()
 		if onDone != nil {
@@ -267,6 +276,7 @@ func (l *Loader) Request(uri string, size int, onDone func(uri string, cover *im
 	l.pruneFailuresLocked(now)
 	if isRemoteURI(normalized) {
 		if retryAt, found := l.failureForLocked(key); found && now.Before(retryAt) {
+			l.cancelOutstandingLocked()
 			l.mu.Unlock()
 			if onDone != nil {
 				onDone(uri, nil, false)
@@ -274,6 +284,7 @@ func (l *Loader) Request(uri string, size int, onDone func(uri string, cover *im
 			return
 		}
 		if l.networkCooldownEnd.After(now) {
+			l.cancelOutstandingLocked()
 			l.mu.Unlock()
 			if onDone != nil {
 				onDone(uri, nil, false)

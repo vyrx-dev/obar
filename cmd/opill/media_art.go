@@ -93,9 +93,17 @@ func (c *mediaArtCoordinator) Sync(trackGeneration uint64, rawURI string, visibl
 			c.hasKey = true
 			c.requestGeneration++
 			c.requesting = false
-			c.loaded = true
 			c.failed = false
 			c.retryAt = time.Time{}
+			if !visible {
+				// Hidden updates defer presentation until visibility returns but
+				// retain the already-completed prepared artwork.
+				c.loaded = false
+				c.result = nil
+				c.mu.Unlock()
+				return true
+			}
+			c.loaded = true
 			c.result = &mediaArtResult{
 				requestGeneration: c.requestGeneration,
 				trackGeneration:   key.trackGeneration,
@@ -122,7 +130,13 @@ func (c *mediaArtCoordinator) Sync(trackGeneration uint64, rawURI string, visibl
 			c.failed = false
 			c.retryAt = time.Time{}
 			c.result = nil
-			c.current = nil
+			if !visible {
+				// Hidden: cancel obsolete work and defer the request until the
+				// view is visible again, keeping any completed prepared cover.
+				c.mu.Unlock()
+				c.loader.Cancel()
+				return true
+			}
 			generation := c.requestGeneration
 			c.mu.Unlock()
 			c.beginVisible(key, generation)
@@ -157,6 +171,43 @@ func (c *mediaArtCoordinator) Sync(trackGeneration uint64, rawURI string, visibl
 		}
 		return true
 	}
+	if !visible {
+		// Visibility loss cancels in-flight loader work, invalidates its
+		// callback generation and drops pending results, while retaining any
+		// already-completed prepared cover for the next visible reconciliation.
+		needCancel := c.requesting
+		if c.result != nil {
+			result := c.result
+			c.result = nil
+			c.requesting = false
+			if result.ok && result.artwork != nil {
+				c.current = result.artwork
+				c.loaded = false
+				c.failed = false
+				c.retryAt = time.Time{}
+			} else {
+				c.loaded = false
+				c.failed = true
+				if isRemoteArtwork(key.uri) {
+					size := int(theme.IslandMediaArtSize) * int(c.scale)
+					c.retryAt = c.loader.RetryAt(key.uri, size)
+				}
+			}
+		} else if c.requesting {
+			c.requesting = false
+			c.loaded = false
+			c.failed = false
+			c.retryAt = time.Time{}
+		}
+		if needCancel {
+			c.requestGeneration++
+		}
+		c.mu.Unlock()
+		if needCancel {
+			c.loader.Cancel()
+		}
+		return false
+	}
 	// Same key: a remote failure becomes eligible again once its bounded
 	// cooldown deadline passes. No retry timers are created.
 	if c.failed && !c.retryAt.IsZero() && !time.Now().Before(c.retryAt) {
@@ -169,8 +220,26 @@ func (c *mediaArtCoordinator) Sync(trackGeneration uint64, rawURI string, visibl
 	requesting := c.requesting
 	loaded := c.loaded
 	generation := c.requestGeneration
+	if !failed && !requesting && !loaded && c.current != nil {
+		// A completed cover retained across a hidden interval is delivered on
+		// the next visible reconciliation without touching the network.
+		c.result = &mediaArtResult{
+			requestGeneration: generation,
+			trackGeneration:   key.trackGeneration,
+			key:               key,
+			artwork:           c.current,
+			ok:                true,
+		}
+		wake := c.wake
+		c.mu.Unlock()
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+		return false
+	}
 	c.mu.Unlock()
-	if !visible || failed || requesting || loaded {
+	if failed || requesting || loaded {
 		return false
 	}
 	c.beginVisible(key, generation)
@@ -191,20 +260,6 @@ func (c *mediaArtCoordinator) beginVisible(key mediaArtKey, requestGeneration ui
 		return
 	}
 	size := int(theme.IslandMediaArtSize) * int(c.scale)
-	if isRemoteArtwork(key.uri) {
-		if deadline := c.loader.RetryAt(key.uri, size); !deadline.IsZero() {
-			c.mu.Lock()
-			if !c.closed && c.requestGeneration == requestGeneration {
-				c.requesting = false
-				c.loaded = true
-				c.failed = true
-				c.retryAt = deadline
-				c.current = nil
-			}
-			c.mu.Unlock()
-			return
-		}
-	}
 	c.mu.Lock()
 	if c.closed || c.requestGeneration != requestGeneration || c.requesting || c.loaded || c.failed {
 		c.mu.Unlock()

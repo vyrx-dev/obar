@@ -111,12 +111,20 @@ func TestCompactSwipeRecognitionMatrix(t *testing.T) {
 		}
 	})
 
+	t.Run("right 24 vertical 12 accepted at boundary", func(t *testing.T) {
+		island, _, _ := newSwipeIsland(t, playingMedia(7))
+		swipePill(island, 24, 12)
+		if island.Mode() != ModeClock || island.Panel() != PanelNone {
+			t.Fatalf("boundary swipe mode=%v panel=%v, want clock", island.Mode(), island.Panel())
+		}
+	})
+
 	for _, tc := range []struct {
 		name string
 		dx   int32
 		dy   int32
 	}{
-		{"vertical 12 rejected", 22, 12},
+		{"right 22 vertical 12 fails dominance and is consumed", 22, 12},
 		{"vertical 13 with 30 horizontal rejected", 30, 13},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

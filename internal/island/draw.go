@@ -37,20 +37,23 @@ const HitWallpaperSearch = HitWallpaperField
 // the last Draw call. It is returned by value so the hot draw loop allocates
 // nothing for hit testing.
 type HitRects struct {
-	Pill            wl.InputRect
-	Mode            Mode
-	Panel           PanelKind
-	Recording       wl.InputRect
-	HasRecording    bool
-	Seek            wl.InputRect
-	Track           wl.InputRect
-	HasSeek         bool
-	SeekEnabled     bool
-	MediaGeneration uint64
-	Prev            wl.InputRect
-	PlayPause       wl.InputRect
-	Next            wl.InputRect
-	HasTransport    bool
+	Pill                 wl.InputRect
+	Mode                 Mode
+	Panel                PanelKind
+	Recording            wl.InputRect
+	HasRecording         bool
+	RecordingStopEnabled bool
+	RecordingPID         int
+	RecordingStartTicks  uint64
+	Seek                 wl.InputRect
+	Track                wl.InputRect
+	HasSeek              bool
+	SeekEnabled          bool
+	MediaGeneration      uint64
+	Prev                 wl.InputRect
+	PlayPause            wl.InputRect
+	Next                 wl.InputRect
+	HasTransport         bool
 
 	// Wallpaper carousel hits. The five card rectangles are ordered for slots
 	// -2..2 and are already clipped to the visible carousel clip.
@@ -134,21 +137,24 @@ type Frame struct {
 	PreparedTotalText        string
 	PreparedRecordingText    string
 	PreparedRecordingBounded string
+	PreparedTitleEmpty       bool
 	EQElapsed                time.Duration
 	// EQPhase is retained for older callers that still pass a quantized phase
 	// in theme.IslandEQInterval units; new callers pass EQElapsed directly.
-	EQPhase          int64
-	RecordingElapsed time.Duration
-	RecordingKnown   bool
-	RecordingBusy    bool
-	MediaPosition    time.Duration
-	MediaPosKnown    bool
-	MediaScrubbing   bool
-	Hover            HitTarget
-	PillW            float64
-	PillH            float64
-	PillRadius       float64
-	Wallpaper        wallpaperFrame
+	EQPhase             int64
+	RecordingElapsed    time.Duration
+	RecordingKnown      bool
+	RecordingBusy       bool
+	RecordingPID        int
+	RecordingStartTicks uint64
+	MediaPosition       time.Duration
+	MediaPosKnown       bool
+	MediaScrubbing      bool
+	Hover               HitTarget
+	PillW               float64
+	PillH               float64
+	PillRadius          float64
+	Wallpaper           wallpaperFrame
 }
 
 // Glyph constants keep the icon strings allocation-free in the hot draw loop.
@@ -170,11 +176,7 @@ var (
 )
 
 const (
-	compactPadX        = 12.0
-	compactRecordInset = 12.0
-	compactRecordSlot  = 18.0
-	recordDotRadius    = 3.0
-	recordHitSize      = 20.0
+	compactPadX = 12.0
 
 	expandedPadX         = 20.0
 	expandedTopInset     = 10.0
@@ -389,6 +391,11 @@ func computeHits(m pillMetrics, frame Frame, physicalPill wl.InputRect, width, h
 			if frame.Recording && layout.fits && settled {
 				hits.HasRecording = true
 				hits.Recording = layout.stop.logical()
+				hits.RecordingPID = frame.RecordingPID
+				hits.RecordingStartTicks = frame.RecordingStartTicks
+				hits.RecordingStopEnabled = frame.RecordingKnown &&
+					frame.RecordingPID > 0 && frame.RecordingStartTicks > 0 &&
+					!frame.RecordingBusy
 			}
 		case PanelWallpaper:
 			surfaceLogical := float64(width) / float64(maxInt32(scale, 1))
@@ -472,18 +479,24 @@ func drawCompactMedia(canvas *render.Canvas, faces *render.FaceSet, scale int32,
 		drawArtworkView(canvas, faces, scale, layout.art, frame.Artwork, theme.IslandCompactArtSize, theme.IslandCompactArtRadius, true)
 	}
 	if layout.showTitle {
-		rawTitle := mediaPrimaryLabel(frame.Media)
-		title := rawTitle
+		title := ""
 		titleColor := theme.MediaForeground
-		if title == "" {
-			title = "No media"
-			titleColor = theme.MenuDimForeground
-		} else if frame.Media.Paused {
-			titleColor = theme.MenuSecondaryForeground
-		}
 		if frame.PreparedMediaText {
 			title = frame.PreparedCompactTitle
+			if frame.PreparedTitleEmpty {
+				titleColor = theme.MenuDimForeground
+			} else if frame.Media.Paused {
+				titleColor = theme.MenuSecondaryForeground
+			}
 		} else {
+			rawTitle := mediaPrimaryLabel(frame.Media)
+			title = rawTitle
+			if title == "" {
+				title = "No media"
+				titleColor = theme.MenuDimForeground
+			} else if frame.Media.Paused {
+				titleColor = theme.MenuSecondaryForeground
+			}
 			maxWidth := px(layout.title.w, scale)
 			title = ellipsizeBold(faces, title, maxWidth)
 		}
@@ -678,22 +691,24 @@ func drawExpandedMedia(canvas *render.Canvas, faces *render.FaceSet, scale int32
 
 	drawArtworkView(canvas, faces, scale, layout.art, frame.Artwork, theme.IslandMediaArtSize, theme.IslandMediaArtRadius, false)
 
-	rawTitle := mediaPrimaryLabel(frame.Media)
-	title := rawTitle
+	title := ""
 	titleColor := theme.MediaForeground
-	if title == "" {
-		title = "No media"
-		titleColor = theme.MenuDimForeground
-	}
 	subtitle := ""
+	titleSet := titleFaceSet(faces)
 	if frame.PreparedMediaText {
 		title = frame.PreparedCardTitle
 		subtitle = frame.PreparedCardSubtitle
+		if frame.PreparedTitleEmpty {
+			titleColor = theme.MenuDimForeground
+		}
 	} else {
+		rawTitle := mediaPrimaryLabel(frame.Media)
+		title = rawTitle
+		if title == "" {
+			title = "No media"
+			titleColor = theme.MenuDimForeground
+		}
 		subtitle = mediaSubtitle(frame.Media)
-	}
-	titleSet := titleFaceSet(faces)
-	if !frame.PreparedMediaText {
 		title = ellipsizeFace(titleSet, title, px(layout.title.w, scale))
 	}
 	if title != "" {

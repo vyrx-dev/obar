@@ -242,13 +242,9 @@ func main() {
 		log.Printf("opill: keyboard input: %v", keyboardErr)
 	}
 
-	type recordingStopTarget struct {
-		pid        int
-		startTicks uint64
-	}
 	recordingStops := make(chan struct{}, 1)
 	recordingInstanceStops := make(chan recordingStopTarget, 1)
-	recordingStopFailures := make(chan struct{}, 1)
+	recordingStopCompletions := make(chan recordingStopCompletion, 4)
 	mediaJobs := make(chan mediaJob, actionQueueSize)
 	mediaSeekOutcomes := make(chan mediaSeekOutcome, 16)
 	mediaInteractions := make(chan mediaInteraction, 16)
@@ -906,19 +902,18 @@ func main() {
 					return system.RecordingIdentityMatches(target.pid, target.startTicks), nil
 				}
 				targetStop := func(ctx context.Context) error {
-					err := system.StopOrRunRecordingTarget(ctx, target.pid, target.startTicks)
-					if err != nil {
-						postSignal(recordingStopFailures)
-					}
-					return err
+					return runRecordingInstanceStop(ctx, target, recordingStopCompletions,
+						func(ctx context.Context, pid int, ticks uint64) error {
+							return system.StopOrRunRecordingTarget(ctx, pid, ticks)
+						})
 				}
 				if reply := requestRecordingStop(runCtx, probe, &recordingStopInFlight, &recordingWG, targetStop, logRecordingFailure); reply != "ok stopping" {
-					instance.SetRecordingStopInFlight(false, time.Now())
+					notifyRecordingStopCompletion(recordingStopCompletions, target)
 				}
 			}
-		case <-recordingStopFailures:
+		case completion := <-recordingStopCompletions:
 			if *benchMorph == 0 {
-				instance.SetRecordingStopInFlight(false, time.Now())
+				instance.CompleteRecordingStop(completion.pid, completion.startTicks, time.Now())
 			}
 		case <-recordingStops:
 			if *benchMorph == 0 {

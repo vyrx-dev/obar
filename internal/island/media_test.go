@@ -1160,4 +1160,32 @@ func TestEQSamplerAndWarmedMediaDrawZeroAllocations(t *testing.T) {
 	if expandedAllocs != 0 {
 		t.Fatalf("warmed expanded media Draw allocations = %v, want 0", expandedAllocs)
 	}
+
+	// Artist-only tracks exercise the fallback label cleanup path; prepared
+	// title state must keep both compact and expanded frames allocation-free.
+	artistOnly := MediaInfo{
+		Title: "", Artist: " Brad Sucks , , nero remix ", Album: "",
+		Playing: true, Visible: true, TrackGeneration: 2,
+	}
+	artistCompact := targetFrame(ModeMedia, testBase)
+	artistCompact.Media = artistOnly
+	artistCompact.EQElapsed = time.Second
+	artistCompactAllocs := testing.AllocsPerRun(20, func() {
+		benchSinkHits = Draw(compactPixels, CompactWidth, CompactHeight, CompactWidth*4, 1, artistCompact, faces)
+	})
+	if artistCompactAllocs != 0 {
+		t.Fatalf("artist-only compact media Draw allocations = %v, want 0", artistCompactAllocs)
+	}
+	artistExpanded := targetFrame(ModeExpanded, testBase)
+	artistExpanded.Media = artistOnly
+	artistExpanded.Media.Length = 5 * time.Minute
+	artistExpanded.MediaPosKnown = true
+	artistExpanded.MediaPosition = 93 * time.Second
+	artistExpanded.EQElapsed = time.Second
+	artistExpandedAllocs := testing.AllocsPerRun(10, func() {
+		benchSinkHits = Draw(expandedPixels, ExpandedWidth, ExpandedHeight, ExpandedWidth*4, 1, artistExpanded, faces)
+	})
+	if artistExpandedAllocs != 0 {
+		t.Fatalf("artist-only expanded media Draw allocations = %v, want 0", artistExpandedAllocs)
+	}
 }

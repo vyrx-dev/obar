@@ -38,6 +38,7 @@ type mediaTextCache struct {
 	total            string
 	recordingText    string
 	recordingBounded string
+	titleEmpty       bool
 }
 
 // prepareFrameTextLocked fills the presentation-ready, allocation-free strings
@@ -140,4 +141,5 @@ func prepareMediaFrameText(cache *mediaTextCache, faces *render.FaceSet, frame *
 	frame.PreparedTotalText = cache.total
 	frame.PreparedRecordingText = cache.recordingText
 	frame.PreparedRecordingBounded = cache.recordingBounded
+	frame.PreparedTitleEmpty = cache.titleEmpty
 }

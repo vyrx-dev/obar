@@ -384,12 +384,13 @@ func (c *Canvas) FillVerticalCapsuleF(x, top, bottom, width, radius float64, col
 	x0 := int32(math.Floor(x))
 	x1 := int32(math.Ceil(x + width))
 	var dSamples [4]float64
+	var validSamples [4]bool
 	for px := x0; px < x1; px++ {
 		active := 0
 		for sample := 0; sample < 4; sample++ {
 			sx := float64(px) + (float64(sample)+0.5)/4
 			if sx < x || sx > x+width {
-				dSamples[sample] = 0
+				validSamples[sample] = false
 				continue
 			}
 			d := 0.0
@@ -404,6 +405,7 @@ func (c *Canvas) FillVerticalCapsuleF(x, top, bottom, width, radius float64, col
 				}
 			}
 			dSamples[sample] = d
+			validSamples[sample] = true
 			active++
 		}
 		if active == 0 {
@@ -414,6 +416,9 @@ func (c *Canvas) FillVerticalCapsuleF(x, top, bottom, width, radius float64, col
 			rowBottom := rowTop + 1
 			sum := 0.0
 			for sample := 0; sample < 4; sample++ {
+				if !validSamples[sample] {
+					continue
+				}
 				d := dSamples[sample]
 				lo := rowTop
 				if top+d > lo {

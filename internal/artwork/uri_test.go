@@ -22,6 +22,7 @@ func TestNormalizeURIMatrix(t *testing.T) {
 		{"data missing comma", "data:image/png", "", false},
 		{"https direct spotify cdn", "https://i.scdn.co/image/abc123", "https://i.scdn.co/image/abc123", true},
 		{"https spotify legacy rewrite", "https://open.spotify.com/image/ab67616d00001e02d56e829cb8db19f77b1c79d1", "https://i.scdn.co/image/ab67616d00001e02d56e829cb8db19f77b1c79d1", true},
+		{"https spotify explicit 443 rewrite", "https://open.spotify.com:443/image/abc123", "https://i.scdn.co/image/abc123", true},
 		{"https spotify invalid id not rewritten", "https://open.spotify.com/image/not-valid!", "https://open.spotify.com/image/not-valid!", true},
 		{"https other path", "https://example.com/art/cover.webp?size=large", "https://example.com/art/cover.webp?size=large", true},
 		{"https default port removed", "https://example.com:443/a.png", "https://example.com/a.png", true},
@@ -50,5 +51,23 @@ func TestNormalizeURIMatrix(t *testing.T) {
 				t.Fatalf("NormalizeURI(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
 			}
 		})
+	}
+}
+
+func TestNormalizeURISpotifyIsIdempotentAndExplicit443MatchesCacheKey(t *testing.T) {
+	inputs := []string{
+		"https://open.spotify.com/image/abc123",
+		"https://open.spotify.com:443/image/abc123",
+		"https://i.scdn.co/image/abc123",
+	}
+	for _, input := range inputs {
+		first, ok := NormalizeURI(input)
+		if !ok || first != "https://i.scdn.co/image/abc123" {
+			t.Fatalf("NormalizeURI(%q) = (%q, %v)", input, first, ok)
+		}
+		second, ok := NormalizeURI(first)
+		if !ok || second != first {
+			t.Fatalf("NormalizeURI not idempotent for %q: %q -> %q", input, first, second)
+		}
 	}
 }

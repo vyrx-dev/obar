@@ -591,6 +591,9 @@ func TestLeftRightMiddlePanelOpenSwitchCloseAndMaskGating(t *testing.T) {
 
 	// Media transport and expanded Stop fire callbacks after matching release.
 	island.hits = gestureHits(PanelMedia, true, true)
+	island.hits.RecordingStopEnabled = true
+	island.hits.RecordingPID = 123
+	island.hits.RecordingStartTicks = 456
 	island.SetPanel(PanelMedia, time.Now())
 	island.mu.Lock()
 	island.state.Media = MediaInfo{

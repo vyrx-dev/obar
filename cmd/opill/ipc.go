@@ -206,6 +206,40 @@ func ipcListenerHandler(requests chan<- ipcRequest) ipc.Handler {
 	}
 }
 
+// recordingStopTarget is one displayed recorder instance captured by an
+// expanded Stop press; recordingStopCompletion is delivered for both success
+// and failure so the UI busy state clears when the operation finishes.
+type recordingStopTarget struct {
+	pid        int
+	startTicks uint64
+}
+
+type recordingStopCompletion struct {
+	pid        int
+	startTicks uint64
+}
+
+func notifyRecordingStopCompletion(ch chan<- recordingStopCompletion, target recordingStopTarget) {
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- recordingStopCompletion(target):
+	default:
+	}
+}
+
+func runRecordingInstanceStop(ctx context.Context, target recordingStopTarget, completions chan<- recordingStopCompletion,
+	stop func(context.Context, int, uint64) error,
+) error {
+	var err error
+	if stop != nil {
+		err = stop(ctx, target.pid, target.startTicks)
+	}
+	notifyRecordingStopCompletion(completions, target)
+	return err
+}
+
 // requestRecordingStop guards the recording stop action: it checks single-flight
 // state first, revalidates live recorder presence via isRecording (never trusting
 // a stale 2 s snapshot before invoking a toggle-style OBAR_RECORD_CMD), and runs

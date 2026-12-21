@@ -106,7 +106,7 @@ func (g *compactGesture) observeMotion(x, y int32) {
 			g.maxVertical = int32(ay)
 		}
 	}
-	if ay >= int64(theme.IslandSwipeMaxVertical) {
+	if ay > int64(theme.IslandSwipeMaxVertical) {
 		g.rejected = true
 	}
 	if ay > int64(theme.IslandSwipeSlop) && ay > ax {

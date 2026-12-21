@@ -492,7 +492,9 @@ func (s *State) SetRecordingState(info RecordingState, _ time.Time) bool {
 	} else {
 		info.Active = true
 		old := s.RecordingInfo
-		if old.Active && old.PID != 0 && info.PID == old.PID && !info.StartKnown && old.StartKnown {
+		if old.Active && old.StartKnown && old.PID > 0 && old.StartTicks > 0 &&
+			!info.StartKnown && info.PID > 0 && info.StartTicks > 0 &&
+			info.PID == old.PID && info.StartTicks == old.StartTicks {
 			info.StartTicks = old.StartTicks
 			info.StartBoot = old.StartBoot
 			info.StartKnown = true
