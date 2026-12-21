@@ -226,7 +226,7 @@ obar --wall set 3</code></pre>
       <pre><code class="language-bash">obar --osd brightness 75
 opill --osd brightness 70</code></pre>
     </div>
-    <p><code>--osd brightness &lt;0..100&gt;</code> accepts an integer from 0 through 100 and does not change monitor brightness. With <code>obar</code>, it displays the supplied reading on the focused output: Niri's focused output, then the last pointer-entered output, then the sole output when there are several and no focused or entered output is known. With <code>opill</code>, it displays on the pill's single selected startup output. It is the only OSD command; there is no <code>--osd volume</code>. The volume OSD is raised by scrolling the volume module, scrolling the expanded pill media panel or scrolling a visible volume OSD. See <a href="notifications-osd.html#external-brightness">external monitor brightness</a>.</p>
+    <p><code>--osd brightness &lt;0..100&gt;</code> accepts an integer from 0 through 100 and does not change monitor brightness. With <code>obar</code>, it displays the supplied reading on the focused output: Niri's focused output, then the last output the pointer entered, then the sole output when only one output exists. With several outputs and neither a focused nor a last-entered output, obar draws no OSD. With <code>opill</code>, it displays on the pill's single selected startup output. It is the only OSD command; there is no <code>--osd volume</code>. The volume OSD is raised by scrolling the volume module, scrolling the expanded pill media panel or scrolling a visible volume OSD. See <a href="notifications-osd.html#external-brightness">external monitor brightness</a>.</p>
     </div>
 
     <h3 id="opill">Companion pill commands</h3>

@@ -741,7 +741,7 @@ obar --osd brightness 75
 opill --osd brightness 70
 ```
 
-`--osd brightness <0..100>` accepts an integer from 0 through 100 and does not change monitor brightness. With `obar`, it displays the supplied reading on the focused output: Niri's focused output, then the last pointer-entered output, then the sole output when there are several and no focused or entered output is known. With `opill`, it displays on the pill's single selected startup output. It is the only OSD command; there is no `--osd volume`. The volume OSD is raised by scrolling the volume module, scrolling the expanded pill media panel or scrolling a visible volume OSD. See [external monitor brightness](https://vyrx-dev.github.io/obar/notifications-osd.html#external-brightness).
+`--osd brightness <0..100>` accepts an integer from 0 through 100 and does not change monitor brightness. With `obar`, it displays the supplied reading on the focused output: Niri's focused output, then the last output the pointer entered, then the sole output when only one output exists. With several outputs and neither a focused nor a last-entered output, obar draws no OSD. With `opill`, it displays on the pill's single selected startup output. It is the only OSD command; there is no `--osd volume`. The volume OSD is raised by scrolling the volume module, scrolling the expanded pill media panel or scrolling a visible volume OSD. See [external monitor brightness](https://vyrx-dev.github.io/obar/notifications-osd.html#external-brightness).
 
 ### Companion pill commands
 

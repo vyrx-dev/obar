@@ -824,6 +824,33 @@ def check_figures(pages: dict[str, Page]) -> None:
         for text, coord in entries:
             if not any(label_matches(text, label) for label, _ in expected_pairs):
                 fail(f"{page_name}: #{figure_id} has unexpected annotation label {text!r} at {axis}={coord}")
+        leader_coords: list[float] = []
+        for tag in re.finditer(r'<span\b[^>]*\bclass="[^"]*\bpond-leader\b[^"]*"[^>]*>', block):
+            coord_match = re.search(r"--y:\s*([0-9]+(?:\.[0-9]+)?)%", tag.group(0))
+            if not coord_match:
+                fail(f"{page_name}: #{figure_id} .pond-leader is missing its --y coordinate")
+                continue
+            leader_coords.append(round(float(coord_match.group(1)), 2))
+        note_coords: list[float] = []
+        for tag in re.finditer(r'<div\b[^>]*\bclass="[^"]*\bpond-note\b[^"]*"[^>]*>', block):
+            coord_match = re.search(r"--y:\s*([0-9]+(?:\.[0-9]+)?)%", tag.group(0))
+            if not coord_match:
+                fail(f"{page_name}: #{figure_id} .pond-note is missing its --y coordinate")
+                continue
+            note_coords.append(round(float(coord_match.group(1)), 2))
+        expected_leaders = (
+            sorted({round(coord, 2) for _, coord in expected_pairs}) if axis == "y" else []
+        )
+        if sorted(leader_coords) != expected_leaders:
+            fail(
+                f"{page_name}: #{figure_id} .pond-leader coordinates {sorted(leader_coords)} "
+                f"do not match expected annotations {expected_leaders}"
+            )
+        if sorted(note_coords) != expected_leaders:
+            fail(
+                f"{page_name}: #{figure_id} .pond-note coordinates {sorted(note_coords)} "
+                f"do not match expected annotations {expected_leaders}"
+            )
         if 'class="figure-scroll"' not in block and not re.search(r'class="[^"]*\bfigure-scroll\b', block):
             fail(f"{page_name}: #{figure_id} needs a local keyboard-focusable .figure-scroll region")
         if 'role="region"' not in block or 'aria-label="' not in block:
@@ -1397,8 +1424,24 @@ def check_css_js(pages: dict[str, Page]) -> None:
             fail(f"assets/site.js: obsolete prompt or preview runtime remains: {needle}")
     if len(re.findall(r"\b(?:setTimeout|setInterval)\s*\(", js)) != 1:
         fail("assets/site.js: only the copy feedback timeout may exist; no sponsor auto-open timer is allowed")
-    if len(re.findall(r"\bopenSponsor\s*\(", js)) != 1:
-        fail("assets/site.js: openSponsor must only be declared once and triggered explicitly by a click")
+    sponsor_references = list(re.finditer(r"\bopenSponsor\b", js))
+    declarations = list(re.finditer(r"\bfunction\s+openSponsor\s*\([^)]*\)\s*\{", js))
+    click_bindings = list(
+        re.finditer(r'\baddEventListener\(\s*["\']click["\']\s*,\s*openSponsor\b', js)
+    )
+    allowed_sponsor_spans = [
+        (match.start(), match.end()) for match in declarations + click_bindings
+    ]
+    if len(declarations) != 1:
+        fail("assets/site.js: openSponsor must be declared exactly once with function openSponsor")
+    if not click_bindings:
+        fail("assets/site.js: openSponsor must be bound to an explicit click handler")
+    for ref in sponsor_references:
+        if not any(start <= ref.start() and ref.end() <= end for start, end in allowed_sponsor_spans):
+            line = js.count("\n", 0, ref.start()) + 1
+            fail(
+                f"assets/site.js:{line}: openSponsor may only be declared and bound to explicit click handlers"
+            )
     if js.count("sponsorModal.hidden = false") != 1:
         fail("assets/site.js: sponsor modal reveal must happen only inside openSponsor")
     sponsor_marker = "/* ---------------------------------------------------------- sponsorship */"
@@ -1574,7 +1617,15 @@ def check_commands_reference(pages: dict[str, Page]) -> None:
                 codes = [html_unescape(code).strip() for code in re.findall(r"<code>(.*?)</code>", row, flags=re.S)]
                 if not codes:
                     continue
+                if codes[0] in parsed_rows:
+                    fail(f"commands.html: duplicate menu card row {codes[0]!r}")
+                    continue
                 parsed_rows[codes[0]] = codes[1:]
+            if len(parsed_rows) != len(expected_menu_cards):
+                fail(
+                    f"commands.html: expected exactly {len(expected_menu_cards)} menu card rows, "
+                    f"found {len(parsed_rows)}"
+                )
             if list(parsed_rows.keys()) != list(expected_menu_cards.keys()):
                 fail(
                     "commands.html: menu card names or order do not match the catalogue: "
