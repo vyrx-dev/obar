@@ -90,6 +90,66 @@ type MediaInfo struct {
 	Visible bool
 }
 
+// PanelKind identifies one expanded island panel. PanelNone is the resting
+// compact state; every other value is a panel that can own the expanded hold.
+type PanelKind uint8
+
+const (
+	PanelNone PanelKind = iota
+	PanelMedia
+	PanelQuick
+	PanelWallpaper
+	PanelNotifications
+)
+
+// String returns the stable lowercase panel name used by tests and diagnostics.
+func (p PanelKind) String() string {
+	switch p {
+	case PanelNone:
+		return "none"
+	case PanelMedia:
+		return "media"
+	case PanelQuick:
+		return "quick"
+	case PanelWallpaper:
+		return "wallpaper"
+	case PanelNotifications:
+		return "notifications"
+	default:
+		return "unknown"
+	}
+}
+
+// PanelMask gates which panels may be opened. PanelNone is always allowed;
+// Island treats a zero mask as PanelMaskMedia.
+type PanelMask uint8
+
+const (
+	PanelMaskMedia PanelMask = 1 << iota
+	PanelMaskQuick
+	PanelMaskWallpaper
+	PanelMaskNotifications
+	PanelMaskAll = PanelMaskMedia | PanelMaskQuick | PanelMaskWallpaper | PanelMaskNotifications
+)
+
+// Allows reports whether mask permits opening kind. PanelNone is always allowed.
+func (m PanelMask) Allows(kind PanelKind) bool {
+	switch kind {
+	case PanelNone:
+		return true
+	case PanelMedia:
+		return m&PanelMaskMedia != 0
+	case PanelQuick:
+		return m&PanelMaskQuick != 0
+	case PanelWallpaper:
+		return m&PanelMaskWallpaper != 0
+	case PanelNotifications:
+		return m&PanelMaskNotifications != 0
+	default:
+		return false
+	}
+}
+
 // State is the deterministic priority state machine. Every mutator takes an
 // explicit time.Time so tests and benchmarks never depend on wall time. The
 // zero value is ready except for Now, which the first event or Tick sets.
@@ -110,8 +170,9 @@ type State struct {
 	workspaceSeen         bool
 	focusedWorkspaceID    uint64
 	focusedWorkspaceLabel string
-	expanded              bool
-	expandedUntil         time.Time
+	panel                 PanelKind
+	panelUntil            time.Time
+	panelPaused           bool
 }
 
 // NewState returns an empty resting Clock state.
@@ -126,8 +187,10 @@ func (s *State) Tick(now time.Time) Mode {
 	if s.osdActive && !now.Before(s.osdUntil) {
 		s.osdActive = false
 	}
-	if s.expanded && !now.Before(s.expandedUntil) {
-		s.expanded = false
+	if s.panel != PanelNone && !s.panelPaused && !now.Before(s.panelUntil) {
+		s.panel = PanelNone
+		s.panelUntil = time.Time{}
+		s.panelPaused = false
 	}
 	if s.workspaceActive && !now.Before(s.workspaceUntil) {
 		s.workspaceActive = false
@@ -140,7 +203,7 @@ func (s *State) computeMode() Mode {
 	switch {
 	case s.osdActive:
 		return ModeOSD
-	case s.expanded:
+	case s.panel != PanelNone:
 		return ModeExpanded
 	case s.workspaceActive:
 		return ModeWorkspace
@@ -151,8 +214,11 @@ func (s *State) computeMode() Mode {
 	}
 }
 
-// Expanded reports whether the expanded panel hold is currently active.
-func (s *State) Expanded() bool { return s.expanded }
+// Panel returns the active panel kind, or PanelNone while resting.
+func (s *State) Panel() PanelKind { return s.panel }
+
+// Expanded reports whether an expanded panel hold is currently active.
+func (s *State) Expanded() bool { return s.panel != PanelNone }
 
 // ObserveOSD consumes a brightness or volume snapshot. ok=false leaves the
 // baseline untouched. The first valid reading for each source seeds the silent
@@ -171,6 +237,12 @@ func (s *State) ObserveOSD(level OSDLevel, ok bool, now time.Time) bool {
 	index := 0
 	if level.Kind == OSDVolume {
 		index = 1
+	}
+	if s.Mode == ModeExpanded && s.panel == PanelQuick {
+		s.osdSeen[index] = true
+		s.osdLast[index] = level
+		s.OSD = level
+		return false
 	}
 	if !s.osdSeen[index] {
 		s.osdSeen[index] = true
@@ -288,38 +360,96 @@ func (s *State) SetRecording(recording bool) bool {
 	return true
 }
 
-// ToggleExpanded toggles the expanded panel hold. Opening starts the 8 s
-// inactivity deadline; closing clears it immediately.
+// SetPanel opens, switches or closes the panel at now. Closing clears the
+// deadline and paused flag; opening starts the 8 s inactivity deadline.
+func (s *State) SetPanel(kind PanelKind, now time.Time) PanelKind {
+	s.Tick(now)
+	return s.setPanelLocked(kind, now)
+}
+
+func (s *State) setPanelLocked(kind PanelKind, now time.Time) PanelKind {
+	if kind == PanelNone {
+		s.panel = PanelNone
+		s.panelUntil = time.Time{}
+		s.panelPaused = false
+	} else {
+		s.panel = kind
+		s.panelPaused = false
+		s.panelUntil = now.Add(ExpandedIdleDuration)
+	}
+	s.Mode = s.computeMode()
+	return s.panel
+}
+
+// TogglePanel closes the panel when kind is PanelNone or already active,
+// otherwise opens or switches to kind.
+func (s *State) TogglePanel(kind PanelKind, now time.Time) PanelKind {
+	s.Tick(now)
+	if kind == PanelNone || s.panel == kind {
+		return s.setPanelLocked(PanelNone, now)
+	}
+	return s.setPanelLocked(kind, now)
+}
+
+// TouchPanel refreshes the 8 s inactivity deadline while a panel is open and
+// not paused. It reports whether the deadline changed.
+func (s *State) TouchPanel(now time.Time) bool {
+	s.Tick(now)
+	if s.panel == PanelNone || s.panelPaused {
+		return false
+	}
+	previous := s.panelUntil
+	s.panelUntil = now.Add(ExpandedIdleDuration)
+	return !previous.Equal(s.panelUntil)
+}
+
+// SetPanelIdlePaused pauses or resumes inactivity auto-collapse while a panel
+// is open. Resuming refreshes the 8 s deadline; it reports whether the pause
+// state changed.
+func (s *State) SetPanelIdlePaused(paused bool, now time.Time) bool {
+	s.Tick(now)
+	if s.panel == PanelNone || s.panelPaused == paused {
+		return false
+	}
+	s.panelPaused = paused
+	if !paused {
+		s.panelUntil = now.Add(ExpandedIdleDuration)
+	}
+	return true
+}
+
+// ToggleExpanded toggles the expanded hold. Opening uses the Media panel and
+// closing collapses any open panel immediately.
 func (s *State) ToggleExpanded(now time.Time) bool {
-	return s.SetExpanded(!s.expanded, now)
+	s.Tick(now)
+	if s.panel != PanelNone {
+		s.setPanelLocked(PanelNone, now)
+		return false
+	}
+	s.setPanelLocked(PanelMedia, now)
+	return true
 }
 
 // SetExpanded idempotently opens or closes the expanded panel hold at now and
-// returns the resulting expanded state. Expanding refreshes the 8 s inactivity
-// deadline; collapsing clears it while preserving any active OSD hold.
+// returns the resulting expanded state. Expanding preserves the active panel
+// (defaulting to Media) and refreshes the 8 s deadline; collapsing closes it.
 func (s *State) SetExpanded(expanded bool, now time.Time) bool {
 	s.Tick(now)
 	if expanded {
-		s.expanded = true
-		s.expandedUntil = now.Add(ExpandedIdleDuration)
+		kind := s.panel
+		if kind == PanelNone {
+			kind = PanelMedia
+		}
+		s.setPanelLocked(kind, now)
 	} else {
-		s.expanded = false
-		s.expandedUntil = time.Time{}
+		s.setPanelLocked(PanelNone, now)
 	}
-	s.Mode = s.computeMode()
-	return s.expanded
+	return s.panel != PanelNone
 }
 
 // TouchExpanded refreshes the 8 s inactivity deadline while the panel is open.
 func (s *State) TouchExpanded(now time.Time) bool {
-	s.Tick(now)
-	if !s.expanded {
-		return false
-	}
-	previous := s.expandedUntil
-	s.expandedUntil = now.Add(ExpandedIdleDuration)
-	s.Mode = s.computeMode()
-	return !previous.Equal(s.expandedUntil)
+	return s.TouchPanel(now)
 }
 
 // NextExpiry returns the exact earliest active hold deadline. It reports false
@@ -338,7 +468,7 @@ func (s *State) NextExpiry() (time.Time, bool) {
 		}
 	}
 	consider(s.osdActive, s.osdUntil)
-	consider(s.expanded, s.expandedUntil)
+	consider(s.panel != PanelNone && !s.panelPaused, s.panelUntil)
 	consider(s.workspaceActive, s.workspaceUntil)
 	return earliest, found
 }

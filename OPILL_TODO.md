@@ -52,16 +52,15 @@ Based on the visual references saved locally in `docs/research/references/`:
 
 Features worth bringing over from `obar` without duplicating underlying backends or bloating `opill`'s idle footprint:
 
-- [ ] **Click-outside-to-dismiss**: Map a lazy transparent click-catcher layer surface only while the pill is expanded (unmapped when collapsed for zero idle overhead).
+- [x] **Click-outside-to-dismiss & panel state machine (Phase 1)**: Mapped a lazy scale-1 transparent click-catcher layer surface (`opill-catcher`) using `Hide()`/`Show()` reuse + `LayerOverlay` elevation (`LayerSurface.SetLayer`) while any panel is open (`+0.26 MiB` PSS open, `0` FD/shmem leaks, destroyed cleanly on `Close()` after dispatch shutdown). Added `PanelKind` + `PanelMask` and 4 geometry tiers (`Compact`, `Expanded`, `Panel`, `Wide`), and finalized gesture routing (left-click → Media, right-click → Quick Panel, middle-click → Wallpaper Carousel; removed right-click `PlayPause`).
 - [ ] **Expanded wallpaper carousel (`opill-wallpaper-carousel-reference.png`)**:
   - Reuse `internal/wallpaper` (shared scan, selection, detached `swaybg` manager, and thumbnail cache — keeping carousel UI state, search query, and animations strictly inside `internal/island`).
   - Top-left search toggle + centered `"Search wallpapers..."` input bar, horizontal 5-card rounded thumbnail strip with centered highlighted active card and filename caption.
   - Temporary keyboard focus (`wl.KeyboardOnDemand`) acquired **only** while search/carousel is open and released immediately on close.
   - Expose via `opill --wall open` (and bare `opill --wall`), matching `obar --wall`.
-  - Update `internal/wallpaper` cache pruning (`warm.go`/`cache.go`) before enabling `opill` warming so `obar` and `opill` preview sizes never evict each other's thumbnails.
-- [ ] **Quick settings overview (`pond-annotated-diagram-inspiration.png`)**:
-  - Priority-ordered compact quick-controls panel reusing existing `internal/network`, `internal/bluetooth`, `internal/audio`, and `internal/battery` + `internal/powerprofile` backends lazily (created on open, released on close — zero idle RSS growth).
-  - **Gesture decision required before implementation**: Right-click currently triggers MPRIS `PlayPause` (`internal/island/island.go:723–728`). Explicitly reconcile whether quick settings binds to right-click (moving play/pause to middle-click or expanded controls) or middle-click.
+  - Share `204×115` thumbnail disk cache keys with `obar` and call `ClearMemory()` on close.
+- [ ] **Quick settings overview (`pond-annotated-diagram-inspiration.png`, `344×216`, right-click)**:
+  - Priority-ordered compact quick-controls panel reusing existing `internal/network`, `internal/bluetooth`, `internal/audio`, `internal/brightness` (adding `Snapshot`/`SetPercent`/`Step`), `internal/battery`, `internal/aiusage` (mandatory AI Usage row via shared helpers extracted from `cmd/obar/aiusage.go`), and `internal/system` (single-line `CPU · RAM · Disk` telemetry via demand mask only while open — zero idle polling/RSS growth).
   - Expose via `opill --menu <settings|wallpaper|media>` or `opill --pill <settings|wallpaper>` consistently with `obar --menu`.
 - [ ] **Notification preview morph**: Optional compact toast morph reusing `internal/notify` cleanly when `obar` is not running (must cleanly release `org.freedesktop.Notifications` on `--switch` handoff).
 

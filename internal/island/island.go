@@ -1,9 +1,12 @@
 package island
 
 import (
+	"log"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/rajveermalviya/go-wayland/wayland/client"
 
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
@@ -16,18 +19,24 @@ type Tier uint8
 const (
 	TierCompact Tier = iota
 	TierExpanded
+	TierPanel
+	TierWide
 )
 
 // Callbacks are the side-effecting actions the pointer routes out to the
 // daemon. They run outside Island's locks; callers should keep them
 // non-blocking (for example by posting to the main loop).
 type Callbacks struct {
-	OnStopRecording  func()
-	OnMediaPrev      func()
-	OnMediaPlayPause func()
-	OnMediaNext      func()
-	OnWorkspaceStep  func(notches int)
-	OnVolumeStep     func(notches int)
+	OnStopRecording      func()
+	OnMediaPrev          func()
+	OnMediaPlayPause     func()
+	OnMediaNext          func()
+	OnWorkspaceStep      func(notches int)
+	OnVolumeStep         func(notches int)
+	OnBrightnessStep     func(notches int)
+	OnWallpaperStep      func(notches int)
+	OnNotificationScroll func(notches int)
+	OnPanelChange        func(previous, current PanelKind)
 }
 
 type islandAction struct {
@@ -35,11 +44,45 @@ type islandAction struct {
 	syncTier   bool
 }
 
-func tierSize(tier Tier) (int32, int32) {
-	if tier == TierExpanded {
+// catcherSurface is the minimal click-catcher surface Island needs: enough to
+// realize, show, hide, destroy and route pointer presses without touching
+// Wayland in tests.
+type catcherSurface interface {
+	Realize() error
+	Show()
+	Hide()
+	Destroy()
+	Surface() *client.Surface
+}
+
+func tierSizeFor(tier Tier, outputLogicalWidth int32) (int32, int32) {
+	switch tier {
+	case TierExpanded:
 		return ExpandedWidth, ExpandedHeight
+	case TierPanel:
+		return PanelWidth, PanelHeight
+	case TierWide:
+		width, height := WideWidth, WideHeight
+		if outputLogicalWidth > 0 && outputLogicalWidth < width {
+			width = outputLogicalWidth
+		}
+		return width, height
+	default:
+		return CompactWidth, CompactHeight
 	}
-	return CompactWidth, CompactHeight
+}
+
+func tierForPanel(panel PanelKind) Tier {
+	switch panel {
+	case PanelMedia:
+		return TierExpanded
+	case PanelQuick, PanelNotifications:
+		return TierPanel
+	case PanelWallpaper:
+		return TierWide
+	default:
+		return TierCompact
+	}
 }
 
 // Island owns the opill layer surface, its deterministic state and geometry,
@@ -49,27 +92,39 @@ func tierSize(tier Tier) (int32, int32) {
 // (leaf lock, never held across Wayland calls).
 type Island struct {
 	client  *wl.Client
+	output  *wl.Output
 	surface *wl.LayerSurface
 	pointer *wl.PointerRouter
 	faces   *render.FaceSet
 
-	// Optional hooks for unit testing surface resize / invalidation races.
+	// Optional hooks for unit testing surface resize / invalidation races and
+	// panel lifecycle without a Wayland compositor.
 	setSizeFn    func(width, height int32) error
 	invalidateFn func()
+	newCatcherFn func() (catcherSurface, error)
+	setLayerFn   func(layer uint32) error
 
 	callbacks Callbacks
 
 	resizeMu sync.Mutex
 
-	mu          sync.Mutex
-	state       *State
-	geom        *Geometry
-	paintedGeom Geometry
-	tier        Tier
-	appliedTier Tier
-	hover       HitTarget
-	hits        HitRects
-	closed      bool
+	mu                 sync.Mutex
+	state              *State
+	geom               *Geometry
+	paintedGeom        Geometry
+	tier               Tier
+	appliedTier        Tier
+	appliedPanel       PanelKind
+	overlayActive      bool
+	catcher            catcherSurface
+	catcherShown       bool
+	catcherFailureOnce sync.Once
+	layerFailureOnce   sync.Once
+	hover              HitTarget
+	hits               HitRects
+	closed             bool
+	outputLogicalWidth int32
+	enabledPanels      PanelMask
 
 	timer         *time.Timer
 	timerDeadline time.Time
@@ -83,11 +138,22 @@ type Island struct {
 	drawMaxNs      atomic.Uint64
 }
 
+// panelEnabled gates panel openings, treating a zero mask as PanelMaskMedia.
+func (i *Island) panelEnabled(kind PanelKind) bool {
+	mask := i.enabledPanels
+	if mask == 0 {
+		mask = PanelMaskMedia
+	}
+	return mask.Allows(kind)
+}
+
 // Options configures optional layer-surface behaviour for an Island.
 type Options struct {
 	// ExclusiveZone reserves CompactExclusiveZone logical pixels at the top
 	// edge so tiled windows never extend underneath the floating pill.
 	ExclusiveZone bool
+	// EnabledPanels gates which panels may open. Zero defaults to PanelMaskMedia.
+	EnabledPanels PanelMask
 }
 
 // New creates the top-anchored opill layer surface with default exclusive-zone
@@ -105,21 +171,38 @@ func NewWithOptions(client *wl.Client, output *wl.Output, info wl.OutputInfo, fa
 	if scale < 1 {
 		scale = 1
 	}
+	enabledPanels := opts.EnabledPanels
+	if enabledPanels == 0 {
+		enabledPanels = PanelMaskMedia
+	}
+	outputLogicalWidth := int32(0)
+	if info.Width > 0 {
+		outputLogicalWidth = info.Width / scale
+	}
 	now := time.Now()
 	state := NewState()
 	state.Tick(now)
 	geom := NewGeometry()
+	geom.SetMaxWidth(float64(outputLogicalWidth))
 	geom.SetTarget(ModeClock, 0, false, now)
+	layer := uint32(wl.LayerTop)
+	if !client.SupportsSetLayer() {
+		layer = wl.LayerOverlay
+	}
 	instance := &Island{
-		client:      client,
-		faces:       faces,
-		callbacks:   callbacks,
-		state:       state,
-		geom:        geom,
-		paintedGeom: *geom,
-		tier:        TierCompact,
-		appliedTier: TierCompact,
-		expiries:    make(chan struct{}, 1),
+		client:             client,
+		output:             output,
+		faces:              faces,
+		callbacks:          callbacks,
+		state:              state,
+		geom:               geom,
+		paintedGeom:        *geom,
+		tier:               TierCompact,
+		appliedTier:        TierCompact,
+		appliedPanel:       PanelNone,
+		outputLogicalWidth: outputLogicalWidth,
+		enabledPanels:      enabledPanels,
+		expiries:           make(chan struct{}, 1),
 	}
 	exclusiveZone := int32(0)
 	if opts.ExclusiveZone {
@@ -132,7 +215,7 @@ func NewWithOptions(client *wl.Client, output *wl.Output, info wl.OutputInfo, fa
 		Width:         CompactWidth,
 		Height:        CompactHeight,
 		ExclusiveZone: exclusiveZone,
-		Layer:         wl.LayerTop,
+		Layer:         layer,
 		Keyboard:      wl.KeyboardNone,
 		Scale:         scale,
 		SingleBuffer:  false,
@@ -170,15 +253,19 @@ func (i *Island) AttachPointer(router *wl.PointerRouter) {
 func (i *Island) Expiries() <-chan struct{} { return i.expiries }
 
 // Close stops the hold timer, removes pointer handlers and destroys the
-// surface.
+// context catcher before destroying the island surface.
 func (i *Island) Close() {
 	if i == nil {
 		return
 	}
 	i.resizeMu.Lock()
-	defer i.resizeMu.Unlock()
 
 	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		i.resizeMu.Unlock()
+		return
+	}
 	i.closed = true
 	if i.timer != nil {
 		i.timer.Stop()
@@ -187,12 +274,36 @@ func (i *Island) Close() {
 	i.timerDeadline = time.Time{}
 	surface := i.surface
 	pointer := i.pointer
+	catcher := i.catcher
+	prevPanel := i.appliedPanel
+	if prevPanel == PanelNone {
+		prevPanel = i.state.Panel()
+	}
+	if i.state != nil && i.state.Panel() != PanelNone {
+		i.state.SetPanel(PanelNone, i.state.Now)
+	}
+	i.catcher = nil
+	i.catcherShown = false
+	i.appliedPanel = PanelNone
+	i.overlayActive = false
 	i.mu.Unlock()
+	if catcher != nil {
+		if pointer != nil {
+			pointer.Forget(catcher.Surface())
+		}
+		catcher.Destroy()
+	}
 	if pointer != nil && surface != nil {
 		pointer.Forget(surface.Surface())
 	}
 	if surface != nil {
 		surface.Destroy()
+	}
+	i.resizeMu.Unlock()
+	if prevPanel != PanelNone {
+		if cb := i.callbacks.OnPanelChange; cb != nil {
+			cb(prevPanel, PanelNone)
+		}
 	}
 }
 
@@ -239,23 +350,32 @@ func (i *Island) scheduleTimerLocked(now time.Time) {
 }
 
 func (i *Island) resolveTierLocked(animating bool) bool {
-	expandedNeeded := i.state.Expanded() || i.state.Mode == ModeExpanded
-	if expandedNeeded {
-		if i.tier != TierExpanded {
-			i.tier = TierExpanded
-			return true
+	neededTier := tierForPanel(i.state.Panel())
+	changed := false
+	if neededTier > i.tier {
+		// Grow immediately before the panel morph starts so the larger surface
+		// already exists for the first frame.
+		i.tier = neededTier
+		changed = true
+	} else if neededTier < i.tier {
+		// Keep the larger tier until the shrink morph has fully settled so no
+		// frame is ever clipped to a smaller surface mid-morph.
+		targetSettled := !animating && !i.geom.Animating() &&
+			i.geom.Mode == i.state.Mode &&
+			(i.state.Mode != ModeExpanded || i.geom.Panel == i.state.Panel())
+		if targetSettled {
+			i.tier = neededTier
+			changed = true
 		}
-		return i.appliedTier != i.tier
 	}
-	if i.tier == TierExpanded && !animating && !i.geom.Animating() && i.geom.Mode != ModeExpanded {
-		i.tier = TierCompact
+	if changed || i.appliedTier != i.tier {
 		return true
 	}
-	return i.appliedTier != i.tier
+	return false
 }
 
 func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
-	pillMoved := i.geom.SetTarget(i.state.Mode, len(i.state.Workspaces), i.state.Recording, now)
+	pillMoved := i.geom.SetTargetPanel(i.state.Mode, i.state.Panel(), len(i.state.Workspaces), i.state.Recording, now)
 	wsMoved := false
 	if i.state.Mode == ModeWorkspace {
 		wsMoved = i.geom.SetWorkspaces(i.state.Workspaces, now)
@@ -271,13 +391,227 @@ func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
 	}
 }
 
-func (i *Island) applyAction(action islandAction) {
-	if !action.invalidate && !action.syncTier {
+func (i *Island) supportsSetLayer() bool {
+	if i.setLayerFn != nil {
+		return true
+	}
+	return i.client != nil && i.client.SupportsSetLayer()
+}
+
+func (i *Island) applyLayer(layer uint32) error {
+	if i.setLayerFn != nil {
+		return i.setLayerFn(layer)
+	}
+	if i.surface != nil {
+		return i.surface.SetLayer(layer)
+	}
+	return nil
+}
+
+func (i *Island) createCatcher() (catcherSurface, error) {
+	if i.newCatcherFn != nil {
+		return i.newCatcherFn()
+	}
+	if i.client == nil {
+		return nil, nil
+	}
+	catcher, err := wl.NewLayerSurface(i.client, wl.SurfaceOptions{
+		Output:        i.output,
+		Namespace:     "opill-catcher",
+		Anchor:        wl.AnchorTop | wl.AnchorBottom | wl.AnchorLeft | wl.AnchorRight,
+		Width:         0,
+		Height:        0,
+		ExclusiveZone: -1,
+		Layer:         wl.LayerTop,
+		Keyboard:      wl.KeyboardNone,
+		Scale:         1,
+		SingleBuffer:  true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	catcher.Draw = func([]byte, int32, int32, int32, int32) {}
+	return catcher, nil
+}
+
+func (i *Island) setOverlayActive(active bool) {
+	i.mu.Lock()
+	i.overlayActive = active
+	i.mu.Unlock()
+}
+
+// setPillLayer reconciles the pill's stacking layer, leaving overlayActive
+// unchanged on failure so a later sync or panel transition retries.
+func (i *Island) setPillLayer(layer uint32, active bool) bool {
+	if !i.supportsSetLayer() {
+		i.setOverlayActive(active)
+		return true
+	}
+	i.mu.Lock()
+	current := i.overlayActive
+	i.mu.Unlock()
+	if current == active {
+		return true
+	}
+	if err := i.applyLayer(layer); err != nil {
+		i.layerFailureOnce.Do(func() {
+			log.Printf("opill: set layer %d: %v", layer, err)
+		})
+		return false
+	}
+	i.setOverlayActive(active)
+	return true
+}
+
+// showCatcher lazily creates the click catcher on first use, then reuses it by
+// showing the hidden surface on later opens.
+func (i *Island) showCatcher() {
+	i.mu.Lock()
+	catcher := i.catcher
+	shown := i.catcherShown
+	i.mu.Unlock()
+	if catcher == nil {
+		created, err := i.createCatcher()
+		switch {
+		case err != nil:
+			i.catcherFailureOnce.Do(func() {
+				log.Printf("opill: create click catcher: %v", err)
+			})
+			return
+		case created == nil:
+			return
+		}
+		if i.pointer != nil && created.Surface() != nil {
+			i.pointer.On(created.Surface(), func(_, _ int32, button uint32, _ uint64) {
+				i.onCatcherPress(button)
+			})
+		}
+		if err := created.Realize(); err != nil {
+			if i.pointer != nil {
+				i.pointer.Forget(created.Surface())
+			}
+			created.Destroy()
+			i.catcherFailureOnce.Do(func() {
+				log.Printf("opill: realize click catcher: %v", err)
+			})
+			return
+		}
+		i.mu.Lock()
+		i.catcher = created
+		i.catcherShown = true
+		i.mu.Unlock()
 		return
 	}
-	i.resizeMu.Lock()
-	defer i.resizeMu.Unlock()
+	if shown {
+		return
+	}
+	catcher.Show()
+	i.mu.Lock()
+	i.catcherShown = true
+	i.mu.Unlock()
+}
 
+func (i *Island) hideCatcher() {
+	i.mu.Lock()
+	catcher := i.catcher
+	shown := i.catcherShown
+	i.mu.Unlock()
+	if catcher == nil || !shown {
+		return
+	}
+	catcher.Hide()
+	i.mu.Lock()
+	i.catcherShown = false
+	i.mu.Unlock()
+}
+
+// syncPanelLocked reconciles the lazy click catcher and overlay layer with the
+// state's current panel. It runs under resizeMu and never holds i.mu while
+// calling into Wayland-adjacent objects.
+func (i *Island) syncPanelLocked() (prev, next PanelKind, changed bool) {
+	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return PanelNone, PanelNone, false
+	}
+	desired := i.state.Panel()
+	prev = i.appliedPanel
+	overlayActive := i.overlayActive
+	catcher := i.catcher
+	catcherShown := i.catcherShown
+	i.mu.Unlock()
+
+	if desired == prev {
+		if desired == PanelNone {
+			if catcher != nil && catcherShown {
+				i.hideCatcher()
+			}
+			if overlayActive {
+				i.setPillLayer(wl.LayerTop, false)
+			}
+			return prev, desired, false
+		}
+		if !overlayActive {
+			if !i.setPillLayer(wl.LayerOverlay, true) {
+				return prev, desired, false
+			}
+			i.showCatcher()
+		} else if catcher != nil && !catcherShown {
+			i.showCatcher()
+		}
+		return prev, desired, false
+	}
+	next = desired
+
+	switch {
+	case prev == PanelNone && desired != PanelNone:
+		if !i.setPillLayer(wl.LayerOverlay, true) {
+			i.mu.Lock()
+			i.appliedPanel = desired
+			i.mu.Unlock()
+			return prev, next, true
+		}
+		i.showCatcher()
+		i.mu.Lock()
+		i.appliedPanel = desired
+		i.mu.Unlock()
+		return prev, next, true
+
+	case prev != PanelNone && desired != PanelNone:
+		// Switching between open panels reuses the shown catcher and layer,
+		// retrying elevation only if an earlier SetLayer failed.
+		retriedElevation := false
+		if !overlayActive {
+			if !i.setPillLayer(wl.LayerOverlay, true) {
+				i.mu.Lock()
+				i.appliedPanel = desired
+				i.mu.Unlock()
+				return prev, next, true
+			}
+			retriedElevation = true
+		}
+		if retriedElevation || (catcher != nil && !catcherShown) {
+			i.showCatcher()
+		}
+		i.mu.Lock()
+		i.appliedPanel = desired
+		i.mu.Unlock()
+		return prev, next, true
+
+	case prev != PanelNone && desired == PanelNone:
+		if catcher != nil && catcherShown {
+			i.hideCatcher()
+		}
+		i.setPillLayer(wl.LayerTop, false)
+		i.mu.Lock()
+		i.appliedPanel = PanelNone
+		i.mu.Unlock()
+		return prev, next, true
+	}
+	return prev, next, false
+}
+
+func (i *Island) resizeTierLocked(action islandAction) {
 	invalidate := action.invalidate
 	for {
 		i.mu.Lock()
@@ -290,6 +624,7 @@ func (i *Island) applyAction(action islandAction) {
 		invalidateFn := i.invalidateFn
 		desired := i.tier
 		applied := i.appliedTier
+		outputLogicalWidth := i.outputLogicalWidth
 		if setSizeFn == nil && surface == nil {
 			// Headless test instance without a Wayland surface.
 			i.appliedTier = desired
@@ -309,7 +644,7 @@ func (i *Island) applyAction(action islandAction) {
 			return
 		}
 
-		width, height := tierSize(desired)
+		width, height := tierSizeFor(desired, outputLogicalWidth)
 		var err error
 		if setSizeFn != nil {
 			err = setSizeFn(width, height)
@@ -332,6 +667,24 @@ func (i *Island) applyAction(action islandAction) {
 		i.appliedTier = desired
 		i.mu.Unlock()
 		invalidate = true
+	}
+}
+
+func (i *Island) applyAction(action islandAction) {
+	if !action.invalidate && !action.syncTier {
+		return
+	}
+	i.resizeMu.Lock()
+	prevPanel, nextPanel, panelChanged := i.syncPanelLocked()
+	if panelChanged {
+		action.invalidate = true
+	}
+	i.resizeTierLocked(action)
+	i.resizeMu.Unlock()
+	if panelChanged && prevPanel != nextPanel {
+		if cb := i.callbacks.OnPanelChange; cb != nil {
+			cb(prevPanel, nextPanel)
+		}
 	}
 }
 
@@ -472,6 +825,104 @@ func (i *Island) SetRecording(recording bool, now time.Time) bool {
 	return changed
 }
 
+// Panel returns the active panel kind, or PanelNone while resting.
+func (i *Island) Panel() PanelKind {
+	if i == nil {
+		return PanelNone
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.state.Panel()
+}
+
+// SetPanel opens or switches to kind at now, refreshing the inactivity
+// deadline, or closes the panel when kind is PanelNone. Disabled panels cannot
+// be opened; the call then leaves the current panel unchanged.
+func (i *Island) SetPanel(kind PanelKind, now time.Time) PanelKind {
+	if i == nil {
+		return PanelNone
+	}
+	i.mu.Lock()
+	if i.closed {
+		p := i.state.Panel()
+		i.mu.Unlock()
+		return p
+	}
+	if kind != PanelNone && !i.panelEnabled(kind) {
+		p := i.state.Panel()
+		i.mu.Unlock()
+		return p
+	}
+	i.state.Tick(now)
+	previous := i.state.Panel()
+	next := i.state.SetPanel(kind, now)
+	action := i.finishUpdateLocked(now, previous != next)
+	i.mu.Unlock()
+	i.applyAction(action)
+	return next
+}
+
+// TogglePanel closes the panel when kind matches the open panel (or is
+// PanelNone), otherwise opens or switches to kind when it is enabled.
+func (i *Island) TogglePanel(kind PanelKind, now time.Time) PanelKind {
+	if i == nil {
+		return PanelNone
+	}
+	i.mu.Lock()
+	if i.closed {
+		p := i.state.Panel()
+		i.mu.Unlock()
+		return p
+	}
+	i.state.Tick(now)
+	current := i.state.Panel()
+	opening := kind != PanelNone && current != kind
+	if opening && !i.panelEnabled(kind) {
+		i.mu.Unlock()
+		return current
+	}
+	next := i.state.TogglePanel(kind, now)
+	action := i.finishUpdateLocked(now, true)
+	i.mu.Unlock()
+	i.applyAction(action)
+	return next
+}
+
+// TouchPanel refreshes the open panel's inactivity deadline.
+func (i *Island) TouchPanel(now time.Time) bool {
+	if i == nil {
+		return false
+	}
+	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return false
+	}
+	changed := i.state.TouchPanel(now)
+	action := i.finishUpdateLocked(now, false)
+	i.mu.Unlock()
+	i.applyAction(action)
+	return changed
+}
+
+// SetPanelIdlePaused pauses or resumes inactivity auto-collapse while a panel
+// is open.
+func (i *Island) SetPanelIdlePaused(paused bool, now time.Time) bool {
+	if i == nil {
+		return false
+	}
+	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return false
+	}
+	changed := i.state.SetPanelIdlePaused(paused, now)
+	action := i.finishUpdateLocked(now, false)
+	i.mu.Unlock()
+	i.applyAction(action)
+	return changed
+}
+
 // ToggleExpanded toggles the expanded panel at now and reports the new state.
 func (i *Island) ToggleExpanded(now time.Time) bool {
 	if i == nil {
@@ -483,6 +934,10 @@ func (i *Island) ToggleExpanded(now time.Time) bool {
 		return false
 	}
 	i.state.Tick(now)
+	if i.state.Panel() == PanelNone && !i.panelEnabled(PanelMedia) {
+		i.mu.Unlock()
+		return false
+	}
 	expanded := i.state.ToggleExpanded(now)
 	action := i.finishUpdateLocked(now, true)
 	i.mu.Unlock()
@@ -502,6 +957,10 @@ func (i *Island) SetExpanded(expanded bool, now time.Time) bool {
 		return false
 	}
 	i.state.Tick(now)
+	if expanded && i.state.Panel() == PanelNone && !i.panelEnabled(PanelMedia) {
+		i.mu.Unlock()
+		return false
+	}
 	wasExpanded := i.state.Expanded()
 	nowExpanded := i.state.SetExpanded(expanded, now)
 	action := i.finishUpdateLocked(now, wasExpanded != nowExpanded)
@@ -522,20 +981,7 @@ func (i *Island) Expanded() bool {
 
 // TouchExpanded refreshes the expanded panel's inactivity timer.
 func (i *Island) TouchExpanded(now time.Time) bool {
-	if i == nil {
-		return false
-	}
-	i.mu.Lock()
-	if i.closed {
-		i.mu.Unlock()
-		return false
-	}
-	i.state.Tick(now)
-	changed := i.state.TouchExpanded(now)
-	action := i.finishUpdateLocked(now, false)
-	i.mu.Unlock()
-	i.applyAction(action)
-	return changed
+	return i.TouchPanel(now)
 }
 
 // Advance steps the morph geometry to now, shrinks the tier only once a
@@ -646,6 +1092,7 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 	i.paintedGeom = *i.geom
 	frame := Frame{
 		Mode:              i.state.Mode,
+		Panel:             i.state.Panel(),
 		Now:               now,
 		Recording:         i.state.Recording,
 		OSD:               i.state.OSD,
@@ -713,6 +1160,10 @@ func (i *Island) onHover(x, y int32, inside bool) {
 		if target == HitPill {
 			target = HitNone
 		}
+		if (target == HitPrev || target == HitPlayPause || target == HitNext) &&
+			(i.state.Panel() != PanelMedia || i.hits.Panel != PanelMedia) {
+			target = HitNone
+		}
 	}
 	changed := target != i.hover
 	if changed {
@@ -725,6 +1176,7 @@ func (i *Island) onHover(x, y int32, inside bool) {
 }
 
 func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
+	_ = pressID
 	now := time.Now()
 	var callback func()
 	i.mu.Lock()
@@ -737,46 +1189,102 @@ func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
 		i.mu.Unlock()
 		return
 	}
+	panel := i.state.Panel()
 	action := islandAction{}
-	switch button {
-	case wl.BtnLeft:
-		switch target {
-		case HitRecording:
-			if i.state.TouchExpanded(now) {
-				action = i.finishUpdateLocked(now, false)
+	if panel == PanelNone {
+		switch button {
+		case wl.BtnLeft:
+			switch target {
+			case HitRecording:
+				callback = i.callbacks.OnStopRecording
+			case HitPill:
+				if i.panelEnabled(PanelMedia) {
+					i.state.SetPanel(PanelMedia, now)
+					action = i.finishUpdateLocked(now, true)
+				}
 			}
-			callback = i.callbacks.OnStopRecording
-		case HitPrev:
-			if i.state.TouchExpanded(now) {
-				action = i.finishUpdateLocked(now, false)
+		case wl.BtnRight:
+			if i.panelEnabled(PanelQuick) {
+				i.state.SetPanel(PanelQuick, now)
+				action = i.finishUpdateLocked(now, true)
 			}
-			callback = i.callbacks.OnMediaPrev
-		case HitPlayPause:
-			if i.state.TouchExpanded(now) {
-				action = i.finishUpdateLocked(now, false)
+		case wl.BtnMiddle:
+			if i.panelEnabled(PanelWallpaper) {
+				i.state.SetPanel(PanelWallpaper, now)
+				action = i.finishUpdateLocked(now, true)
 			}
-			callback = i.callbacks.OnMediaPlayPause
-		case HitNext:
-			if i.state.TouchExpanded(now) {
-				action = i.finishUpdateLocked(now, false)
-			}
-			callback = i.callbacks.OnMediaNext
-		case HitPill:
-			i.state.Tick(now)
-			i.state.ToggleExpanded(now)
-			action = i.finishUpdateLocked(now, true)
 		}
-	case wl.BtnRight:
-		if i.state.TouchExpanded(now) {
-			action = i.finishUpdateLocked(now, false)
+	} else {
+		switch button {
+		case wl.BtnLeft:
+			switch target {
+			case HitRecording:
+				i.state.TouchPanel(now)
+				action = i.finishUpdateLocked(now, false)
+				callback = i.callbacks.OnStopRecording
+			case HitPrev:
+				if panel == PanelMedia && i.hits.Panel == PanelMedia {
+					i.state.TouchPanel(now)
+					action = i.finishUpdateLocked(now, false)
+					callback = i.callbacks.OnMediaPrev
+				}
+			case HitPlayPause:
+				if panel == PanelMedia && i.hits.Panel == PanelMedia {
+					i.state.TouchPanel(now)
+					action = i.finishUpdateLocked(now, false)
+					callback = i.callbacks.OnMediaPlayPause
+				}
+			case HitNext:
+				if panel == PanelMedia && i.hits.Panel == PanelMedia {
+					i.state.TouchPanel(now)
+					action = i.finishUpdateLocked(now, false)
+					callback = i.callbacks.OnMediaNext
+				}
+			case HitPill:
+				i.state.SetPanel(PanelNone, now)
+				action = i.finishUpdateLocked(now, true)
+			}
+		case wl.BtnRight:
+			if panel == PanelQuick {
+				i.state.SetPanel(PanelNone, now)
+				action = i.finishUpdateLocked(now, true)
+			} else if i.panelEnabled(PanelQuick) {
+				i.state.SetPanel(PanelQuick, now)
+				action = i.finishUpdateLocked(now, true)
+			}
+		case wl.BtnMiddle:
+			if panel == PanelWallpaper {
+				i.state.SetPanel(PanelNone, now)
+				action = i.finishUpdateLocked(now, true)
+			} else if i.panelEnabled(PanelWallpaper) {
+				i.state.SetPanel(PanelWallpaper, now)
+				action = i.finishUpdateLocked(now, true)
+			}
 		}
-		callback = i.callbacks.OnMediaPlayPause
 	}
 	i.mu.Unlock()
 	i.applyAction(action)
 	if callback != nil {
 		callback()
 	}
+}
+
+func (i *Island) onCatcherPress(button uint32) {
+	_ = button
+	now := time.Now()
+	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return
+	}
+	if i.state.Panel() == PanelNone {
+		i.mu.Unlock()
+		return
+	}
+	i.state.SetPanel(PanelNone, now)
+	action := i.finishUpdateLocked(now, true)
+	i.mu.Unlock()
+	i.applyAction(action)
 }
 
 func (i *Island) onScroll(x, y int32, notches int) {
@@ -792,14 +1300,34 @@ func (i *Island) onScroll(x, y int32, notches int) {
 		i.mu.Unlock()
 		return
 	}
+	panel := i.state.Panel()
 	action := islandAction{}
-	if i.state.TouchExpanded(now) {
-		action = i.finishUpdateLocked(now, false)
-	}
-	if i.state.Mode == ModeOSD && i.state.OSD.Kind == OSDVolume {
-		callback = i.callbacks.OnVolumeStep
-	} else {
+	if i.state.Mode == ModeOSD {
+		switch i.state.OSD.Kind {
+		case OSDVolume:
+			callback = i.callbacks.OnVolumeStep
+		case OSDBrightness:
+			callback = i.callbacks.OnBrightnessStep
+		}
+	} else if panel == PanelNone {
 		callback = i.callbacks.OnWorkspaceStep
+	} else {
+		switch panel {
+		case PanelMedia:
+			i.state.TouchPanel(now)
+			action = i.finishUpdateLocked(now, false)
+			callback = i.callbacks.OnVolumeStep
+		case PanelQuick:
+			// Quick panel sliders are wired in a later phase; consume scroll.
+		case PanelWallpaper:
+			i.state.TouchPanel(now)
+			action = i.finishUpdateLocked(now, false)
+			callback = i.callbacks.OnWallpaperStep
+		case PanelNotifications:
+			i.state.TouchPanel(now)
+			action = i.finishUpdateLocked(now, false)
+			callback = i.callbacks.OnNotificationScroll
+		}
 	}
 	i.mu.Unlock()
 	i.applyAction(action)

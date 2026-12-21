@@ -711,3 +711,18 @@ var (
 	// copying the image, so the carousel keeps its 0.65 opacity rhythm.
 	WallpaperDimOverlay = color.RGBA{R: 0x14, G: 0x14, B: 0x14, A: 0x73}
 )
+
+// Opill panel logical dimensions and gutter bounds, shared between geometry,
+// tier sizing, and panel renderers.
+const (
+	IslandMediaWidth  int32 = 344
+	IslandMediaHeight int32 = 112
+	IslandPanelWidth  int32 = 344
+	IslandPanelHeight int32 = 216
+	IslandWideWidth   int32 = 584
+	IslandWideHeight  int32 = 216
+	IslandWideGutter  int32 = 8
+	IslandTierPadX    int32 = 16
+	IslandTierPadY    int32 = 12
+	IslandPanelRadius int32 = 28
+)
