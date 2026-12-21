@@ -806,10 +806,43 @@ const (
 	IslandEQExpandedOffset = 2.0
 
 	// Compact recording dot geometry (logical pill-local px).
-	IslandCompactRecordingSlot      int32 = 18
+	IslandCompactRecordingSlot      int32 = 18 // legacy +18 reserve, superseded below
 	IslandCompactRecordingInset     int32 = 12
 	IslandCompactRecordingDotRadius int32 = 3
 	IslandCompactRecordingHitSize   int32 = 20
+	// Unified compact layout: primary ink always ends at W-PrimaryClearance so
+	// the red dot keeps at least 7 px of clear gap.
+	IslandCompactPrimaryClearance int32 = 22
+
+	IslandCompactClockWidth       int32 = 76
+	IslandCompactClockTimeRight   int32 = 54
+	IslandCompactElapsedWidth     int32 = 128
+	IslandCompactElapsedHourWidth int32 = 152
+	IslandCompactElapsedClockCX   int32 = 32
+	IslandCompactElapsedDividerX  int32 = 59
+	IslandCompactElapsedDividerY  int32 = 8
+	IslandCompactElapsedDividerH  int32 = 12
+	IslandCompactElapsedRight     int32 = 106
+	IslandCompactElapsedHourRight int32 = 130
+	IslandCompactMediaRecWidth    int32 = 234
+	IslandCompactOSDWidth         int32 = 232
+	IslandCompactOSDRecWidth      int32 = 242
+	IslandCompactMaxElapsedIndexW int32 = 30
+
+	// Compact workspace row geometry (logical px). Normal rows use a 14x6
+	// active capsule, 4x4 dots and 6 px gaps; overflow rows (>11 workspaces)
+	// use a numbered 34x16 active capsule with 4 px dots/gaps so both full
+	// rows measure 114 px inside 12 px side padding.
+	IslandWorkspaceActiveWidth     = 14.0
+	IslandWorkspaceActiveHeight    = 6.0
+	IslandWorkspaceDotDiameter     = 4.0
+	IslandWorkspaceGap             = 6.0
+	IslandWorkspaceOverflowActiveW = 34.0
+	IslandWorkspaceOverflowActiveH = 16.0
+	IslandWorkspaceOverflowRadius  = 8.0
+	IslandWorkspaceOverflowGap     = 4.0
+	IslandWorkspaceOverflowDot     = 2.0
+	IslandWorkspacePadX            = 12.0
 
 	IslandDateInfoTimeX      int32 = 20
 	IslandDateInfoTimeY      int32 = 25

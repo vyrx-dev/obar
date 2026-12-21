@@ -1,6 +1,7 @@
 package island
 
 import (
+	"errors"
 	"log"
 	"math"
 	"sync"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/rajveermalviya/go-wayland/wayland/client"
+	"golang.org/x/sys/unix"
 
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
@@ -53,6 +55,16 @@ func NextMediaSeekOpID() uint64 {
 type islandAction struct {
 	invalidate bool
 	syncTier   bool
+}
+
+type recordingStopArm struct {
+	active     bool
+	pressID    uint64
+	pid        int
+	startTicks uint64
+	mode       Mode
+	panel      PanelKind
+	geomEpoch  uint64
 }
 
 // catcherSurface is the minimal click-catcher surface Island needs: enough to
@@ -142,6 +154,8 @@ type Island struct {
 	hover               HitTarget
 	hits                HitRects
 	closed              bool
+	geomEpoch           uint64
+	stopArm             recordingStopArm
 	outputLogicalWidth  int32
 	enabledPanels       PanelMask
 
@@ -184,6 +198,10 @@ type Island struct {
 	mediaFramePending bool
 	mediaEpoch        time.Time
 	mediaText         mediaTextCache
+
+	recordingElapsed      time.Duration
+	recordingElapsedSec   int64
+	recordingElapsedKnown bool
 
 	mediaTimelineRev atomic.Uint64
 	externalPacing   atomic.Bool
@@ -454,6 +472,10 @@ func (i *Island) Close() {
 	i.mediaViewCompact = false
 	i.mediaViewCard = false
 	i.mediaText = mediaTextCache{}
+	i.recordingElapsed = 0
+	i.recordingElapsedSec = 0
+	i.recordingElapsedKnown = false
+	i.stopArm = recordingStopArm{}
 	i.mediaCardSession++
 	i.discardWallpaperLocked()
 	i.notifyWallpaperDemandLocked()
@@ -526,18 +548,97 @@ func (i *Island) mediaDeadlineEligibleLocked() bool {
 	return !i.geom.Animating()
 }
 
+var bootClockNow = realBootClockNow
+
+func realBootClockNow() (time.Duration, error) {
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &ts); err != nil {
+		return 0, err
+	}
+	if ts.Sec < 0 || ts.Nsec < 0 || ts.Nsec >= 1_000_000_000 {
+		return 0, errors.New("opill: invalid boot clock")
+	}
+	if ts.Sec > math.MaxInt64/int64(time.Second) {
+		return 0, errors.New("opill: boot clock overflow")
+	}
+	seconds := time.Duration(ts.Sec) * time.Second
+	nanos := time.Duration(ts.Nsec)
+	if seconds > time.Duration(math.MaxInt64)-nanos {
+		return 0, errors.New("opill: boot clock overflow")
+	}
+	return seconds + nanos, nil
+}
+
+func recordingElapsedFor(info RecordingState) (time.Duration, bool) {
+	if !info.Active || !info.StartKnown || info.StartBoot <= 0 {
+		return 0, false
+	}
+	nowBoot, err := bootClockNow()
+	if err != nil || nowBoot < 0 {
+		return 0, false
+	}
+	if info.StartBoot > nowBoot {
+		return 0, false
+	}
+	return nowBoot - info.StartBoot, true
+}
+
+func (i *Island) updateRecordingElapsedLocked() bool {
+	prevKnown := i.recordingElapsedKnown
+	prevSec := i.recordingElapsedSec
+	elapsed, known := time.Duration(0), false
+	if i.state != nil && i.state.Recording {
+		elapsed, known = recordingElapsedFor(i.state.RecordingInfo)
+	}
+	seconds := int64(elapsed / time.Second)
+	if seconds < 0 {
+		seconds = 0
+	}
+	i.recordingElapsed = elapsed
+	i.recordingElapsedSec = seconds
+	i.recordingElapsedKnown = known
+	return prevKnown != known || (known && seconds != prevSec)
+}
+
+func (i *Island) recordingElapsedVisibleLocked() bool {
+	return !i.closed && i.state != nil &&
+		i.state.Mode == ModeClock && i.state.Panel() == PanelNone &&
+		i.state.Recording && i.state.RecordingInfo.StartKnown && i.recordingElapsedKnown
+}
+
+func (i *Island) cancelStopArmLocked() {
+	i.stopArm = recordingStopArm{}
+}
+
 func (i *Island) scheduleTimerLocked(now time.Time) {
 	if i.closed {
 		return
 	}
-	next, ok := i.state.NextExpiry()
+	next, hasNext := i.state.NextExpiry()
 	if i.mediaDeadlineEligibleLocked() {
-		if !ok || i.mediaDeadline.Before(next) {
+		if !hasNext || i.mediaDeadline.Before(next) {
 			next = i.mediaDeadline
-			ok = true
+			hasNext = true
 		}
 	}
-	if !ok {
+	if i.recordingElapsedVisibleLocked() {
+		if elapsed, ok := recordingElapsedFor(i.state.RecordingInfo); ok {
+			remainder := elapsed % time.Second
+			if remainder < 0 {
+				remainder += time.Second
+			}
+			delay := time.Second - remainder
+			if delay <= 0 {
+				delay = time.Second
+			}
+			recordingNext := now.Add(delay)
+			if !hasNext || recordingNext.Before(next) {
+				next = recordingNext
+				hasNext = true
+			}
+		}
+	}
+	if !hasNext {
 		if i.timer != nil {
 			i.timer.Stop()
 			i.timer = nil
@@ -653,6 +754,10 @@ func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
 		if i.state.Mode != prevMode || i.state.Panel() != prevPanel {
 			force = true
 		}
+		elapsedChanged := i.updateRecordingElapsedLocked()
+		if elapsedChanged && i.recordingElapsedVisibleLocked() {
+			force = true
+		}
 	}
 	i.syncWallpaperPanelLocked()
 	i.reconcileWallpaperPauseLocked(now)
@@ -660,12 +765,31 @@ func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
 	if i.wallpaper != nil {
 		wallWas, wallActive = i.wallpaper.stepAnimation(now)
 	}
-	pillMoved := i.geom.SetTargetPanel(i.state.Mode, i.state.Panel(), len(i.state.Workspaces), i.state.Recording, now)
+	status := CompactStatus{}
+	if i.state != nil {
+		status = CompactStatus{
+			Recording:    i.state.Recording,
+			ElapsedKnown: i.state.Recording && i.recordingElapsedKnown,
+			ElapsedHour:  i.recordingElapsed >= time.Hour,
+		}
+	}
+	pillMoved := i.geom.SetTargetPanelStatus(i.state.Mode, i.state.Panel(), len(i.state.Workspaces), status, now)
 	wsMoved := false
 	if i.state.Mode == ModeWorkspace {
 		wsMoved = i.geom.SetWorkspaces(i.state.Workspaces, now)
 	} else {
 		i.geom.SetWorkspacesAnimated(i.state.Workspaces, false, now)
+	}
+	if pillMoved || (i.stopArm.active && i.state != nil &&
+		(i.state.Mode != i.stopArm.mode || i.state.Panel() != i.stopArm.panel)) {
+		i.geomEpoch++
+		i.cancelStopArmLocked()
+	}
+	if i.stopArm.active && i.state != nil {
+		info := i.state.RecordingInfo
+		if !i.state.Recording || info.PID != i.stopArm.pid || info.StartTicks != i.stopArm.startTicks {
+			i.cancelStopArmLocked()
+		}
 	}
 	animating := i.geom.StepAt(now)
 	syncTier := i.resolveTierLocked(animating)
@@ -1949,13 +2073,22 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 	if !i.externalPacing.Load() {
 		i.geom.StepAt(now)
 	}
+	if i.state != nil {
+		if i.updateRecordingElapsedLocked() {
+			i.scheduleTimerLocked(now)
+		}
+	}
 	if !i.externalPacing.Load() && i.wallpaper != nil {
 		i.wallpaper.stepAnimation(now)
 	}
 	// Snapshot the exact geometry painted into this buffer so blurRegion and
 	// inputRegion (which run immediately afterward under the same WlLock in
 	// LayerSurface.paint) commit regions for this exact frame.
-	i.paintedGeom = *i.geom
+	if *i.geom != i.paintedGeom {
+		i.geomEpoch++
+		i.cancelStopArmLocked()
+		i.paintedGeom = *i.geom
+	}
 	i.paintScale = scale
 	var wallpaperFrameValue wallpaperFrame
 	if i.wallpaper != nil && i.state != nil && i.state.Panel() == PanelWallpaper {
@@ -1982,29 +2115,37 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 		recordingPID = i.state.RecordingInfo.PID
 		recordingStartTicks = i.state.RecordingInfo.StartTicks
 	}
+	recordingElapsed, recordingElapsedKnown := time.Duration(0), false
+	if i.state.Recording && i.recordingElapsedKnown {
+		recordingElapsed = i.recordingElapsed
+		recordingElapsedKnown = true
+	}
 	frame := Frame{
-		Mode:                i.state.Mode,
-		Panel:               i.state.Panel(),
-		Now:                 now,
-		Recording:           i.state.Recording,
-		RecordingPID:        recordingPID,
-		RecordingStartTicks: recordingStartTicks,
-		OSD:                 i.state.OSD,
-		Workspaces:          i.state.Workspaces,
-		WorkspaceDots:       i.paintedGeom.WorkspaceDots,
-		WorkspaceDotCount:   i.paintedGeom.WorkspaceDotCount,
-		WorkspaceSelected:   i.paintedGeom.WorkspaceSelected,
-		Media:               i.state.Media,
-		Artwork:             i.artwork,
-		EQElapsed:           eqTime,
-		MediaPosition:       mediaPosition,
-		MediaPosKnown:       mediaPositionKnown,
-		MediaScrubbing:      i.scrub.active || i.scrub.pending,
-		Hover:               i.hover,
-		PillW:               i.paintedGeom.W,
-		PillH:               i.paintedGeom.H,
-		PillRadius:          i.paintedGeom.Radius,
-		Wallpaper:           wallpaperFrameValue,
+		Mode:                  i.state.Mode,
+		Panel:                 i.state.Panel(),
+		Now:                   now,
+		Recording:             i.state.Recording,
+		RecordingPID:          recordingPID,
+		RecordingStartTicks:   recordingStartTicks,
+		RecordingElapsed:      recordingElapsed,
+		RecordingElapsedKnown: recordingElapsedKnown,
+		OSD:                   i.state.OSD,
+		Workspaces:            i.state.Workspaces,
+		WorkspaceDots:         i.paintedGeom.WorkspaceDots,
+		WorkspaceDotCount:     i.paintedGeom.WorkspaceDotCount,
+		WorkspaceSelected:     i.paintedGeom.WorkspaceSelected,
+		WorkspaceWindow:       i.paintedGeom.WorkspaceWindow,
+		Media:                 i.state.Media,
+		Artwork:               i.artwork,
+		EQElapsed:             eqTime,
+		MediaPosition:         mediaPosition,
+		MediaPosKnown:         mediaPositionKnown,
+		MediaScrubbing:        i.scrub.active || i.scrub.pending,
+		Hover:                 i.hover,
+		PillW:                 i.paintedGeom.W,
+		PillH:                 i.paintedGeom.H,
+		PillRadius:            i.paintedGeom.Radius,
+		Wallpaper:             wallpaperFrameValue,
 	}
 	i.prepareFrameTextLocked(&frame, width, scale)
 	hits := Draw(pixels, width, height, stride, scale, frame, i.faces)
@@ -2112,6 +2253,15 @@ func (i *Island) onHover(x, y int32, inside bool) {
 		i.mu.Unlock()
 		return
 	}
+	if i.stopArm.active {
+		target := HitNone
+		if inside {
+			target = i.hits.TargetAt(x, y)
+		}
+		if !inside || target != HitRecording {
+			i.cancelStopArmLocked()
+		}
+	}
 	if i.state != nil && i.state.Panel() == PanelWallpaper {
 		changed := i.wallpaperHoverLocked(x, y, inside)
 		i.mu.Unlock()
@@ -2205,9 +2355,6 @@ func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
 	now := i.currentTime()
 	var mediaCallback func(uint64)
 	var mediaGeneration uint64
-	var stopPID int
-	var stopTicks uint64
-	hasStop := false
 	i.mu.Lock()
 	if i.closed {
 		i.mu.Unlock()
@@ -2226,14 +2373,25 @@ func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
 			switch target {
 			case HitRecording:
 				info := i.state.RecordingInfo
-				if i.state.Recording && i.state.Panel() == PanelNone &&
+				i.cancelStopArmLocked()
+				if !i.geom.Animating() && i.paintedGeom.W == i.geom.W &&
+					i.paintedGeom.H == i.geom.H && i.paintedGeom.Radius == i.geom.Radius &&
+					i.state.Recording && i.state.Panel() == PanelNone &&
 					i.state.Mode != ModeExpanded && i.hits.Mode == i.state.Mode &&
 					i.hits.Panel == PanelNone && i.hits.HasRecording &&
 					info.Active && info.PID > 0 && info.StartTicks > 0 &&
 					i.hits.RecordingPID == info.PID &&
 					i.hits.RecordingStartTicks == info.StartTicks &&
 					containsPoint(i.hits.Recording, x, y) {
-					stopPID, stopTicks, hasStop = info.PID, info.StartTicks, true
+					i.stopArm = recordingStopArm{
+						active:     true,
+						pressID:    pressID,
+						pid:        info.PID,
+						startTicks: info.StartTicks,
+						mode:       i.hits.Mode,
+						panel:      i.hits.Panel,
+						geomEpoch:  i.geomEpoch,
+					}
 				}
 			case HitPill:
 				if i.panelEnabled(PanelMedia) {
@@ -2324,9 +2482,6 @@ func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
 	if mediaCallback != nil {
 		mediaCallback(mediaGeneration)
 	}
-	if hasStop && i.callbacks.OnStopRecordingInstance != nil {
-		i.callbacks.OnStopRecordingInstance(stopPID, stopTicks)
-	}
 }
 
 func (i *Island) onMotion(x, y int32, pressID uint64) {
@@ -2335,6 +2490,11 @@ func (i *Island) onMotion(x, y int32, pressID uint64) {
 	if i.closed {
 		i.mu.Unlock()
 		return
+	}
+	if i.stopArm.active {
+		if pressID != i.stopArm.pressID || !i.hits.HasRecording || !containsPoint(i.hits.Recording, x, y) {
+			i.cancelStopArmLocked()
+		}
 	}
 	if !i.scrub.active || i.scrub.pressID != pressID {
 		i.mu.Unlock()
@@ -2367,6 +2527,29 @@ func (i *Island) onRelease(x, y int32, button uint32, pressID uint64) {
 	i.mu.Lock()
 	if i.closed {
 		i.mu.Unlock()
+		return
+	}
+	if i.stopArm.active {
+		arm := i.stopArm
+		i.cancelStopArmLocked()
+		if pressID != arm.pressID {
+			i.mu.Unlock()
+			return
+		}
+		info := i.state.RecordingInfo
+		commit := i.state.Panel() == PanelNone && i.state.Recording &&
+			info.Active && info.PID > 0 && info.StartTicks > 0 &&
+			info.PID == arm.pid && info.StartTicks == arm.startTicks &&
+			i.state.Mode == arm.mode && i.hits.Mode == arm.mode &&
+			i.hits.Panel == arm.panel && i.geomEpoch == arm.geomEpoch &&
+			i.hits.HasRecording && i.hits.RecordingPID == info.PID &&
+			i.hits.RecordingStartTicks == info.StartTicks &&
+			containsPoint(i.hits.Recording, x, y)
+		callback := i.callbacks.OnStopRecordingInstance
+		i.mu.Unlock()
+		if commit && callback != nil {
+			callback(info.PID, info.StartTicks)
+		}
 		return
 	}
 	if !i.scrub.active || i.scrub.pressID != pressID {
@@ -2414,6 +2597,9 @@ func (i *Island) onCancel(pressID uint64) {
 	if i.closed {
 		i.mu.Unlock()
 		return
+	}
+	if i.stopArm.active && (pressID == i.stopArm.pressID || pressID == 0) {
+		i.cancelStopArmLocked()
 	}
 	if !i.scrub.active || i.scrub.pressID != pressID {
 		i.mu.Unlock()

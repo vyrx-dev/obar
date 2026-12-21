@@ -267,10 +267,10 @@ func TestTierSizesAndGeometryTargets(t *testing.T) {
 				tc.mode, tc.panel, got.w, got.h, got.r, tc.w, tc.h, tc.r)
 		}
 	}
-	if got := targetPillForPanel(ModeOSD, PanelNone, 4, true, 0); got.w != OSDPillWidth+compactRecordingExtraWidth || got.h != CompactPillHeight {
+	if got := targetPillForPanel(ModeOSD, PanelNone, 4, true, 0); got.w != 242 || got.h != CompactPillHeight {
 		t.Fatalf("compact OSD with recording = %+v", got)
 	}
-	if got := targetPillForPanel(ModeClock, PanelNone, 4, true, 0); got.w != ClockPillWidth+compactRecordingExtraWidth {
+	if got := targetPillForPanel(ModeClock, PanelNone, 4, true, 0); got.w != 76 {
 		t.Fatalf("compact clock with recording = %+v", got)
 	}
 

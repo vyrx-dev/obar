@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vyrx-dev/obar/internal/island"
 	"github.com/vyrx-dev/obar/internal/niri"
+	"github.com/vyrx-dev/obar/internal/system"
 )
 
 func TestPostActionBoundedNonBlocking(t *testing.T) {
@@ -264,5 +266,106 @@ func TestActionWorkerDropsWhenSaturatedAndStopsOnCancel(t *testing.T) {
 	case <-finished:
 	case <-time.After(2 * time.Second):
 		t.Fatal("worker did not exit after cancellation")
+	}
+}
+
+func TestWorkspaceSelectionFocusedFirstAndOutputFilter(t *testing.T) {
+	workspaces := []niri.Workspace{
+		{ID: 1, Idx: 1, Output: "DP-1", IsActive: true},
+		{ID: 2, Idx: 2, Output: "DP-1"},
+		{ID: 3, Idx: 1, Output: "HDMI-A-1", IsActive: true},
+		{ID: 4, Idx: 2, Output: "HDMI-A-1", IsFocused: true},
+	}
+	if id, ok := workspaceSelectionID(workspaces); !ok || id != 4 {
+		t.Fatalf("focused-first selection = (%d,%v), want focused ID 4", id, ok)
+	}
+	filtered := restrictWorkspacesToOutput(workspaces, "HDMI-A-1")
+	if len(filtered) != 2 || filtered[0].ID != 3 || filtered[1].ID != 4 {
+		t.Fatalf("focused output filter = %+v, want HDMI-A-1 workspaces", filtered)
+	}
+	if group := workspaceOutputGroup(filtered); group != "HDMI-A-1" {
+		t.Fatalf("group = %q, want HDMI-A-1", group)
+	}
+	// Without a focused flag, the first Active workspace becomes the anchor.
+	activeOnly := []niri.Workspace{
+		{ID: 10, Idx: 1, Output: "DP-1"},
+		{ID: 11, Idx: 2, Output: "DP-1", IsActive: true},
+		{ID: 12, Idx: 3, Output: "DP-1", IsActive: true},
+	}
+	if id, ok := workspaceSelectionID(activeOnly); !ok || id != 11 {
+		t.Fatalf("active fallback selection = (%d,%v), want 11", id, ok)
+	}
+}
+
+func TestWorkspaceStepTrackerFocusedFirstOutputGroupAndEmptyReset(t *testing.T) {
+	base := time.Unix(1000, 0)
+	outputA := []niri.Workspace{
+		{ID: 1, Idx: 1, Output: "DP-1", IsActive: true},
+		{ID: 2, Idx: 2, Output: "DP-1"},
+		{ID: 3, Idx: 3, Output: "DP-1"},
+	}
+	outputB := []niri.Workspace{
+		{ID: 10, Idx: 1, Output: "HDMI-A-1", IsActive: true},
+		{ID: 11, Idx: 2, Output: "HDMI-A-1", IsFocused: true},
+		{ID: 12, Idx: 3, Output: "HDMI-A-1"},
+	}
+	var tracker workspaceStepTracker
+	tracker.observe(outputB)
+	// Focused-first starts at 11 (not the first Active 10), so +1 advances to 12.
+	if id, ok := tracker.step(outputB, 1, base, nil); !ok || id != 12 {
+		t.Fatalf("focused-first step = (%d,%v), want 12", id, ok)
+	}
+	// Switching output groups clears pending steps and reseeds silently.
+	tracker.observe(outputA)
+	if tracker.hasPending() {
+		t.Fatal("output-group change preserved pending steps")
+	}
+	if id, ok := tracker.step(outputA, 1, base.Add(20*time.Millisecond), nil); !ok || id != 2 {
+		t.Fatalf("step in new output = (%d,%v), want 2", id, ok)
+	}
+	// Empty snapshot clears pending and resets the baseline.
+	tracker.observe(nil)
+	if tracker.hasPending() || tracker.observed {
+		t.Fatal("empty snapshot did not clear tracker state")
+	}
+	tracker.observe(outputA)
+	if tracker.hasPending() {
+		t.Fatal("baseline after empty snapshot queued pending work")
+	}
+	if id, ok := tracker.step(outputA, 1, base.Add(40*time.Millisecond), nil); !ok || id != 2 {
+		t.Fatalf("step after empty snapshot = (%d,%v), want 2", id, ok)
+	}
+	// Stepping with an empty list also clears pending state.
+	tracker.step(nil, 1, base.Add(60*time.Millisecond), nil)
+	if tracker.hasPending() {
+		t.Fatal("empty-list step preserved pending state")
+	}
+}
+
+func TestRecordingStateFromSnapshotMapsBootAnchor(t *testing.T) {
+	snapshot := system.Snapshot{
+		Recording: true,
+		RecordingInfo: system.RecordingInfo{
+			PID:        42,
+			StartTicks: 12345,
+			StartBoot:  90 * time.Second,
+			StartKnown: true,
+		},
+	}
+	got := recordingStateFromSnapshot(snapshot)
+	want := island.RecordingState{
+		Active:     true,
+		PID:        42,
+		StartTicks: 12345,
+		StartBoot:  90 * time.Second,
+		StartKnown: true,
+	}
+	if got != want {
+		t.Fatalf("recordingStateFromSnapshot = %+v, want %+v", got, want)
+	}
+	snapshot.Recording = false
+	got = recordingStateFromSnapshot(snapshot)
+	if got.Active || got.StartKnown || got.StartBoot != 0 {
+		t.Fatalf("inactive snapshot mapped elapsed anchor: %+v", got)
 	}
 }

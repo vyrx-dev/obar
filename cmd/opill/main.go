@@ -392,15 +392,24 @@ func main() {
 
 	outputName := info.DisplayName
 	var workspaceTracker workspaceStepTracker
-	syncWorkspaces := func(now time.Time) {
+	fetchWorkspaces := func() []niri.Workspace {
 		var workspaces []niri.Workspace
 		if outputName != "" {
 			workspaces = niriClient.WorkspacesFor(outputName)
 		}
 		if len(workspaces) == 0 {
 			workspaces = niriClient.WorkspacesAll()
+			if focused, ok := niriClient.FocusedOutput(); ok && focused != "" {
+				workspaces = restrictWorkspacesToOutput(workspaces, focused)
+			}
 		}
+		return workspaces
+	}
+	syncWorkspaces := func(now time.Time) {
+		workspaces := fetchWorkspaces()
 		if len(workspaces) == 0 {
+			workspaceTracker.observe(nil)
+			instance.SetWorkspaces(nil, now)
 			return
 		}
 		workspaceTracker.observe(workspaces)
@@ -909,10 +918,7 @@ func main() {
 			}
 		case notches := <-workspaceSteps:
 			if *benchMorph == 0 {
-				workspaces := niriClient.WorkspacesFor(outputName)
-				if len(workspaces) == 0 {
-					workspaces = niriClient.WorkspacesAll()
-				}
+				workspaces := fetchWorkspaces()
 				_, _ = workspaceTracker.step(workspaces, notches, time.Now(), func(id uint64) bool {
 					return postAction(focusJobs, id)
 				})
@@ -1034,11 +1040,16 @@ func startActionWorker[T any](ctx context.Context, jobs <-chan T, handle func(T)
 
 func recordingStateFromSnapshot(snapshot system.Snapshot) island.RecordingState {
 	info := snapshot.RecordingInfo
-	return island.RecordingState{
+	state := island.RecordingState{
 		Active:     snapshot.Recording,
 		PID:        info.PID,
 		StartTicks: info.StartTicks,
 	}
+	if snapshot.Recording && info.StartKnown {
+		state.StartBoot = info.StartBoot
+		state.StartKnown = true
+	}
+	return state
 }
 
 func closeClients(clockClient *clock.Clock, audioClient *audio.Client, brightnessClient *brightness.Client,
@@ -1084,13 +1095,48 @@ func benchWorkspaces(high bool) []island.Workspace {
 
 const workspaceStepTTL = 500 * time.Millisecond
 
-func workspaceActiveID(workspaces []niri.Workspace) (uint64, bool) {
+func restrictWorkspacesToOutput(workspaces []niri.Workspace, output string) []niri.Workspace {
+	if output == "" {
+		return workspaces
+	}
+	filtered := make([]niri.Workspace, 0, len(workspaces))
+	for _, workspace := range workspaces {
+		if workspace.Output == output {
+			filtered = append(filtered, workspace)
+		}
+	}
+	return filtered
+}
+
+// workspaceSelectionID applies the shared focused-first selection rule used by
+// both observation and stepping: the focused workspace, else the first active
+// one.
+func workspaceSelectionID(workspaces []niri.Workspace) (uint64, bool) {
+	for _, workspace := range workspaces {
+		if workspace.IsFocused {
+			return workspace.ID, true
+		}
+	}
 	for _, workspace := range workspaces {
 		if workspace.IsActive {
 			return workspace.ID, true
 		}
 	}
 	return 0, false
+}
+
+func workspaceOutputGroup(workspaces []niri.Workspace) string {
+	if id, ok := workspaceSelectionID(workspaces); ok {
+		for _, workspace := range workspaces {
+			if workspace.ID == id {
+				return workspace.Output
+			}
+		}
+	}
+	if len(workspaces) > 0 {
+		return workspaces[0].Output
+	}
+	return ""
 }
 
 func workspaceHasID(workspaces []niri.Workspace, id uint64) bool {
@@ -1131,8 +1177,12 @@ func workspaceStepIDFrom(workspaces []niri.Workspace, startID uint64, notches in
 
 // workspaceStepTracker remembers the last active workspace Niri reported and
 // the accepted pending target queue so rapid scroll notches advance smoothly
-// across intermediate Niri acknowledgements without losing steps.
+// across intermediate Niri acknowledgements without losing steps. Pending
+// steps are cleared when the observed output group changes or the snapshot
+// becomes empty.
 type workspaceStepTracker struct {
+	group          string
+	groupKnown     bool
 	lastObservedID uint64
 	observed       bool
 	pending        []uint64
@@ -1149,8 +1199,27 @@ func (t *workspaceStepTracker) hasPending() bool {
 }
 
 func (t *workspaceStepTracker) observe(workspaces []niri.Workspace) {
-	activeID, ok := workspaceActiveID(workspaces)
+	if len(workspaces) == 0 {
+		t.clearPending()
+		t.group = ""
+		t.groupKnown = false
+		t.lastObservedID = 0
+		t.observed = false
+		return
+	}
+	group := workspaceOutputGroup(workspaces)
+	if !t.groupKnown || group != t.group {
+		t.clearPending()
+		t.group = group
+		t.groupKnown = true
+		t.lastObservedID = 0
+		t.observed = false
+	}
+	activeID, ok := workspaceSelectionID(workspaces)
 	if !ok {
+		t.clearPending()
+		t.lastObservedID = 0
+		t.observed = false
 		return
 	}
 	if !t.observed {
@@ -1178,11 +1247,16 @@ func (t *workspaceStepTracker) observe(workspaces []niri.Workspace) {
 }
 
 func (t *workspaceStepTracker) step(workspaces []niri.Workspace, notches int, now time.Time, enqueue func(uint64) bool) (uint64, bool) {
-	if notches == 0 || len(workspaces) == 0 {
+	if len(workspaces) == 0 {
+		t.observe(nil)
 		return 0, false
 	}
-	activeID, ok := workspaceActiveID(workspaces)
+	if notches == 0 {
+		return 0, false
+	}
+	activeID, ok := workspaceSelectionID(workspaces)
 	if !ok {
+		t.observe(workspaces)
 		return 0, false
 	}
 	t.observe(workspaces)

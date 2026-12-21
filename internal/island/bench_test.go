@@ -26,8 +26,22 @@ func benchBuffer(scale int32, mode Mode) ([]byte, int32, int32, int32) {
 }
 
 func clockBenchFrame() Frame {
+	status := CompactStatus{Recording: true}
+	target := targetPillForPanelStatus(ModeClock, PanelNone, 0, status, 0)
 	frame := targetFrame(ModeClock, testBase)
+	frame.PillW, frame.PillH, frame.PillRadius = target.w, target.h, target.r
 	frame.Recording = true
+	return frame
+}
+
+func clockElapsedBenchFrame() Frame {
+	status := CompactStatus{Recording: true, ElapsedKnown: true}
+	target := targetPillForPanelStatus(ModeClock, PanelNone, 0, status, 0)
+	frame := targetFrame(ModeClock, testBase)
+	frame.PillW, frame.PillH, frame.PillRadius = target.w, target.h, target.r
+	frame.Recording = true
+	frame.RecordingElapsedKnown = true
+	frame.RecordingElapsed = 12*time.Minute + 34*time.Second
 	return frame
 }
 
@@ -60,6 +74,106 @@ func benchmarkDraw(b *testing.B, scale int32) {
 	faces := testFaces(b, scale)
 	pixels, width, height, stride := benchBuffer(scale, ModeClock)
 	frame := clockBenchFrame()
+	var cache mediaTextCache
+	benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for iteration := 0; iteration < b.N; iteration++ {
+		benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
+	}
+}
+
+func BenchmarkDrawClockElapsed1x(b *testing.B) { benchmarkDrawClockElapsed(b, 1) }
+func BenchmarkDrawClockElapsed2x(b *testing.B) { benchmarkDrawClockElapsed(b, 2) }
+
+func benchmarkDrawClockElapsed(b *testing.B, scale int32) {
+	faces := testFaces(b, scale)
+	pixels, width, height, stride := benchBuffer(scale, ModeClock)
+	frame := clockElapsedBenchFrame()
+	var cache mediaTextCache
+	benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for iteration := 0; iteration < b.N; iteration++ {
+		benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
+	}
+}
+
+func workspaceBenchFrame(scale int32, count, focus, idx int, recording bool) Frame {
+	workspaces := make([]Workspace, count)
+	for i := range workspaces {
+		workspaces[i] = Workspace{ID: uint64(100 + i*7), Idx: i + 1, Label: string(rune('A' + i%26))}
+	}
+	workspaces[focus].Focused = true
+	workspaces[focus].Active = true
+	workspaces[focus].Idx = idx
+	var geometry Geometry
+	geometry.SetWorkspacesAnimated(workspaces, false, testBase)
+	status := CompactStatus{Recording: recording}
+	target := targetPillForPanelStatus(ModeWorkspace, PanelNone, count, status, 0)
+	frame := Frame{
+		Mode:              ModeWorkspace,
+		Now:               testBase,
+		Recording:         recording,
+		Workspaces:        workspaces,
+		WorkspaceDots:     geometry.WorkspaceDots,
+		WorkspaceDotCount: geometry.WorkspaceDotCount,
+		WorkspaceSelected: geometry.WorkspaceSelected,
+		WorkspaceWindow:   geometry.WorkspaceWindow,
+		PillW:             target.w,
+		PillH:             target.h,
+		PillRadius:        target.r,
+	}
+	if recording {
+		frame.RecordingPID = 42
+		frame.RecordingStartTicks = 99
+	}
+	return frame
+}
+
+func BenchmarkDrawWorkspaceSmall1x(b *testing.B) {
+	benchmarkDrawWorkspace(b, 1, workspaceBenchFrame(1, 4, 1, 2, true))
+}
+
+func BenchmarkDrawWorkspaceSmall2x(b *testing.B) {
+	benchmarkDrawWorkspace(b, 2, workspaceBenchFrame(2, 4, 1, 2, true))
+}
+
+func BenchmarkDrawWorkspaceOverflow1x(b *testing.B) {
+	benchmarkDrawWorkspace(b, 1, workspaceBenchFrame(1, 30, 20, 21, true))
+}
+
+func BenchmarkDrawWorkspaceOverflow2x(b *testing.B) {
+	benchmarkDrawWorkspace(b, 2, workspaceBenchFrame(2, 30, 20, 21, true))
+}
+
+func benchmarkDrawWorkspace(b *testing.B, scale int32, frame Frame) {
+	faces := testFaces(b, scale)
+	pixels, width, height, stride := benchBuffer(scale, ModeWorkspace)
+	var cache mediaTextCache
+	benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for iteration := 0; iteration < b.N; iteration++ {
+		benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
+	}
+}
+
+func BenchmarkDrawOSDRecording1x(b *testing.B) { benchmarkDrawOSDRecording(b, 1) }
+func BenchmarkDrawOSDRecording2x(b *testing.B) { benchmarkDrawOSDRecording(b, 2) }
+
+func benchmarkDrawOSDRecording(b *testing.B, scale int32) {
+	faces := testFaces(b, scale)
+	pixels, width, height, stride := benchBuffer(scale, ModeOSD)
+	status := CompactStatus{Recording: true}
+	target := targetPillForPanelStatus(ModeOSD, PanelNone, 0, status, 0)
+	frame := Frame{
+		Mode:      ModeOSD,
+		Now:       testBase,
+		Recording: true,
+		OSD:       OSDLevel{Kind: OSDVolume, Percent: 150},
+		PillW:     target.w, PillH: target.h, PillRadius: target.r,
+	}
 	var cache mediaTextCache
 	benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
 	b.ReportAllocs()
@@ -251,10 +365,13 @@ func benchmarkMorph(b *testing.B, scale int32, target Mode, interval time.Durati
 		}
 	}
 	var cache mediaTextCache
-	b.ReportAllocs()
-	b.ResetTimer()
-	for iteration := 0; iteration < b.N; iteration++ {
-		geometry := NewGeometry()
+	var geometry Geometry
+	for iteration := -1; iteration < b.N; iteration++ {
+		if iteration == 0 {
+			b.ReportAllocs()
+			b.ResetTimer()
+		}
+		geometry = Geometry{duration: MorphDuration, wsDuration: WorkspaceMorphDuration}
 		geometry.SetMode(ModeClock, base)
 		geometry.SetMode(target, base)
 		for frameIndex := 1; frameIndex <= frames; frameIndex++ {
