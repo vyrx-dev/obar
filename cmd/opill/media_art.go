@@ -1,0 +1,384 @@
+package main
+
+import (
+	"image"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	xdraw "golang.org/x/image/draw"
+
+	"github.com/vyrx-dev/obar/internal/artwork"
+	"github.com/vyrx-dev/obar/internal/island"
+	"github.com/vyrx-dev/obar/internal/mpris"
+	"github.com/vyrx-dev/obar/internal/theme"
+)
+
+// maxArtURILength bounds the URI before any lowercasing, parsing, copying or
+// cache-key construction. It covers the artwork loader's 2 MiB source cap even
+// as a base64 data URI.
+const maxArtURILength = 3 << 20
+
+type mediaArtKey struct {
+	trackGeneration uint64
+	uri             string
+	scale           int32
+}
+
+type mediaArtResult struct {
+	requestGeneration uint64
+	trackGeneration   uint64
+	key               mediaArtKey
+	artwork           *island.Artwork
+	ok                bool
+}
+
+// mediaArtCoordinator is a small main-loop-owned coordinator around
+// artwork.Loader. Worker callbacks only publish into a bounded latest-result
+// slot and wake the main loop; they never capture or call Island/Wayland.
+type mediaArtCoordinator struct {
+	loader *artwork.Loader
+	scale  int32
+
+	mu                sync.Mutex
+	key               mediaArtKey
+	hasKey            bool
+	requestGeneration uint64
+	requesting        bool
+	loaded            bool
+	failed            bool
+	closed            bool
+	result            *mediaArtResult
+	wake              chan struct{}
+}
+
+func newMediaArtCoordinator(scale int32) *mediaArtCoordinator {
+	if scale < 1 {
+		scale = 1
+	}
+	return &mediaArtCoordinator{
+		loader: artwork.NewLoader(),
+		scale:  scale,
+		wake:   make(chan struct{}, 1),
+	}
+}
+
+// validArtURI bounds and validates a local file:// or data: artwork URI before
+// requesting any loader work or constructing cache keys.
+func validArtURI(uri string) bool {
+	if uri == "" || len(uri) > maxArtURILength {
+		return false
+	}
+	if len(uri) >= 5 && strings.EqualFold(uri[:5], "data:") {
+		return true
+	}
+	if len(uri) < 7 || !strings.EqualFold(uri[:7], "file://") {
+		return false
+	}
+	parsed, err := url.Parse(uri)
+	if err != nil {
+		return false
+	}
+	return parsed.Host == "" || strings.EqualFold(parsed.Host, "localhost")
+}
+
+// Sync reconciles the selected track's artwork key with effective visibility.
+// It returns true when the key changed and the main loop should clear the
+// island cover immediately. A paused track resting on the clock never starts a
+// decode; an already prepared current-track cover is retained across pause,
+// collapse and temporary OSD/workspace coverage.
+func (c *mediaArtCoordinator) Sync(trackGeneration uint64, uri string, visible bool) (clear bool) {
+	// Bound the URI before constructing or storing the cache key so an oversized
+	// MPRIS art URL can never be retained in coordinator state.
+	if len(uri) > maxArtURILength {
+		uri = ""
+	}
+	key := mediaArtKey{trackGeneration: trackGeneration, uri: uri, scale: c.scale}
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return false
+	}
+	if !c.hasKey || c.key != key {
+		c.key = key
+		c.hasKey = true
+		c.requestGeneration++
+		c.requesting = false
+		c.loaded = false
+		c.failed = false
+		c.result = nil
+		generation := c.requestGeneration
+		c.loader.Release()
+		c.mu.Unlock()
+		if visible {
+			c.beginVisible(key, generation)
+		}
+		return true
+	}
+	failed := c.failed
+	requesting := c.requesting
+	loaded := c.loaded
+	generation := c.requestGeneration
+	c.mu.Unlock()
+	if !visible || failed || requesting || loaded {
+		return false
+	}
+	c.beginVisible(key, generation)
+	return false
+}
+
+func (c *mediaArtCoordinator) beginVisible(key mediaArtKey, requestGeneration uint64) {
+	if !validArtURI(key.uri) {
+		c.mu.Lock()
+		if !c.closed && c.requestGeneration == requestGeneration {
+			c.requesting = false
+			c.loaded = true
+			c.failed = true
+		}
+		c.mu.Unlock()
+		return
+	}
+	c.mu.Lock()
+	if c.closed || c.requestGeneration != requestGeneration || c.requesting || c.loaded || c.failed {
+		c.mu.Unlock()
+		return
+	}
+	c.requesting = true
+	c.mu.Unlock()
+	size := int(theme.IslandMediaArtSize) * int(c.scale)
+	c.loader.Request(key.uri, size, func(uri string, cover *image.NRGBA, ok bool) {
+		var prepared *island.Artwork
+		if ok && cover != nil {
+			prepared, ok = prepareArtwork(cover, c.scale)
+		}
+		c.publishResult(requestGeneration, key, prepared, ok)
+	})
+}
+
+func (c *mediaArtCoordinator) publishResult(requestGeneration uint64, key mediaArtKey, art *island.Artwork, ok bool) {
+	c.mu.Lock()
+	if c.closed || requestGeneration != c.requestGeneration {
+		c.mu.Unlock()
+		return
+	}
+	if c.result != nil && c.result.requestGeneration > requestGeneration {
+		c.mu.Unlock()
+		return
+	}
+	c.result = &mediaArtResult{
+		requestGeneration: requestGeneration,
+		trackGeneration:   key.trackGeneration,
+		key:               key,
+		artwork:           art,
+		ok:                ok,
+	}
+	c.mu.Unlock()
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Wake coalesces completion notifications for the main loop.
+func (c *mediaArtCoordinator) Wake() <-chan struct{} { return c.wake }
+
+// Accept consumes the latest prepared result only when its request and track
+// generations still match. On acceptance it releases the loader's temporary
+// cached source so only the immutable cover views remain.
+func (c *mediaArtCoordinator) Accept(trackGeneration uint64) (art *island.Artwork, accepted, ok bool) {
+	c.mu.Lock()
+	if c.closed || c.result == nil {
+		c.mu.Unlock()
+		return nil, false, false
+	}
+	result := c.result
+	if result.requestGeneration != c.requestGeneration {
+		c.result = nil
+		c.mu.Unlock()
+		return nil, false, false
+	}
+	if result.trackGeneration != trackGeneration {
+		// Keep a newer result in the slot for its own track generation.
+		c.mu.Unlock()
+		return nil, false, false
+	}
+	c.result = nil
+	c.requesting = false
+	c.loaded = true
+	if result.ok && result.artwork != nil {
+		c.failed = false
+	} else {
+		c.failed = true
+	}
+	c.loader.Release()
+	c.mu.Unlock()
+	return result.artwork, true, result.ok && result.artwork != nil
+}
+
+// Reset invalidates in-flight work, releases the loader and drops pending
+// results and cover references for a cleared track, vanished player or
+// shutdown.
+func (c *mediaArtCoordinator) Reset() {
+	c.mu.Lock()
+	c.requestGeneration++
+	c.hasKey = false
+	c.key = mediaArtKey{}
+	c.requesting = false
+	c.loaded = false
+	c.failed = false
+	c.result = nil
+	c.mu.Unlock()
+	c.loader.Release()
+}
+
+// Close permanently invalidates the coordinator, drops any pending result and
+// cached key state, and releases loader state.
+func (c *mediaArtCoordinator) Close() {
+	c.mu.Lock()
+	c.closed = true
+	c.requestGeneration++
+	c.hasKey = false
+	c.key = mediaArtKey{}
+	c.requesting = false
+	c.loaded = false
+	c.failed = false
+	c.result = nil
+	c.mu.Unlock()
+	c.loader.Release()
+}
+
+// syncMediaArtwork reconciles artwork for the current track and effective media
+// visibility. It is shared by media updates and media-view wakeups so a paused
+// track expanded into the card, or a track changed under OSD/workspace cover,
+// begins decoding as soon as any artwork view becomes visible.
+func syncMediaArtwork(coordinator *mediaArtCoordinator, nowPlaying mpris.NowPlaying, ok bool, view island.MediaView, now time.Time, apply func(*island.Artwork, time.Time) bool) {
+	if coordinator == nil {
+		return
+	}
+	if !ok {
+		coordinator.Reset()
+		if apply != nil {
+			apply(nil, now)
+		}
+		return
+	}
+	if coordinator.Sync(nowPlaying.TrackGeneration, nowPlaying.ArtURL, view.Compact || view.Card) {
+		if apply != nil {
+			apply(nil, now)
+		}
+	}
+}
+
+// prepareArtwork builds one immutable backing allocation containing tightly
+// packed 52s x 52s and 18s x 18s NRGBA views. The compact view is derived from
+// the unmasked larger thumbnail, then each view gets its own 4x4 supersampled
+// rounded alpha mask.
+func prepareArtwork(source *image.NRGBA, scale int32) (*island.Artwork, bool) {
+	if source == nil {
+		return nil, false
+	}
+	if scale < 1 {
+		scale = 1
+	}
+	largeSide := int(theme.IslandMediaArtSize) * int(scale)
+	smallSide := int(theme.IslandCompactArtSize) * int(scale)
+	if largeSide <= 0 || smallSide <= 0 {
+		return nil, false
+	}
+	largeBytes := largeSide * largeSide * 4
+	smallBytes := smallSide * smallSide * 4
+	backing := make([]byte, largeBytes+smallBytes)
+	large := &image.NRGBA{
+		Pix:    backing[:largeBytes],
+		Stride: largeSide * 4,
+		Rect:   image.Rect(0, 0, largeSide, largeSide),
+	}
+	small := &image.NRGBA{
+		Pix:    backing[largeBytes:],
+		Stride: smallSide * 4,
+		Rect:   image.Rect(0, 0, smallSide, smallSide),
+	}
+
+	bounds := source.Bounds()
+	if bounds.Dx() == largeSide && bounds.Dy() == largeSide {
+		srcStride := source.Stride
+		if srcStride <= 0 {
+			srcStride = bounds.Dx() * 4
+		}
+		for y := 0; y < largeSide; y++ {
+			srcRow := source.Pix[(bounds.Min.Y+y)*srcStride+bounds.Min.X*4:]
+			dstRow := large.Pix[y*large.Stride : y*large.Stride+largeSide*4]
+			copy(dstRow, srcRow[:largeSide*4])
+		}
+	} else {
+		xdraw.CatmullRom.Scale(large, large.Bounds(), source, bounds, xdraw.Src, nil)
+	}
+	// Derive the compact view from the unmasked larger thumbnail before the
+	// large view receives its rounded mask.
+	xdraw.CatmullRom.Scale(small, small.Bounds(), source, bounds, xdraw.Src, nil)
+
+	applyRoundedMask(large.Pix, largeSide, int(theme.IslandMediaArtRadius)*int(scale))
+	applyRoundedMask(small.Pix, smallSide, int(theme.IslandCompactArtRadius)*int(scale))
+	return &island.Artwork{Large: large, Small: small}, true
+}
+
+// applyRoundedMask applies a rounded-rectangle alpha mask with 4x4 edge
+// supersampling in place on a tightly packed NRGBA buffer.
+func applyRoundedMask(pix []byte, side, radius int) {
+	if side <= 0 || len(pix) < side*side*4 {
+		return
+	}
+	if radius < 0 {
+		radius = 0
+	}
+	if radius > side/2 {
+		radius = side / 2
+	}
+	if radius == 0 {
+		return
+	}
+	for y := 0; y < side; y++ {
+		for x := 0; x < side; x++ {
+			coverage := 0
+			for sy := 0; sy < 4; sy++ {
+				fy := float64(y) + (float64(sy)+0.5)/4
+				for sx := 0; sx < 4; sx++ {
+					fx := float64(x) + (float64(sx)+0.5)/4
+					if insideRoundedSquare(fx, fy, float64(side), float64(radius)) {
+						coverage++
+					}
+				}
+			}
+			if coverage == 16 {
+				continue
+			}
+			offset := (y*side + x) * 4
+			if coverage == 0 {
+				pix[offset+3] = 0
+				continue
+			}
+			pix[offset+3] = byte((uint32(pix[offset+3])*uint32(coverage) + 8) / 16)
+		}
+	}
+}
+
+func insideRoundedSquare(fx, fy, side, radius float64) bool {
+	if fx < 0 || fy < 0 || fx > side || fy > side {
+		return false
+	}
+	cx := fx
+	if cx < radius {
+		cx = radius
+	} else if cx > side-radius {
+		cx = side - radius
+	}
+	cy := fy
+	if cy < radius {
+		cy = radius
+	} else if cy > side-radius {
+		cy = side - radius
+	}
+	dx, dy := fx-cx, fy-cy
+	return dx*dx+dy*dy <= radius*radius
+}

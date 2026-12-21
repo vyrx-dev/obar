@@ -715,8 +715,8 @@ var (
 // Opill panel logical dimensions and gutter bounds, shared between geometry,
 // tier sizing, and panel renderers.
 const (
-	IslandMediaWidth  int32 = 344
-	IslandMediaHeight int32 = 112
+	IslandMediaWidth  int32 = 352
+	IslandMediaHeight int32 = 148
 	IslandPanelWidth  int32 = 344
 	IslandPanelHeight int32 = 216
 	IslandWideWidth   int32 = 584
@@ -725,4 +725,73 @@ const (
 	IslandTierPadX    int32 = 16
 	IslandTierPadY    int32 = 12
 	IslandPanelRadius int32 = 28
+
+	// Compact media pill (220x28) and expanded media card (352x148) layout.
+	// All values are logical pixels relative to the pill's top-left corner.
+	IslandCompactMediaWidth    int32 = 220
+	IslandCompactMediaHeight   int32 = 28
+	IslandCompactMediaRadius   int32 = 14
+	IslandCompactArtX          int32 = 8
+	IslandCompactArtY          int32 = 5
+	IslandCompactArtSize       int32 = 18
+	IslandCompactArtRadius     int32 = 4
+	IslandCompactTitleX        int32 = 34
+	IslandCompactTitleWidth    int32 = 152
+	IslandCompactTitleHeight   int32 = 28
+	IslandCompactEQX           int32 = 194
+	IslandCompactEQY           int32 = 7
+	IslandCompactEQWidth       int32 = 18
+	IslandCompactEQHeight      int32 = 14
+	IslandMediaArtX            int32 = 16
+	IslandMediaArtY            int32 = 14
+	IslandMediaArtSize         int32 = 52
+	IslandMediaArtRadius       int32 = 10
+	IslandMediaTitleX          int32 = 80
+	IslandMediaTitleY          int32 = 20
+	IslandMediaTitleWidth      int32 = 220
+	IslandMediaTitleHeight     int32 = 20
+	IslandMediaSubtitleY       int32 = 40
+	IslandMediaSubtitleHeight  int32 = 18
+	IslandMediaEQX             int32 = 314
+	IslandMediaEQY             int32 = 32
+	IslandMediaEQWidth         int32 = 22
+	IslandMediaEQHeight        int32 = 16
+	IslandMediaElapsedX        int32 = 16
+	IslandMediaTimeY           int32 = 72
+	IslandMediaTimeWidth       int32 = 44
+	IslandMediaTimeHeight      int32 = 24
+	IslandMediaTrackX          int32 = 64
+	IslandMediaTrackY          int32 = 81
+	IslandMediaTrackWidth      int32 = 224
+	IslandMediaTrackHeight     int32 = 6
+	IslandMediaSeekY           int32 = 72
+	IslandMediaSeekHeight      int32 = 24
+	IslandMediaTotalX          int32 = 292
+	IslandMediaPrevX           int32 = 100
+	IslandMediaPlayPauseX      int32 = 156
+	IslandMediaNextX           int32 = 212
+	IslandMediaTransportY      int32 = 102
+	IslandMediaTransportWidth  int32 = 40
+	IslandMediaTransportHeight int32 = 36
+	IslandMediaStopX           int32 = 268
+	IslandMediaStopY           int32 = 109
+	IslandMediaStopWidth       int32 = 64
+	IslandMediaStopHeight      int32 = 22
+	IslandEQBarWidth           int32 = 2
+	IslandEQBarGapCompact      int32 = 2
+	IslandEQBarGapExpanded     int32 = 3
+	IslandEQBarRadius          int32 = 1
+	IslandMediaThumbRadius     int32 = 4
+	IslandMediaTimestampGap    int32 = 4
+	IslandMediaTrackMinWidth   int32 = 120
+	IslandEQInterval                 = 50 * time.Millisecond
+
+	IslandDateInfoTimeX      int32 = 20
+	IslandDateInfoTimeY      int32 = 25
+	IslandDateInfoTimeWidth  int32 = 312
+	IslandDateInfoTimeHeight int32 = 28
+	IslandDateInfoDateY      int32 = 55
+	IslandDateInfoDateHeight int32 = 22
+	IslandDateInfoSubtitleY  int32 = 83
+	IslandDateInfoSubtitleH  int32 = 18
 )

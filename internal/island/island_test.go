@@ -2,6 +2,7 @@ package island
 
 import (
 	"errors"
+	"image"
 	"image/color"
 	"math"
 	"strings"
@@ -351,10 +352,12 @@ func newHeadlessIsland(base time.Time) *Island {
 	geometry := NewGeometry()
 	geometry.SetMode(ModeClock, base)
 	return &Island{
-		state:    state,
-		geom:     geometry,
-		tier:     TierCompact,
-		expiries: make(chan struct{}, 1),
+		state:            state,
+		geom:             geometry,
+		tier:             TierCompact,
+		expiries:         make(chan struct{}, 1),
+		mediaViewChanges: make(chan struct{}, 1),
+		paintScale:       1,
 	}
 }
 
@@ -1001,6 +1004,459 @@ func TestSetWorkspacesHiddenSnapsWithoutAnimationOrInvalidate(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCompactMediaCentersTitleAndFallsBackToArtist(t *testing.T) {
+	var geometry Geometry
+	geometry.SetMode(ModeMedia, testBase)
+	m := metricsFor(Frame{
+		Mode:       ModeMedia,
+		PillW:      geometry.W,
+		PillH:      geometry.H,
+		PillRadius: geometry.Radius,
+	}, CompactWidth, 1)
+	layout := layoutCompactMedia(m)
+	if !layout.fits || !layout.showTitle || !layout.showEQ || !layout.showArtwork {
+		t.Fatalf("compact layout did not fit: %+v", layout)
+	}
+	if layout.title.x+layout.title.w/2 != m.pillX+110 {
+		t.Fatalf("compact title center = %.2f, want %.2f", layout.title.x+layout.title.w/2, m.pillX+110)
+	}
+	media := MediaInfo{Artist: "Brad Sucks", Playing: true, Visible: true, Title: ""}
+	if got := mediaPrimaryLabel(media); got != "Brad Sucks" {
+		t.Fatalf("compact playing fallback label = %q", got)
+	}
+	// Intermediate shell width suppresses compact content until slots fit.
+	narrow := m
+	narrow.pillW = 150
+	if layoutCompactMedia(narrow).fits {
+		t.Fatal("compact content claimed to fit in a 150 px shell")
+	}
+
+	// Paused playback returns to the resting clock.
+	state := NewState()
+	state.Tick(testBase)
+	state.SetMedia(MediaInfo{Title: "Track", Artist: "Artist", Playing: true, Visible: true}, testBase)
+	if state.Mode != ModeMedia {
+		t.Fatalf("playing media mode = %v", state.Mode)
+	}
+	state.SetMedia(MediaInfo{Title: "Track", Artist: "Artist", Paused: true, Visible: true}, testBase)
+	if state.Mode != ModeClock {
+		t.Fatalf("paused media mode = %v, want resting clock", state.Mode)
+	}
+}
+
+func TestExpandedMediaDateInfoFallbackAndRecordingStop(t *testing.T) {
+	faces := testFaces(t, 1)
+	frame := targetFrame(ModeExpanded, testBase)
+	frame.Recording = true
+	width, height := ExpandedWidth, ExpandedHeight
+	stride := width * 4
+	pixels := make([]byte, int(stride*height))
+	hits := Draw(pixels, width, height, stride, 1, frame, faces)
+	if hits.HasTransport || hits.HasSeek {
+		t.Fatalf("Date/Info fallback exposed media hits transport=%v seek=%v", hits.HasTransport, hits.HasSeek)
+	}
+	if !hits.HasRecording {
+		t.Fatal("Date/Info fallback missing recording stop while recording")
+	}
+	stop := hits.Recording
+	if stop.X != theme.IslandMediaStopX+int32((ExpandedWidth-int32(theme.IslandMediaWidth))/2) ||
+		stop.Y != TopMargin+theme.IslandMediaStopY || stop.Width != theme.IslandMediaStopWidth || stop.Height != theme.IslandMediaStopHeight {
+		t.Fatalf("recording stop hit = %+v", stop)
+	}
+	nonEmpty := 0
+	for i := 3; i < len(pixels); i += 4 {
+		if pixels[i] != 0 {
+			nonEmpty++
+		}
+	}
+	if nonEmpty == 0 {
+		t.Fatal("Date/Info fallback drew nothing")
+	}
+	// No player -> no media hits, even when media is paused but visible=false.
+	if hits.TargetAt(hits.Pill.X+hits.Pill.Width/2, hits.Pill.Y+hits.Pill.Height-1) == HitNone {
+		t.Fatal("pill background not hit in Date/Info fallback")
+	}
+
+	// Visible media with recording keeps transport, seek and stop hit rects
+	// non-overlapping and inside the pill.
+	frame.Media = MediaInfo{
+		Title: "Track", Artist: "Artist", Album: "Album", Playing: true, Visible: true,
+		Length: 4*time.Minute + 56*time.Second, CanControl: true, CanPlay: true, CanPause: true,
+		CanGoNext: true, CanGoPrevious: true, CanSeek: true, TrackGeneration: 3,
+	}
+	frame.MediaPosKnown = true
+	frame.MediaPosition = 93 * time.Second
+	hits = Draw(pixels, width, height, stride, 1, frame, faces)
+	if !hits.HasTransport || !hits.HasSeek || !hits.HasRecording || !hits.SeekEnabled || hits.MediaGeneration != 3 {
+		t.Fatalf("media hits = %+v", hits)
+	}
+	rects := []wl.InputRect{hits.Prev, hits.PlayPause, hits.Next, hits.Seek, hits.Recording}
+	for i := 0; i < len(rects); i++ {
+		rect := rects[i]
+		if rect.Width <= 0 || rect.Height <= 0 {
+			t.Fatalf("hit rect %d empty: %+v", i, rect)
+		}
+		if rect.X < hits.Pill.X || rect.Y < hits.Pill.Y ||
+			rect.X+rect.Width > hits.Pill.X+hits.Pill.Width || rect.Y+rect.Height > hits.Pill.Y+hits.Pill.Height {
+			t.Fatalf("hit rect %d %+v escapes pill %+v", i, rect, hits.Pill)
+		}
+		for j := i + 1; j < len(rects); j++ {
+			if rectsOverlap(rect, rects[j]) {
+				t.Fatalf("hit rects overlap: %+v and %+v", rect, rects[j])
+			}
+		}
+	}
+	if hits.Seek != (wl.InputRect{
+		X: 64 + (ExpandedWidth-int32(theme.IslandMediaWidth))/2, Y: TopMargin + theme.IslandMediaSeekY,
+		Width: theme.IslandMediaTrackWidth, Height: theme.IslandMediaSeekHeight,
+	}) || hits.Track != (wl.InputRect{
+		X: 64 + (ExpandedWidth-int32(theme.IslandMediaWidth))/2, Y: TopMargin + theme.IslandMediaTrackY,
+		Width: theme.IslandMediaTrackWidth, Height: theme.IslandMediaTrackHeight,
+	}) {
+		t.Fatalf("seek/track geometry = %+v / %+v", hits.Seek, hits.Track)
+	}
+	if got := hits.TargetAt(hits.Prev.X+hits.Prev.Width/2, hits.Prev.Y+hits.Prev.Height/2); got != HitPrev {
+		t.Fatalf("prev hit = %v", got)
+	}
+	if got := hits.TargetAt(hits.PlayPause.X+hits.PlayPause.Width/2, hits.PlayPause.Y+hits.PlayPause.Height/2); got != HitPlayPause {
+		t.Fatalf("playpause hit = %v", got)
+	}
+	if got := hits.TargetAt(hits.Next.X+hits.Next.Width/2, hits.Next.Y+hits.Next.Height/2); got != HitNext {
+		t.Fatalf("next hit = %v", got)
+	}
+	if got := hits.TargetAt(hits.Seek.X+hits.Seek.Width/2, hits.Seek.Y+hits.Seek.Height/2); got != HitSeek {
+		t.Fatalf("seek hit = %v", got)
+	}
+	if got := hits.TargetAt(hits.Recording.X+hits.Recording.Width/2, hits.Recording.Y+hits.Recording.Height/2); got != HitRecording {
+		t.Fatalf("recording hit = %v", got)
+	}
+}
+
+func rectsOverlap(a, b wl.InputRect) bool {
+	return a.X < b.X+b.Width && b.X < a.X+a.Width && a.Y < b.Y+b.Height && b.Y < a.Y+a.Height
+}
+
+func TestExpandedMediaReducedDurationSlotAndLongDurations(t *testing.T) {
+	faces := testFaces(t, 1)
+	frame := targetFrame(ModeExpanded, testBase)
+	frame.Media = MediaInfo{
+		Title: strings.Repeat("非常长的Unicode歌曲标题 ", 8), Artist: "Artist · Album", Album: "Album",
+		Playing: true, Visible: true, Length: 12*time.Hour + 34*time.Minute + 56*time.Second,
+		CanControl: true, CanPlay: true, CanPause: true, CanSeek: true, TrackGeneration: 1,
+	}
+	frame.MediaPosKnown = true
+	frame.MediaPosition = 11*time.Hour + 22*time.Minute + 33*time.Second
+	width, height := ExpandedWidth, ExpandedHeight
+	pixels := make([]byte, int(width*height*4))
+	hits := Draw(pixels, width, height, width*4, 1, frame, faces)
+	if hits.Seek.Width < theme.IslandMediaTrackMinWidth {
+		t.Fatalf("long duration track width = %d, want >= %d", hits.Seek.Width, theme.IslandMediaTrackMinWidth)
+	}
+	if hits.Seek.X+hits.Seek.Width+theme.IslandMediaTimestampGap > hits.Pill.X+hits.Pill.Width-theme.IslandMediaElapsedX {
+		t.Fatalf("reduced timeline escaped card: seek=%+v pill=%+v", hits.Seek, hits.Pill)
+	}
+	// Both surface opacity modes and missing optional faces render safely.
+	oldOpacity := theme.SurfaceOpacity.Swap(uint32(theme.SurfaceOpacityDimmed))
+	defer theme.SurfaceOpacity.Store(oldOpacity)
+	for _, scale := range []int32{1, 2, 3} {
+		scaledFaces := testFaces(t, scale)
+		scaledFaces.Title = nil
+		scaledFaces.Small = nil
+		scaledFaces.Large = nil
+		scaledFaces.Icon = nil
+		w, h := ExpandedWidth*scale, ExpandedHeight*scale
+		stride := w * 4
+		buf := make([]byte, int(stride*h))
+		drawHits := Draw(buf, w, h, stride, scale, frame, scaledFaces)
+		physical := pillPhysicalRect(frame.PillW, frame.PillH, w, h, scale)
+		assertPixelsTransparentOutside(t, buf, w, h, stride, physical)
+		nonEmpty := 0
+		for index := 3; index < len(buf); index += 4 {
+			if buf[index] != 0 {
+				nonEmpty++
+			}
+		}
+		if nonEmpty == 0 {
+			t.Fatalf("scale %d expanded media drew nothing", scale)
+		}
+		// Missing optional faces must still report hits.
+		if !drawHits.HasTransport || !drawHits.HasSeek {
+			t.Fatalf("scale %d missing optional faces dropped hits: %+v", scale, drawHits)
+		}
+	}
+}
+
+func newScrubIsland(t *testing.T) (*Island, *gestureCounters, *[]struct {
+	position   time.Duration
+	generation uint64
+	seekOpID   uint64
+}) {
+	t.Helper()
+	island, counters := newGestureIsland(t, PanelMaskAll)
+	var seeks []struct {
+		position   time.Duration
+		generation uint64
+		seekOpID   uint64
+	}
+	island.callbacks.OnMediaSeek = func(position time.Duration, generation, seekOpID uint64) bool {
+		seeks = append(seeks, struct {
+			position   time.Duration
+			generation uint64
+			seekOpID   uint64
+		}{position, generation, seekOpID})
+		return true
+	}
+	island.hits = gestureHits(PanelMedia, true, false)
+	island.hits.Pill = wl.InputRect{X: 0, Y: 0, Width: 352, Height: 148}
+	island.hits.Seek = wl.InputRect{X: 64, Y: 72, Width: 224, Height: 24}
+	island.hits.Track = wl.InputRect{X: 64, Y: 81, Width: 224, Height: 6}
+	island.hits.HasSeek = true
+	island.hits.SeekEnabled = true
+	island.hits.MediaGeneration = 7
+	island.hits.Prev = wl.InputRect{X: 100, Y: 102, Width: 40, Height: 36}
+	island.hits.PlayPause = wl.InputRect{X: 156, Y: 102, Width: 40, Height: 36}
+	island.hits.Next = wl.InputRect{X: 212, Y: 102, Width: 40, Height: 36}
+	island.mu.Lock()
+	island.state.Media = MediaInfo{
+		Title: "Track", Playing: true, Visible: true, Length: 100 * time.Second,
+		CanControl: true, CanPlay: true, CanPause: true, CanGoNext: true, CanGoPrevious: true,
+		CanSeek: true, TrackGeneration: 7,
+	}
+	island.mu.Unlock()
+	island.SetPanel(PanelMedia, time.Now())
+	return island, counters, &seeks
+}
+
+func TestSeekScrubEndpointsReleaseOnlyCancelAndIdleRestore(t *testing.T) {
+	island, _, seeks := newScrubIsland(t)
+
+	// Left press starts preview only, pauses idle expiry, and arms no seek yet.
+	island.onPress(64, 80, wl.BtnLeft, 11)
+	if len(*seeks) != 0 {
+		t.Fatalf("press submitted seek: %+v", *seeks)
+	}
+	island.mu.Lock()
+	if !island.scrub.active || island.scrub.pressID != 11 || island.scrub.elapsed != 0 {
+		island.mu.Unlock()
+		t.Fatal("seek press did not begin at track start")
+	}
+	island.mu.Unlock()
+	if _, ok := island.state.NextExpiry(); ok {
+		t.Fatal("scrub capture did not pause panel idle expiry")
+	}
+
+	// Motion clamps to the right endpoint and back-to-back same preview
+	// coordinates do not cause redundant invalidations.
+	island.invalidateFn = func() {}
+	island.onMotion(64+223, 80, 11)
+	island.mu.Lock()
+	firstFraction := island.scrub.fraction
+	firstElapsed := island.scrub.elapsed
+	island.mu.Unlock()
+	if firstFraction != 1 || firstElapsed != 100*time.Second {
+		t.Fatalf("right endpoint = fraction %.3f elapsed %v, want 1/100s", firstFraction, firstElapsed)
+	}
+	invalidations := 0
+	island.invalidateFn = func() { invalidations++ }
+	island.onMotion(64+223, 80, 11)
+	if invalidations != 0 {
+		t.Fatalf("unchanged preview motion invalidated %d times", invalidations)
+	}
+	// Stale release press IDs are ignored.
+	island.onRelease(64+100, 80, wl.BtnLeft, 99)
+	if len(*seeks) != 0 {
+		t.Fatalf("stale release submitted seek: %+v", *seeks)
+	}
+
+	// Release submits exactly one seek and resumes the eight-second timeout.
+	releaseAt := time.Now()
+	island.onRelease(64+223, 80, wl.BtnLeft, 11)
+	if len(*seeks) != 1 || (*seeks)[0].position != 100*time.Second || (*seeks)[0].generation != 7 {
+		t.Fatalf("release seeks = %+v, want one 100s gen7", *seeks)
+	}
+	if got, ok := island.state.NextExpiry(); !ok || got.Before(releaseAt.Add(ExpandedIdleDuration-time.Second)) {
+		t.Fatalf("panel timeout after release = %v (ok=%v), want about %v", got, ok, releaseAt.Add(ExpandedIdleDuration))
+	}
+	island.mu.Lock()
+	if !island.scrub.pending || island.scrub.active {
+		island.mu.Unlock()
+		t.Fatalf("release scrub state active=%v pending=%v, want false/true", island.scrub.active, island.scrub.pending)
+	}
+	island.mu.Unlock()
+	if !island.CompleteMediaSeek(7, (*seeks)[0].seekOpID, 2, 100*time.Second, true, time.Now(), time.Now()) {
+		t.Fatal("successful seek completion rejected")
+	}
+	island.mu.Lock()
+	if island.scrub.pending || !island.position.known || island.position.position != 100*time.Second {
+		island.mu.Unlock()
+		t.Fatalf("completed seek state scrub=%+v anchor=%+v", island.scrub, island.position)
+	}
+	island.mu.Unlock()
+
+	// Left press from x=64 maps to exact 0 fraction on release.
+	island.onPress(64, 80, wl.BtnLeft, 12)
+	island.onRelease(64, 80, wl.BtnLeft, 12)
+	if len(*seeks) != 2 || (*seeks)[1].position != 0 {
+		t.Fatalf("left endpoint release = %+v, want 0s", *seeks)
+	}
+	// Failed seek keeps the previously established anchor.
+	if resync := island.FailMediaSeek(7, (*seeks)[1].seekOpID, time.Now()); !resync {
+		t.Fatal("failed left endpoint seek did not request resync")
+	}
+
+	// Cancel discards preview, submits nothing, and restores panel timeout.
+	beforeCancel := time.Now()
+	island.onPress(64+100, 80, wl.BtnLeft, 13)
+	island.onMotion(64+150, 80, 13)
+	island.onCancel(13)
+	if len(*seeks) != 2 {
+		t.Fatalf("cancel submitted a seek: %+v", *seeks)
+	}
+	island.mu.Lock()
+	if island.scrub.active || island.scrub.pending {
+		island.mu.Unlock()
+		t.Fatal("cancel left scrub capture active")
+	}
+	island.mu.Unlock()
+	if got, ok := island.state.NextExpiry(); !ok || got.Before(beforeCancel.Add(ExpandedIdleDuration-time.Second)) {
+		t.Fatalf("panel timeout after cancel = %v (ok=%v)", got, ok)
+	}
+
+	// Failure restores the previous anchor and requests one resync when visible.
+	island.onPress(64+50, 80, wl.BtnLeft, 14)
+	island.onRelease(64+50, 80, wl.BtnLeft, 14)
+	if len(*seeks) != 3 {
+		t.Fatalf("third seek = %+v", *seeks)
+	}
+	if resync := island.FailMediaSeek(7, (*seeks)[2].seekOpID, time.Now()); !resync {
+		t.Fatal("seek failure did not request resync")
+	}
+	island.mu.Lock()
+	if island.scrub.pending || !island.position.known || island.position.position != 100*time.Second {
+		island.mu.Unlock()
+		t.Fatalf("failed seek anchor = %+v scrub=%+v, want prior 100s", island.position, island.scrub)
+	}
+	island.mu.Unlock()
+}
+
+func TestDisabledControlsStaleGenerationsAndTrackChangeCancelScrub(t *testing.T) {
+	island, counters, seeks := newScrubIsland(t)
+	// Disabled transport and seek consume hits without dispatch or collapse.
+	island.mu.Lock()
+	island.state.Media.CanGoPrevious = false
+	island.state.Media.CanSeek = false
+	island.hits.SeekEnabled = false
+	island.mu.Unlock()
+	island.onPress(120, 120, wl.BtnLeft, 1)   // prev disabled
+	island.onPress(64+100, 80, wl.BtnLeft, 2) // seek disabled
+	if counters.mediaPrev != 0 || len(*seeks) != 0 || island.Panel() != PanelMedia {
+		t.Fatalf("disabled controls dispatched or collapsed: prev=%d seeks=%d panel=%v", counters.mediaPrev, len(*seeks), island.Panel())
+	}
+	island.mu.Lock()
+	if island.scrub.active || island.scrub.pending {
+		island.mu.Unlock()
+		t.Fatal("disabled seek press began scrub capture")
+	}
+	island.mu.Unlock()
+
+	// Stale painted generation ignores transport presses.
+	island.mu.Lock()
+	island.state.Media.CanGoPrevious = true
+	island.state.Media.CanSeek = true
+	island.hits.SeekEnabled = true
+	island.hits.MediaGeneration = 6
+	island.mu.Unlock()
+	island.onPress(120, 120, wl.BtnLeft, 3)
+	if counters.mediaPrev != 0 {
+		t.Fatal("stale generation transport dispatched")
+	}
+
+	// Enabled current-generation transport dispatches with the painted gen.
+	island.hits.MediaGeneration = 7
+	island.onPress(176, 120, wl.BtnLeft, 4)
+	if counters.mediaPlayPause != 1 {
+		t.Fatalf("playpause dispatch = %d, want 1", counters.mediaPlayPause)
+	}
+
+	// Track change cancels an active capture without submitting a seek.
+	island.onPress(64+80, 80, wl.BtnLeft, 5)
+	island.mu.Lock()
+	active := island.scrub.active
+	island.mu.Unlock()
+	if !active {
+		t.Fatal("scrub capture did not start")
+	}
+	next := MediaInfo{
+		Title: "Next", Playing: true, Visible: true, Length: 100 * time.Second,
+		CanControl: true, CanPlay: true, CanPause: true, CanSeek: true, TrackGeneration: 8,
+	}
+	island.SetMedia(next, time.Now())
+	island.mu.Lock()
+	if island.scrub.active || island.scrub.pending {
+		island.mu.Unlock()
+		t.Fatal("track change kept scrub capture")
+	}
+	island.mu.Unlock()
+	if len(*seeks) != 0 {
+		t.Fatalf("track change submitted seek: %+v", *seeks)
+	}
+}
+
+func TestPaintedArtworkDrawsSmallAndLargeViewsAtAllScales(t *testing.T) {
+	for _, scale := range []int32{1, 2, 3} {
+		faces := testFaces(t, scale)
+		largeSide := int(theme.IslandMediaArtSize * scale)
+		smallSide := int(theme.IslandCompactArtSize * scale)
+		large := makeTestNRGBA(largeSide)
+		small := makeTestNRGBA(smallSide)
+		art := &Artwork{Large: large, Small: small}
+
+		compact := targetFrame(ModeMedia, testBase)
+		compact.Media = MediaInfo{Title: "Track", Playing: true, Visible: true, TrackGeneration: 1}
+		compact.Artwork = art
+		cw, ch := CompactWidth*scale, CompactHeight*scale
+		cpix := make([]byte, int(cw*ch*4))
+		Draw(cpix, cw, ch, cw*4, scale, compact, faces)
+		assertPixelsTransparentOutside(t, cpix, cw, ch, cw*4, pillPhysicalRect(compact.PillW, compact.PillH, cw, ch, scale))
+		// The artwork slot contains non-background pixels from the opaque view.
+		artRect := layoutCompactMedia(metricsFor(compact, cw, scale)).art.physical(scale)
+		off := int(artRect.Y+artRect.Height/2)*int(cw*4) + int(artRect.X+artRect.Width/2)*4
+		if cpix[off+3] == 0 {
+			t.Fatalf("scale %d compact artwork centre transparent", scale)
+		}
+
+		expanded := targetFrame(ModeExpanded, testBase)
+		expanded.Media = MediaInfo{
+			Title: "Track", Artist: "Artist", Playing: true, Visible: true,
+			Length: 2 * time.Minute, CanControl: true, CanPlay: true, CanPause: true, CanSeek: true,
+			TrackGeneration: 1,
+		}
+		expanded.MediaPosKnown = true
+		expanded.MediaPosition = 30 * time.Second
+		expanded.Artwork = art
+		ew, eh := ExpandedWidth*scale, ExpandedHeight*scale
+		epix := make([]byte, int(ew*eh*4))
+		Draw(epix, ew, eh, ew*4, scale, expanded, faces)
+		assertPixelsTransparentOutside(t, epix, ew, eh, ew*4, pillPhysicalRect(expanded.PillW, expanded.PillH, ew, eh, scale))
+		largeRect := mediaCardLayoutFor(faces, expanded, metricsFor(expanded, ew, scale), scale).art.physical(scale)
+		off = int(largeRect.Y+largeRect.Height/2)*int(ew*4) + int(largeRect.X+largeRect.Width/2)*4
+		if epix[off+3] == 0 {
+			t.Fatalf("scale %d expanded artwork centre transparent", scale)
+		}
+	}
+}
+
+func makeTestNRGBA(side int) *image.NRGBA {
+	img := image.NewNRGBA(image.Rect(0, 0, side, side))
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i] = 0xd4
+		img.Pix[i+1] = 0x90
+		img.Pix[i+2] = 0x60
+		img.Pix[i+3] = 0xff
+	}
+	return img
 }
 
 func TestSetMediaHiddenUnderOSDDefersRepaintUntilExpiry(t *testing.T) {

@@ -3,8 +3,10 @@ package main
 import (
 	"flag"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // pillFlag is the `--pill` flag. A bare --pill toggles, while the explicit
@@ -83,6 +85,69 @@ func pillCommandFromArgs(pill *pillFlag, args []string) (string, error) {
 	}
 }
 
+// mediaSeekKind distinguishes signed relative seconds from an absolute
+// percentage target.
+type mediaSeekKind uint8
+
+const (
+	mediaSeekSeconds mediaSeekKind = iota
+	mediaSeekPercent
+)
+
+// mediaSeekSpec is the single parsed seek grammar shared by CLI and IPC.
+type mediaSeekSpec struct {
+	kind    mediaSeekKind
+	seconds time.Duration
+	percent int
+}
+
+// parseMediaSeek accepts signed base-10 integer seconds with an explicit + or -
+// sign, or an unsigned base-10 integer percentage 0..100 with a mandatory %.
+func parseMediaSeek(argument string) (mediaSeekSpec, error) {
+	arg := strings.TrimSpace(argument)
+	if arg == "" {
+		return mediaSeekSpec{}, fmt.Errorf("seek needs an offset in seconds (+10, -10) or percentage (0%%..100%%)")
+	}
+	if strings.HasSuffix(arg, "%") {
+		digits := arg[:len(arg)-1]
+		if digits == "" {
+			return mediaSeekSpec{}, fmt.Errorf("invalid seek percentage %q (want 0%%..100%%)", argument)
+		}
+		for index := 0; index < len(digits); index++ {
+			if digits[index] < '0' || digits[index] > '9' {
+				return mediaSeekSpec{}, fmt.Errorf("invalid seek percentage %q (want unsigned integer 0%%..100%%)", argument)
+			}
+		}
+		value, err := strconv.ParseUint(digits, 10, 8)
+		if err != nil {
+			return mediaSeekSpec{}, fmt.Errorf("seek percentage %q is out of range (want 0%%..100%%)", argument)
+		}
+		if value > 100 {
+			return mediaSeekSpec{}, fmt.Errorf("seek percentage %q is out of range (want 0%%..100%%)", argument)
+		}
+		return mediaSeekSpec{kind: mediaSeekPercent, percent: int(value)}, nil
+	}
+	if len(arg) < 2 || (arg[0] != '+' && arg[0] != '-') {
+		return mediaSeekSpec{}, fmt.Errorf("invalid seek argument %q (want signed seconds like +10 or -10, or 0%%..100%%)", argument)
+	}
+	digits := arg[1:]
+	for index := 0; index < len(digits); index++ {
+		if digits[index] < '0' || digits[index] > '9' {
+			return mediaSeekSpec{}, fmt.Errorf("invalid seek argument %q (want signed integer seconds like +10 or -10)", argument)
+		}
+	}
+	magnitude, err := strconv.ParseUint(digits, 10, 64)
+	maxSeconds := uint64(math.MaxInt64 / int64(time.Second))
+	if err != nil || magnitude > maxSeconds {
+		return mediaSeekSpec{}, fmt.Errorf("seek offset %q overflows time.Duration", argument)
+	}
+	seconds := time.Duration(magnitude) * time.Second
+	if arg[0] == '-' {
+		seconds = -seconds
+	}
+	return mediaSeekSpec{kind: mediaSeekSeconds, seconds: seconds}, nil
+}
+
 // mediaVerbAliases maps the accepted CLI/IPC spellings onto the canonical
 // transport verb.
 var mediaVerbAliases = map[string]string{
@@ -98,24 +163,45 @@ func canonicalMediaVerb(value string) (string, bool) {
 }
 
 // mediaCommandFromArgs validates the `--media` value and accepts `playpause` as
-// an alias for `play-pause`.
-func mediaCommandFromArgs(command string, args []string) (string, error) {
+// an alias for `play-pause`. It returns the canonical verb and, for seek, the
+// validated wire operand.
+func mediaCommandFromArgs(command string, args []string) (verb, arg string, err error) {
 	word := strings.ToLower(strings.TrimSpace(command))
 	if word == "" && len(args) > 0 {
 		word = strings.ToLower(strings.TrimSpace(args[0]))
 		args = args[1:]
 	}
+	if fields := strings.Fields(word); len(fields) > 1 {
+		if fields[0] != "seek" {
+			return "", "", fmt.Errorf("unexpected argument %q after media", fields[1])
+		}
+		word = "seek"
+		args = append(fields[1:], args...)
+	}
+	if word == "seek" {
+		if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+			return "", "", fmt.Errorf("media seek needs an argument")
+		}
+		if len(args) > 1 {
+			return "", "", fmt.Errorf("unexpected argument %q after media seek", args[1])
+		}
+		operand := strings.TrimSpace(args[0])
+		if _, err := parseMediaSeek(operand); err != nil {
+			return "", "", err
+		}
+		return "seek", operand, nil
+	}
 	if len(args) > 0 {
-		return "", fmt.Errorf("unexpected argument %q after media", args[0])
+		return "", "", fmt.Errorf("unexpected argument %q after media", args[0])
 	}
 	if word == "" {
-		return "", fmt.Errorf("media needs play-pause, next or prev")
+		return "", "", fmt.Errorf("media needs play-pause, next, prev or seek")
 	}
 	verb, ok := canonicalMediaVerb(word)
 	if !ok {
-		return "", fmt.Errorf("unknown media command %q (want play-pause, next or prev)", command)
+		return "", "", fmt.Errorf("unknown media command %q (want play-pause, next, prev or seek)", command)
 	}
-	return verb, nil
+	return verb, "", nil
 }
 
 // recordingCommandFromArgs validates the `--recording` value.
@@ -250,6 +336,44 @@ func osdCommandFromArgs(args []string) (int, error) {
 	return int(percent), nil
 }
 
+// normalizeMediaSeekArgs rewrites a negative seek operand such as
+// `--media seek -10` to `--media seek -- -10` before Go's flag.Parse sees it,
+// because flag treats a leading minus as another flag. Positive operands and
+// the existing playpause alias need no rewrite. Flag-conflict scanning still
+// uses the original argv.
+func normalizeMediaSeekArgs(args []string) []string {
+	out := make([]string, 0, len(args)+1)
+	for index := 0; index < len(args); index++ {
+		arg := args[index]
+		if arg == "--" {
+			out = append(out, args[index:]...)
+			return out
+		}
+		out = append(out, arg)
+		mediaSeek := false
+		if strings.HasPrefix(arg, "--media=") || strings.HasPrefix(arg, "-media=") {
+			equals := strings.IndexByte(arg, '=')
+			value := strings.TrimSpace(arg[equals+1:])
+			mediaSeek = strings.EqualFold(value, "seek")
+		} else if arg == "--media" || arg == "-media" {
+			if index+1 < len(args) && strings.EqualFold(strings.TrimSpace(args[index+1]), "seek") {
+				index++
+				out = append(out, args[index])
+				mediaSeek = true
+			}
+		}
+		if mediaSeek && index+1 < len(args) {
+			next := args[index+1]
+			if len(next) > 1 && next[0] == '-' && next[1] >= '0' && next[1] <= '9' {
+				out = append(out, "--")
+				out = append(out, args[index+1:]...)
+				return out
+			}
+		}
+	}
+	return out
+}
+
 // explicitFlags scans raw argv for flag names, continuing past positional
 // values that make Go's flag package stop parsing. This lets conflict
 // validation see a trailing daemon or one-shot flag even after a separated
@@ -351,7 +475,8 @@ func writeUsage() {
 	flag.CommandLine.PrintDefaults()
 	fmt.Fprint(out, "\nCommands:\n")
 	fmt.Fprintln(out, "  opill --pill [toggle|expand|collapse]        expand or collapse the pill; bare --pill toggles")
-	fmt.Fprintln(out, "  opill --media <play-pause|next|prev>         control the selected MPRIS player")
+	fmt.Fprintln(out, "  opill --media <play-pause|next|prev|seek ±seconds|percent>  control the selected MPRIS player")
+	fmt.Fprintln(out, "    e.g. opill --media seek +10 | opill --media seek -10 | opill --media seek 50%")
 	fmt.Fprintln(out, "  opill --wall <next|prev|random|set <index>>  change the wallpaper on every output")
 	fmt.Fprintln(out, "  opill --osd brightness <0..100>              show the brightness OSD on the running pill")
 	fmt.Fprintln(out, "  opill --recording stop                       stop an active screen recording")

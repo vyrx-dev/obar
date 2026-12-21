@@ -55,14 +55,17 @@ func main() {
 	benchMorph := flag.Duration("bench-morph", 0, "drive synthetic morph cycles for this duration (0 = interactive daemon)")
 	benchHz := flag.Int("bench-hz", 60, "pacing rate in Hz for -bench-morph (30-360)")
 	pillCommand := registerPillFlags(flag.CommandLine)
-	mediaCommand := flag.String("media", "", "control the selected media player: play-pause, next or prev")
+	mediaCommand := flag.String("media", "", "control the selected media player: play-pause, next, prev or seek <±seconds|percent>")
 	wallCommand := registerWallpaperFlags(flag.CommandLine)
 	osdCommand := flag.String("osd", "", "show a brightness OSD on the running pill: brightness <percent 0..100>")
 	recordingCommand := flag.String("recording", "", "control screen recording: stop")
 	flag.Usage = writeUsage
+	rawArgs := os.Args[1:]
+	parseArgs := normalizeMediaSeekArgs(rawArgs)
+	os.Args = append([]string{os.Args[0]}, parseArgs...)
 	flag.Parse()
 
-	setFlags := explicitFlags(os.Args[1:])
+	setFlags := explicitFlags(rawArgs)
 	if *showVersion {
 		fmt.Println("opill", version)
 		return
@@ -95,12 +98,12 @@ func main() {
 		os.Exit(runPillCLI(action, os.Stdout, os.Stderr))
 	}
 	if setFlags["media"] {
-		verb, err := mediaCommandFromArgs(*mediaCommand, flag.Args())
+		verb, arg, err := mediaCommandFromArgs(*mediaCommand, flag.Args())
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "opill: media: %v\n", err)
 			os.Exit(2)
 		}
-		os.Exit(runMediaCLI(verb, os.Stdout, os.Stderr))
+		os.Exit(runMediaCLI(verb, arg, os.Stdout, os.Stderr))
 	}
 	if wallCommand.set {
 		verb, arg, err := wallpaperCommandFromArgs(wallCommand, flag.Args())
@@ -232,7 +235,13 @@ func main() {
 	}
 
 	recordingStops := make(chan struct{}, 1)
-	mediaCommands := make(chan string, 8)
+	mediaJobs := make(chan mediaJob, actionQueueSize)
+	mediaSeekOutcomes := make(chan mediaSeekOutcome, 16)
+	artCoordinator := newMediaArtCoordinator(scale)
+	positionMailbox := newMediaPositionMailbox()
+	positionSampler := newMediaPositionSampler(mprisClient, mediaWorkerTimeout, positionMailbox.Publish)
+	mediaWorker := newMediaWorker(mprisClient, mediaWorkerTimeout, mediaSeekOutcomes)
+	positionSampler.SetSeekEpochSource(mediaWorker.SeekEpoch)
 	workspaceSteps := make(chan int, 8)
 	volumeSteps := make(chan int, 8)
 	postSignal := func(ch chan struct{}) {
@@ -241,11 +250,40 @@ func main() {
 		default:
 		}
 	}
+	var instance *island.Island
 	callbacks := island.Callbacks{
-		OnStopRecording:  func() { postSignal(recordingStops) },
-		OnMediaPrev:      func() { postMedia(mediaCommands, "prev") },
-		OnMediaPlayPause: func() { postMedia(mediaCommands, "playpause") },
-		OnMediaNext:      func() { postMedia(mediaCommands, "next") },
+		OnStopRecording: func() { postSignal(recordingStops) },
+		OnMediaPrev: func(generation uint64) {
+			postMediaJob(mediaJobs, mediaJob{
+				kind: mediaJobPrevious, verb: "prev", generation: generation,
+				deadline: newMediaJobDeadline(mediaWorkerTimeout),
+			})
+		},
+		OnMediaPlayPause: func(generation uint64) {
+			postMediaJob(mediaJobs, mediaJob{
+				kind: mediaJobPlayPause, verb: "play-pause", generation: generation,
+				deadline: newMediaJobDeadline(mediaWorkerTimeout),
+			})
+		},
+		OnMediaNext: func(generation uint64) {
+			postMediaJob(mediaJobs, mediaJob{
+				kind: mediaJobNext, verb: "next", generation: generation,
+				deadline: newMediaJobDeadline(mediaWorkerTimeout),
+			})
+		},
+		OnMediaSeek: func(position time.Duration, generation, seekOpID uint64) bool {
+			positionSampler.Cancel()
+			anchor := island.MediaAnchor{}
+			if instance != nil {
+				anchor = instance.MediaPositionAnchor()
+			}
+			return postMediaJob(mediaJobs, mediaJob{
+				kind: mediaJobSeekAbsolute, verb: "seek", generation: generation,
+				seekOpID: seekOpID, anchorEpoch: mediaWorker.SeekEpoch(),
+				target: position, anchor: anchor, hasAnchor: anchor.Known,
+				deadline: newMediaJobDeadline(mediaWorkerTimeout),
+			})
+		},
 		OnWorkspaceStep: func(notches int) {
 			select {
 			case workspaceSteps <- notches:
@@ -270,13 +308,14 @@ func main() {
 		default:
 		}
 	}
-	instance, err := island.NewWithOptions(client, output, info, faces, callbacks, onFirstFrame, island.Options{
+	instance, err = island.NewWithOptions(client, output, info, faces, callbacks, onFirstFrame, island.Options{
 		ExclusiveZone: cfg.ExclusiveZone,
 	})
 	if err != nil {
 		closeClients(clockClient, audioClient, brightnessClient, mprisClient, systemClient, pointer, client)
 		log.Fatalf("opill: create surface: %v", err)
 	}
+	mediaWorker.SetTimelineRevSource(instance.MediaTimelineRev)
 	instance.AttachPointer(pointer)
 	if *benchMorph > 0 {
 		instance.SetExternalPacing(true)
@@ -348,20 +387,10 @@ func main() {
 		}
 		instance.SetWorkspaces(converted, now)
 	}
+	mediaSync := newMediaSyncState(instance, artCoordinator, positionSampler)
 	syncMedia := func(now time.Time) {
 		nowPlaying, ok := mprisClient.NowPlaying()
-		state := mprisClient.Snapshot()
-		media := island.MediaInfo{Visible: ok}
-		if ok {
-			media.Title = nowPlaying.Title
-			if media.Title == "" {
-				media.Title = state.Title
-			}
-			media.Artist = strings.Join(nowPlaying.Artists, ", ")
-			media.Playing = nowPlaying.Playing
-			media.Paused = nowPlaying.Paused
-		}
-		instance.SetMedia(media, now)
+		mediaSync.SyncMedia(nowPlaying, ok, now)
 	}
 	if *benchMorph == 0 {
 		now := time.Now()
@@ -380,11 +409,17 @@ func main() {
 		systemUpdates = systemClient.Updates()
 	}
 	var workerWG sync.WaitGroup
-	mediaJobs := make(chan string, actionQueueSize)
 	focusJobs := make(chan uint64, actionQueueSize)
-	startActionWorker(runCtx, mediaJobs, func(command string) {
-		runMediaCommand(mprisClient, command)
-	}, &workerWG)
+	workerWG.Add(1)
+	go func() {
+		defer workerWG.Done()
+		mediaWorker.Run(runCtx, mediaJobs)
+	}()
+	workerWG.Add(1)
+	go func() {
+		defer workerWG.Done()
+		positionSampler.Run(runCtx)
+	}()
 	startActionWorker(runCtx, focusJobs, func(id uint64) {
 		_ = niri.FocusWorkspace(id)
 	}, &workerWG)
@@ -451,6 +486,13 @@ func main() {
 		return system.StopOrRunRecording(ctx, nil)
 	}
 	handleIPCRequest := func(request ipcRequest) {
+		if ipcRequestExpired(request, time.Now()) {
+			select {
+			case request.reply <- "error timeout":
+			default:
+			}
+			return
+		}
 		switch request.kind {
 		case ipcKindPill:
 			now := time.Now()
@@ -475,30 +517,25 @@ func main() {
 				request.reply <- "error no media player"
 				return
 			}
-			verb := request.verb
-			go func() {
-				var err error
-				switch verb {
-				case "play-pause":
-					err = mprisClient.PlayPause()
-				case "next":
-					err = mprisClient.Next()
-				case "prev":
-					err = mprisClient.Previous()
-				default:
-					request.reply <- fmt.Sprintf("error unknown media command %q (want play-pause, next or prev)", verb)
-					return
-				}
-				if err != nil {
-					if errors.Is(err, mpris.ErrNoPlayer) {
-						request.reply <- "error no media player"
-					} else {
-						request.reply <- "error " + err.Error()
-					}
-					return
-				}
-				request.reply <- "ok " + verb
-			}()
+			generation, ok := nextMediaGeneration(mprisClient)
+			if !ok {
+				request.reply <- "error no media player"
+				return
+			}
+			if request.verb == "seek" {
+				request.seekOpID = island.NextMediaSeekOpID()
+			}
+			anchor := instance.MediaPositionAnchor()
+			job, err := mediaJobForIPC(request, mediaWorkerTimeout, anchor, anchor.Known)
+			if err != nil {
+				request.reply <- "error " + err.Error()
+				return
+			}
+			job.generation = generation
+			job.anchorEpoch = mediaWorker.SeekEpoch()
+			if !postMediaJob(mediaJobs, job) {
+				request.reply <- "error busy"
+			}
 		case ipcKindWallpaper:
 			if wallpaperManager == nil {
 				request.reply <- "error wallpaper unavailable"
@@ -591,6 +628,32 @@ func main() {
 			exiting = true
 		case <-instance.Expiries():
 			instance.Tick(time.Now())
+		case <-instance.MediaViewChanges():
+			if *benchMorph == 0 {
+				mediaSync.OnViewChange(time.Now())
+			}
+		case <-artCoordinator.Wake():
+			if *benchMorph == 0 {
+				mediaSync.OnArtworkWake(time.Now())
+			}
+		case <-positionMailbox.Wake():
+			if *benchMorph == 0 {
+				if result, ok := positionMailbox.Take(); ok {
+					instance.ApplyMediaPosition(result.position, result.request.generation,
+						result.request.session, result.seekEpoch, result.request.startedAt, result.sampledAt, time.Now())
+				}
+			}
+		case outcome := <-mediaSeekOutcomes:
+			if *benchMorph == 0 {
+				now := time.Now()
+				if outcome.err != nil {
+					if instance.FailMediaSeek(outcome.generation, outcome.seekOpID, now) {
+						mediaSync.ResyncTimeline(now)
+					}
+				} else {
+					instance.CompleteMediaSeek(outcome.generation, outcome.seekOpID, outcome.seekEpoch, outcome.target, outcome.hasTarget, outcome.dispatchedAt, now)
+				}
+			}
 		case <-clockClient.Updates():
 			if *benchMorph == 0 {
 				instance.Refresh(time.Now())
@@ -602,6 +665,18 @@ func main() {
 		case <-mprisClient.CardUpdates():
 			if *benchMorph == 0 {
 				syncMedia(time.Now())
+			}
+		case <-mprisClient.Seeked():
+			if *benchMorph == 0 {
+				now := time.Now()
+				syncMedia(now)
+				if position, at, ok := mprisClient.LastSeek(); ok {
+					if nowPlaying, have := mediaSync.Installed(); have {
+						if instance.ApplyMediaSeeked(nowPlaying.TrackGeneration, position, at, now) {
+							positionSampler.Cancel()
+						}
+					}
+				}
 			}
 		case <-mprisClient.Reselections():
 			if *benchMorph == 0 {
@@ -634,10 +709,6 @@ func main() {
 		case <-recordingStops:
 			if *benchMorph == 0 {
 				_ = requestRecordingStop(runCtx, system.IsRecording, &recordingStopInFlight, &recordingWG, stopRecording, logRecordingFailure)
-			}
-		case command := <-mediaCommands:
-			if *benchMorph == 0 {
-				postAction(mediaJobs, command)
 			}
 		case notches := <-workspaceSteps:
 			if *benchMorph == 0 {
@@ -688,6 +759,7 @@ func main() {
 	_ = client.Close()
 	<-dispatchDone
 	instance.Close()
+	artCoordinator.Close()
 	close(mediaJobs)
 	close(focusJobs)
 	workerWG.Wait()
@@ -731,28 +803,6 @@ func startActionWorker[T any](ctx context.Context, jobs <-chan T, handle func(T)
 			}
 		}
 	}()
-}
-
-func postMedia(ch chan string, command string) {
-	select {
-	case ch <- command:
-	default:
-	}
-}
-
-func runMediaCommand(client *mpris.Client, command string) {
-	var err error
-	switch command {
-	case "prev":
-		err = client.Previous()
-	case "next":
-		err = client.Next()
-	case "playpause":
-		err = client.PlayPause()
-	}
-	if err != nil && err != mpris.ErrNoPlayer {
-		log.Printf("opill: media %s: %v", command, err)
-	}
 }
 
 func closeClients(clockClient *clock.Clock, audioClient *audio.Client, brightnessClient *brightness.Client,

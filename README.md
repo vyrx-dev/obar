@@ -86,6 +86,7 @@ opill [-config PATH] [-opacity opaque|dim] [-output NAME]
 opill --switch [toggle|obar|opill]
 opill --pill [toggle|expand|collapse]
 opill --media <play-pause|next|prev>
+opill --media seek <±seconds|percent>
 opill --wall <next|prev|random|set <index>>
 opill --osd brightness <0..100>
 opill --recording stop
@@ -98,6 +99,8 @@ opill --help
 Shared keybinding continuity: `--wall next|prev|random|set <index>` and `--osd brightness <0..100>` transparently route to whichever of `obar` or `opill` is running. Bind one command such as `obar --wall random` or `obar --osd brightness 75` and it keeps working after `--switch` without duplicate compositor bindings.
 
 `obar --wiki` opens the [documentation](https://vyrx-dev.github.io/obar/). `obar --support` opens [Ko-fi](https://ko-fi.com/vyrxx). Both use your default browser through `xdg-open` and work even when the bar is closed. `opill --pill`, `--media`, and `--recording stop` require a running pill on its IPC socket; `--wall` and `--osd brightness` route to whichever shell is running.
+
+`opill --media seek` accepts signed whole seconds (`+10`, `-10`) or an absolute percentage (`0%`–`100%`), e.g. `opill --media seek +10`, `opill --media seek -10`, or `opill --media seek 50%`. Negative operands work without a `--` separator.
 
 `updates` also answers to `last-update` and `nix`; `memory` also answers to `ram`.
 

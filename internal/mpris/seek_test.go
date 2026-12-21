@@ -1,6 +1,7 @@
 package mpris
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -83,6 +84,47 @@ func TestHandleSeekedIgnoresOtherAndInvalidSignals(t *testing.T) {
 			}
 			assertSignaled(t, c.Seeked(), false, "Seeked() for ignored signal")
 		})
+	}
+}
+
+func TestSeekedAndGenerationScopeAfterOwnerReplacement(t *testing.T) {
+	const name = "org.mpris.MediaPlayer2.mpd"
+	c := newCardTestClient(name, nil)
+	c.players[name].owner = ":1.7"
+	c.owners[":1.7"] = name
+	c.publish()
+	current, ok := c.NowPlaying()
+	if !ok {
+		t.Fatal("NowPlaying reported no track")
+	}
+	generation := current.TrackGeneration
+	if _, owner, err := c.SelectedForGeneration(generation); err != nil || owner != ":1.7" {
+		t.Fatalf("SelectedForGeneration = (%q, %v)", owner, err)
+	}
+	c.handle(seekedSignal(mprisPath, ":1.7", int64(20_000_000)), make(map[string]struct{}))
+	if pos, _, ok := c.LastSeek(); !ok || pos != 20*time.Second {
+		t.Fatalf("LastSeek before replacement = (%v, %v)", pos, ok)
+	}
+
+	// Same bus name and metadata, new unique owner -> stale generation and
+	// cleared seek state; the old owner's later Seeked is ignored.
+	c.players[name].owner = ":1.8"
+	delete(c.owners, ":1.7")
+	c.owners[":1.8"] = name
+	c.publish()
+	if _, _, err := c.SelectedForGeneration(generation); !errors.Is(err, ErrStaleTrack) {
+		t.Fatalf("stale generation after owner replacement = %v, want ErrStaleTrack", err)
+	}
+	if _, _, ok := c.LastSeek(); ok {
+		t.Fatal("LastSeek survived unique owner replacement")
+	}
+	c.handle(seekedSignal(mprisPath, ":1.7", int64(30_000_000)), make(map[string]struct{}))
+	if _, _, ok := c.LastSeek(); ok {
+		t.Fatal("Seeked from replaced owner was accepted")
+	}
+	c.handle(seekedSignal(mprisPath, ":1.8", int64(40_000_000)), make(map[string]struct{}))
+	if pos, _, ok := c.LastSeek(); !ok || pos != 40*time.Second {
+		t.Fatalf("LastSeek from new owner = (%v, %v), want 40s", pos, ok)
 	}
 }
 
