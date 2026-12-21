@@ -16,7 +16,7 @@ Everything required so `opill` ships as a stable, independently usable, keyboard
 - [x] **Built-in seamless shell switching**: `opill --switch [toggle|obar|opill]` and `obar --switch [toggle|obar|opill]` via `internal/shellswitch` with display-scoped advisory `flock(2)` locks, race-free `pidfd` teardown, and startup readiness acknowledgement.
 - [x] **IPC server & consistent one-shot CLI commands** (`$XDG_RUNTIME_DIR/opill-$WAYLAND_DISPLAY.sock` over shared `internal/ipc`):
   - `opill --pill [toggle|expand|collapse|wallpaper|clock|media|player]` (idempotent expand/collapse/clock/media/player/wallpaper verbs preserving any higher-priority active OSD).
-  - `opill --media <play-pause|next|prev|seek <±Ns|N%>>` (routes to the selected MPRIS player with clear errors when none is active).
+  - `opill --media <play-pause|next|prev|seek <±N|N%>>` (e.g. `+10`, `-10`, `50%`; routes to the selected MPRIS player with clear errors when none is active).
   - `opill --wall <open|next|prev|random|set <index>>` (reuses shared `internal/wallpaper` engine across all named outputs without loading thumbnail caches or warmers).
   - `opill --osd brightness <0..100>` (external brightness OSD trigger matching `obar --osd brightness`).
   - `opill --recording stop` (guarded: revalidates live recorder presence before triggering native stop / `OBAR_RECORD_CMD`, single-flight).

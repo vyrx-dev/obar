@@ -1911,3 +1911,150 @@ func TestMediaWorkerCorrelatesLocalSeekEchoPreservingClockPreference(t *testing.
 		t.Fatalf("mode after external Seeked = %v, want media", islandInstance.Mode())
 	}
 }
+
+func TestMediaWorkerCorrelatesMultipleQueuedSeeksPreservingClockPreference(t *testing.T) {
+	base := time.Now()
+	islandInstance := island.NewHeadless(base)
+	defer islandInstance.Close()
+	media := island.MediaInfo{
+		Title: "Track", Artist: "Artist", Playing: true, Visible: true,
+		Length: 100 * time.Second, CanControl: true, CanPlay: true, CanPause: true,
+		CanSeek: true, TrackGeneration: 9,
+	}
+	islandInstance.SetMedia(media, base)
+
+	client := &fakeMediaClient{
+		track: mpris.NowPlaying{
+			Title: "Track", Artists: []string{"Artist"}, TrackID: "/track/1",
+			Playing: true, Length: 100 * time.Second,
+			CanControl: true, CanPlay: true, CanPause: true, CanSeek: true,
+			TrackGeneration: 9,
+		},
+		ok:    true,
+		owner: ":1.55",
+	}
+	outcomes := make(chan mediaSeekOutcome, 4)
+	worker := newMediaWorker(client, time.Second, outcomes)
+
+	issued1 := base.Add(-3 * time.Second)
+	issued2 := base.Add(-2 * time.Second)
+	prefAt := base.Add(-time.Second)
+	if !islandInstance.SelectCompactMode(island.ModeClock, prefAt) {
+		t.Fatal("Clock choice rejected")
+	}
+
+	// Both queued seeks dispatch before the first seek's MPRIS Seeked echo arrives.
+	if out := worker.runSeek(context.Background(), mediaJob{
+		kind: mediaJobSeekAbsolute, verb: "seek", generation: 9, issuedAt: issued1, target: 40 * time.Second,
+	}); out.err != nil {
+		t.Fatalf("first runSeek error: %v", out.err)
+	}
+	if out := worker.runSeek(context.Background(), mediaJob{
+		kind: mediaJobSeekAbsolute, verb: "seek", generation: 9, issuedAt: issued2, target: 70 * time.Second,
+	}); out.err != nil {
+		t.Fatalf("second runSeek error: %v", out.err)
+	}
+
+	echo1At := time.Now()
+	intent1 := worker.SeekedIntentTime(9, 40*time.Second, echo1At)
+	if !intent1.Equal(issued1) {
+		t.Fatalf("SeekedIntentTime(first echo) = %v, want issued1 %v", intent1, issued1)
+	}
+	islandInstance.ApplyMediaSeekedWithIntent(9, 40*time.Second, echo1At, intent1, echo1At)
+	if islandInstance.Mode() != island.ModeClock {
+		t.Fatalf("mode after first queued seek echo = %v, want clock", islandInstance.Mode())
+	}
+
+	echo2At := echo1At.Add(5 * time.Millisecond)
+	intent2 := worker.SeekedIntentTime(9, 70*time.Second, echo2At)
+	if !intent2.Equal(issued2) {
+		t.Fatalf("SeekedIntentTime(second echo) = %v, want issued2 %v", intent2, issued2)
+	}
+	islandInstance.ApplyMediaSeekedWithIntent(9, 70*time.Second, echo2At, intent2, echo2At)
+	if islandInstance.Mode() != island.ModeClock {
+		t.Fatalf("mode after second queued seek echo = %v, want clock", islandInstance.Mode())
+	}
+
+	externalAt := echo2At.Add(10 * time.Millisecond)
+	extIntent := worker.SeekedIntentTime(9, 15*time.Second, externalAt)
+	if !extIntent.Equal(externalAt) {
+		t.Fatalf("SeekedIntentTime(external) = %v, want externalAt %v", extIntent, externalAt)
+	}
+	islandInstance.ApplyMediaSeekedWithIntent(9, 15*time.Second, externalAt, extIntent, externalAt)
+	if islandInstance.Mode() != island.ModeMedia {
+		t.Fatalf("mode after external Seeked = %v, want media", islandInstance.Mode())
+	}
+}
+
+func TestMediaWorkerUnanchoredRelativeSeekDoesNotMisclassifyExternalSeeked(t *testing.T) {
+	base := time.Now()
+	islandInstance := island.NewHeadless(base)
+	defer islandInstance.Close()
+	media := island.MediaInfo{
+		Title: "Track", Artist: "Artist", Playing: true, Visible: true,
+		Length: 100 * time.Second, CanControl: true, CanPlay: true, CanPause: true,
+		CanSeek: true, TrackGeneration: 9,
+	}
+	islandInstance.SetMedia(media, base)
+
+	blockCall := make(chan struct{})
+	onEnter := make(chan struct{}, 1)
+	client := &fakeMediaClient{
+		track: mpris.NowPlaying{
+			Title: "Track", Artists: []string{"Artist"}, TrackID: "/track/1",
+			Playing: true, Length: 100 * time.Second,
+			CanControl: true, CanPlay: true, CanPause: true, CanSeek: true,
+			TrackGeneration: 9,
+		},
+		ok:          true,
+		owner:       ":1.55",
+		blockCall:   blockCall,
+		onCallEnter: onEnter,
+	}
+	outcomes := make(chan mediaSeekOutcome, 2)
+	worker := newMediaWorker(client, time.Second, outcomes)
+
+	oldIssued := base.Add(-2 * time.Second)
+	prefAt := base.Add(-time.Second)
+	if !islandInstance.SelectCompactMode(island.ModeClock, prefAt) {
+		t.Fatal("Clock choice rejected")
+	}
+
+	done := make(chan mediaSeekOutcome, 1)
+	go func() {
+		done <- worker.runSeek(context.Background(), mediaJob{
+			kind:       mediaJobSeekSeconds,
+			verb:       "seek",
+			generation: 9,
+			issuedAt:   oldIssued,
+			seconds:    10 * time.Second,
+		})
+	}()
+	select {
+	case <-onEnter:
+	case <-time.After(time.Second):
+		t.Fatal("relative seek did not enter CallOwner")
+	}
+
+	// Independent external Seeked while unanchored relative seek is in flight.
+	inFlightExternalAt := time.Now()
+	if got := worker.SeekedIntentTime(9, 80*time.Second, inFlightExternalAt); !got.Equal(inFlightExternalAt) {
+		t.Fatalf("in-flight external Seeked misclassified: got %v, want %v", got, inFlightExternalAt)
+	}
+
+	close(blockCall)
+	if out := <-done; out.err != nil {
+		t.Fatalf("unanchored relative runSeek error: %v", out.err)
+	}
+
+	// Independent external Seeked right after dispatch finishes.
+	afterExternalAt := time.Now()
+	intent := worker.SeekedIntentTime(9, 82*time.Second, afterExternalAt)
+	if !intent.Equal(afterExternalAt) {
+		t.Fatalf("post-dispatch external Seeked misclassified: got %v, want %v", intent, afterExternalAt)
+	}
+	islandInstance.ApplyMediaSeekedWithIntent(9, 82*time.Second, afterExternalAt, intent, afterExternalAt)
+	if islandInstance.Mode() != island.ModeMedia {
+		t.Fatalf("mode after external Seeked = %v, want media", islandInstance.Mode())
+	}
+}
