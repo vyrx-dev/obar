@@ -1,21 +1,18 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
-	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
-	"syscall"
 	"time"
+
+	"github.com/vyrx-dev/obar/internal/ipc"
 )
 
 // ipcRequest is one parsed command from the CLI. reply carries the one line the
@@ -43,20 +40,15 @@ const (
 	ipcOSDBrightness = "brightness"
 	// ipcReplyTimeout covers an open or a rejected request. A change scans the
 	// directory and restarts swaybg, so it gets the longer budget.
-	ipcReplyTimeout  = 2 * time.Second
-	ipcChangeTimeout = 30 * time.Second
-	ipcDialTimeout   = 200 * time.Millisecond
-	ipcClientTimeout = time.Second
+	ipcReplyTimeout  = ipc.DefaultReplyTimeout
+	ipcChangeTimeout = ipc.ChangeReplyTimeout
 
 	// maxIPCLineBytes bounds one request line before parsing, so a client
 	// cannot make the bar allocate an arbitrarily large string.
-	maxIPCLineBytes = 4096
+	maxIPCLineBytes = ipc.MaxLineBytes
 	// maxIPCReplyBytes bounds one reply line, so a misbehaving or compromised
 	// bar cannot make the CLI allocate without limit.
-	maxIPCReplyBytes = 16 * 1024
-	// maxIPCConnections bounds the live handler goroutines. Further clients
-	// get one busy line instead of growing the process without limit.
-	maxIPCConnections = 16
+	maxIPCReplyBytes = ipc.MaxReplyBytes
 )
 
 var wallpaperVerbs = map[string]bool{
@@ -67,32 +59,35 @@ var wallpaperVerbs = map[string]bool{
 	"set":    true,
 }
 
-// ipcSocketName keys the socket by Wayland display, so one bar per session
-// owns it and a second bar on the same display stays out of the way.
-func ipcSocketName(waylandDisplay string) (string, error) {
-	base := filepath.Base(waylandDisplay)
-	if base == "" || base == "." || base == ".." {
-		return "", errors.New("WAYLAND_DISPLAY is not set")
-	}
-	return "obar-" + base + ".sock", nil
-}
-
 // ipcSocketPath resolves the runtime socket. The caller passes the environment
 // so tests never depend on the session that runs them.
 func ipcSocketPath(runtimeDir, waylandDisplay string) (string, error) {
-	if runtimeDir == "" {
-		return "", errors.New("XDG_RUNTIME_DIR is not set")
-	}
-	name, err := ipcSocketName(waylandDisplay)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(runtimeDir, name), nil
+	return ipc.SocketPath(runtimeDir, "obar", waylandDisplay)
+}
+
+// appCommandSocketPath resolves one shell's runtime socket from the session.
+func appCommandSocketPath(app string) (string, error) {
+	return ipc.SocketPath(os.Getenv("XDG_RUNTIME_DIR"), app, os.Getenv("WAYLAND_DISPLAY"))
 }
 
 // wallpaperCommandPath is the CLI's view of the same path the bar listens on.
 func wallpaperCommandPath() (string, error) {
 	return ipcSocketPath(os.Getenv("XDG_RUNTIME_DIR"), os.Getenv("WAYLAND_DISPLAY"))
+}
+
+// opillCommandSocketPath is the shared-command fallback socket.
+func opillCommandSocketPath() (string, error) {
+	return appCommandSocketPath("opill")
+}
+
+// companionSocketPath maps the obar socket path to the same display's socket
+// for another shell. Explicit test paths keep the same obar-/opill- convention.
+func companionSocketPath(primaryPath, app string) string {
+	base := filepath.Base(primaryPath)
+	if !strings.HasPrefix(base, "obar-") {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(primaryPath), app+"-"+strings.TrimPrefix(base, "obar-"))
 }
 
 // commandSocketPath is the shared socket for every CLI command: the wallpaper
@@ -101,106 +96,45 @@ func commandSocketPath() (string, error) {
 	return wallpaperCommandPath()
 }
 
-// listenIPC takes the display's socket for this bar. A live bar that already
-// answers keeps the socket: the second bar logs once and runs without IPC.
-// A stale inode is replaced, while any other file is left alone.
+// listenIPC takes the display's socket for this bar. The shared listener
+// handles the display-scoped probe, stale-socket cleanup and bounded
+// connections; this wrapper bridges each parsed line onto the event loop.
 func listenIPC(path, display string) (<-chan ipcRequest, func(), error) {
+	requests := make(chan ipcRequest, 8)
 	closeFn := func() {}
 
-	// The lock file serialises the probe/unlink/listen sequence, so two bars
-	// starting at once cannot both unlink and relisten on the same socket.
-	lockFile, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	handler := func(line string) string {
+		request, problem := parseIPCRequest(line)
+		if problem != "" {
+			return problem
+		}
+		select {
+		case requests <- request:
+		default:
+			return "error busy"
+		}
+		timeout := ipcReplyTimeout
+		if request.kind == ipcKindWallpaper && request.verb != "open" {
+			timeout = ipcChangeTimeout
+		}
+		select {
+		case reply := <-request.reply:
+			return reply
+		case <-time.After(timeout):
+			return "error timeout"
+		}
+	}
+
+	server, err := ipc.Listen(path, handler, func(format string, args ...any) {
+		log.Printf("obar: "+format, args...)
+	})
 	if err != nil {
 		return nil, closeFn, err
 	}
-	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX); err != nil {
-		lockFile.Close()
-		return nil, closeFn, err
-	}
-	defer func() {
-		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
-		_ = lockFile.Close()
-	}()
-
-	conn, dialErr := net.DialTimeout("unix", path, ipcDialTimeout)
-	if dialErr == nil {
-		conn.Close()
-		log.Printf("obar: ipc: a bar already owns %s; running without ipc", path)
+	if server == nil {
 		return nil, closeFn, nil
 	}
-
-	info, statErr := os.Lstat(path)
-	switch {
-	case statErr == nil && info.Mode()&os.ModeSocket == 0:
-		log.Printf("obar: ipc: %s exists and is not a socket; running without ipc", path)
-		return nil, closeFn, nil
-	case statErr == nil:
-		// A socket is only ours to replace when the dial was refused: the
-		// inode is stale. A timeout or any other failure means another bar is
-		// starting up or owns the socket, so it is left alone.
-		if !errors.Is(dialErr, syscall.ECONNREFUSED) {
-			log.Printf("obar: ipc: %s is owned or busy; running without ipc", path)
-			return nil, closeFn, nil
-		}
-		if err := os.Remove(path); err != nil {
-			return nil, closeFn, err
-		}
-	case errors.Is(statErr, fs.ErrNotExist):
-		// Nothing there; fall through to listen.
-	default:
-		return nil, closeFn, statErr
-	}
-
-	listener, err := net.Listen("unix", path)
-	if err != nil {
-		// Another bar may have won the race between the dial and the listen;
-		// it owns the socket now.
-		if errors.Is(err, syscall.EADDRINUSE) {
-			log.Printf("obar: ipc: a bar already owns %s; running without ipc", path)
-			return nil, closeFn, nil
-		}
-		return nil, closeFn, err
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		listener.Close()
-		return nil, closeFn, err
-	}
-
-	requests := make(chan ipcRequest, 8)
-	var once sync.Once
-	closeFn = func() {
-		once.Do(func() {
-			// UnixListener.Close unlinks its own socket by default, so removing
-			// the path again would delete a replacement listener's socket.
-			listener.Close()
-		})
-	}
-
-	slots := make(chan struct{}, maxIPCConnections)
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				if errors.Is(err, net.ErrClosed) {
-					return
-				}
-				continue
-			}
-			select {
-			case slots <- struct{}{}:
-				go func() {
-					defer func() { <-slots }()
-					handleIPCConn(conn, display, requests)
-				}()
-			default:
-				_ = conn.SetWriteDeadline(time.Now().Add(ipcDialTimeout))
-				fmt.Fprintln(conn, "error busy")
-				conn.Close()
-			}
-		}
-	}()
-
-	return requests, closeFn, nil
+	return requests, server.Close, nil
 }
 
 // parseIPCRequest turns one socket line into a request. Every command keeps
@@ -305,52 +239,6 @@ func parseIPCRequest(line string) (ipcRequest, string) {
 	return request, ""
 }
 
-// writeIPCReply sends one acknowledgement line back to a connected client with
-// a short write deadline so a client that has already gone away cannot block
-// the handler.
-func writeIPCReply(conn net.Conn, reply string) {
-	_ = conn.SetWriteDeadline(time.Now().Add(ipcReplyTimeout))
-	fmt.Fprintln(conn, reply)
-}
-
-// handleIPCConn reads one line, hands it to the main loop and waits for the one
-// reply line. A full queue or a main loop that never answers is reported as an
-// error instead of blocking the bar.
-func handleIPCConn(conn net.Conn, display string, requests chan<- ipcRequest) {
-	defer conn.Close()
-	conn.SetReadDeadline(time.Now().Add(ipcReplyTimeout))
-	line, err := bufio.NewReader(io.LimitReader(conn, maxIPCLineBytes+1)).ReadString('\n')
-	payload := strings.TrimSuffix(line, "\n")
-	if len(payload) > maxIPCLineBytes {
-		writeIPCReply(conn, "error request too long")
-		return
-	}
-	if err != nil {
-		return
-	}
-	request, problem := parseIPCRequest(strings.TrimSpace(payload))
-	if problem != "" {
-		writeIPCReply(conn, problem)
-		return
-	}
-	select {
-	case requests <- request:
-	default:
-		writeIPCReply(conn, "error busy")
-		return
-	}
-	timeout := ipcReplyTimeout
-	if request.kind == ipcKindWallpaper && request.verb != "open" {
-		timeout = ipcChangeTimeout
-	}
-	select {
-	case reply := <-request.reply:
-		writeIPCReply(conn, reply)
-	case <-time.After(timeout):
-		writeIPCReply(conn, "error timeout")
-	}
-}
-
 // selectWallpaperOutput picks the bar the CLI opens the picker on: the focused
 // output first, then the last bar the pointer entered, then the first output in
 // connector order.
@@ -443,16 +331,28 @@ func wallpaperCommandFromArgs(wall *wallpaperFlag, args []string) (verb, arg str
 	}
 }
 
-// ipcDialMessage reports the two expected failures as the owner's one-line
-// messages instead of raw syscall text.
-func ipcDialMessage(err error) error {
-	if errors.Is(err, fs.ErrNotExist) {
+// formatIPCError reports the two expected dial failures as the owner's
+// one-line messages instead of raw shared transport text.
+func formatIPCError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ipc.ErrNotRunning) {
+		if strings.Contains(err.Error(), "connection refused") {
+			return errors.New("connection refused")
+		}
 		return errors.New("not running")
 	}
-	if errors.Is(err, syscall.ECONNREFUSED) {
-		return errors.New("connection refused")
-	}
 	return err
+}
+
+// ipcAck restores the wire reply line the CLI prints from the shared client's
+// detail-only return value.
+func ipcAck(detail string) string {
+	if detail == "" {
+		return "ok"
+	}
+	return "ok " + detail
 }
 
 // wallpaperIPCCommand builds the line for one request. A bare `wallpaper` stays
@@ -470,44 +370,45 @@ func wallpaperIPCCommand(verb, arg string) string {
 // sendIPCCommand writes one line to the running bar and returns its
 // acknowledgement line. The protocol is one line in, one line out.
 func sendIPCCommand(path, line string, timeout time.Duration) (string, error) {
-	conn, err := net.DialTimeout("unix", path, ipcClientTimeout)
+	detail, err := ipc.Send(path, line, timeout)
 	if err != nil {
-		return "", ipcDialMessage(err)
+		return "", formatIPCError(err)
 	}
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(timeout))
+	return ipcAck(detail), nil
+}
 
-	if _, err := io.WriteString(conn, line+"\n"); err != nil {
-		return "", err
+// sendIPCCommandWithFallback retries on the companion shell's socket only when
+// no server owned the primary socket, so a sent command is never replayed.
+func sendIPCCommandWithFallback(primaryPath, fallbackPath, line string, timeout time.Duration) (string, error) {
+	detail, usedFallback, err := ipc.SendWithFallback(primaryPath, fallbackPath, line, timeout)
+	if err != nil {
+		if usedFallback && errors.Is(err, ipc.ErrNotRunning) {
+			return "", errors.New("neither obar nor opill is running")
+		}
+		return "", formatIPCError(err)
 	}
-	replyLine, err := bufio.NewReader(io.LimitReader(conn, maxIPCReplyBytes+1)).ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return "", errors.New("no answer from the bar")
+	return ipcAck(detail), nil
+}
+
+// sendWallpaperCommandWithFallback sends one wallpaper action. The picker-open
+// command is obar-only, while next/prev/random/set share the companion fallback.
+func sendWallpaperCommandWithFallback(primaryPath, fallbackPath, verb, arg string) (string, error) {
+	timeout := ipcReplyTimeout
+	open := verb == "" || verb == "open"
+	if !open {
+		timeout = ipcChangeTimeout
 	}
-	reply := strings.TrimSpace(replyLine)
-	if len(reply) > maxIPCReplyBytes {
-		return "", errors.New("reply over the size cap")
+	line := wallpaperIPCCommand(verb, arg)
+	if open {
+		return sendIPCCommand(primaryPath, line, timeout)
 	}
-	if reply == "" {
-		return "", errors.New("no answer from the bar")
-	}
-	if strings.HasPrefix(reply, "ok ") {
-		return reply, nil
-	}
-	if strings.HasPrefix(reply, "error ") {
-		return "", errors.New(strings.TrimPrefix(reply, "error "))
-	}
-	return "", fmt.Errorf("unexpected reply %q", reply)
+	return sendIPCCommandWithFallback(primaryPath, fallbackPath, line, timeout)
 }
 
 // sendWallpaperCommand asks the running bar for one wallpaper action and
 // returns its acknowledgement line.
 func sendWallpaperCommand(path, verb, arg string) (string, error) {
-	timeout := ipcReplyTimeout
-	if verb != "" && verb != "open" {
-		timeout = ipcChangeTimeout
-	}
-	return sendIPCCommand(path, wallpaperIPCCommand(verb, arg), timeout)
+	return sendWallpaperCommandWithFallback(path, companionSocketPath(path, "opill"), verb, arg)
 }
 
 // menuIPCCommand builds the line for one card open. The bar resolves the name
@@ -576,7 +477,13 @@ func runBarCommand(path, action string, stdout, stderr io.Writer) int {
 // runWallpaperCommand is the CLI branch: the ack goes to stdout, failures to
 // stderr, and the return value is the process exit code.
 func runWallpaperCommand(path, verb, arg string, stdout, stderr io.Writer) int {
-	ack, err := sendWallpaperCommand(path, verb, arg)
+	return runWallpaperCommandWithFallback(path, companionSocketPath(path, "opill"), verb, arg, stdout, stderr)
+}
+
+// runWallpaperCommandWithFallback lets the entry point pass the opill socket
+// resolved from the session environment while tests keep explicit paths.
+func runWallpaperCommandWithFallback(primaryPath, fallbackPath, verb, arg string, stdout, stderr io.Writer) int {
+	ack, err := sendWallpaperCommandWithFallback(primaryPath, fallbackPath, verb, arg)
 	if err != nil {
 		fmt.Fprintf(stderr, "obar: wallpaper: %v\n", err)
 		return 1
@@ -586,8 +493,12 @@ func runWallpaperCommand(path, verb, arg string, stdout, stderr io.Writer) int {
 }
 
 func runOSDCommand(path string, percent int, stdout, stderr io.Writer) int {
+	return runOSDCommandWithFallback(path, companionSocketPath(path, "opill"), percent, stdout, stderr)
+}
+
+func runOSDCommandWithFallback(primaryPath, fallbackPath string, percent int, stdout, stderr io.Writer) int {
 	line := ipcOSDVerb + " " + ipcOSDBrightness + " " + strconv.Itoa(percent)
-	ack, err := sendIPCCommand(path, line, ipcReplyTimeout)
+	ack, err := sendIPCCommandWithFallback(primaryPath, fallbackPath, line, ipcReplyTimeout)
 	if err != nil {
 		fmt.Fprintf(stderr, "obar: osd: %v\n", err)
 		return 1

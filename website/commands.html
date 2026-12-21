@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Command line · Obar</title>
-<meta name="description" content="Obar flags and commands for menus, notifications, wallpapers and bar visibility.">
+<meta name="description" content="Obar flags, opill companion commands, shell switching, IPC for menus, notifications, media, wallpapers and OSD.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
 <script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
@@ -44,7 +44,6 @@
         <details class="config-nav" open>
           <summary>Configuration</summary>
           <a href="configuration.html"><span>Settings</span></a>
-          <a href="builder.html"><span>Layout builder</span></a>
           <a href="configuration.html#layout-editor"><span>Arrange modules</span></a>
           <a href="configuration.html#gestures"><span>Mouse shortcuts</span></a>
           <a href="configuration.html#live-reload"><span>Reload and reset</span></a>
@@ -68,10 +67,10 @@
   <main class="content" id="main">
     <header class="page-head">
       <h1>Command line</h1>
-      <p>Use <code>obar --help</code> for the installed version’s options. See <a href="configuration.html">Configuration</a> for persistent settings.</p>
+      <p>Use <code>obar --help</code> or <code>opill --help</code> for the installed version’s options. See <a href="configuration.html">Configuration</a> for persistent settings.</p>
     </header>
 
-    <h2 id="flags">Command-line options</h2>
+    <h2 id="flags">Obar command-line options</h2>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Flag</th><th>Default</th><th>Description</th></tr></thead>
@@ -79,18 +78,48 @@
           <tr><td><code>-version</code></td><td><code>false</code></td><td>Print the version and exit.</td></tr>
           <tr><td><code>--wiki</code></td><td><code>false</code></td><td>Open the OBAR documentation in your default browser and exit.</td></tr>
           <tr><td><code>--support</code></td><td><code>false</code></td><td>Open the project’s Ko-fi page in your default browser and exit.</td></tr>
-          <tr><td><code>-position</code></td><td><code>bottom</code></td><td>Override the bar position for this session with <code>top</code> or <code>bottom</code>.</td></tr>
+          <tr><td><code>--switch [toggle|obar|opill]</code></td><td><code>toggle</code></td><td>Seamlessly switch between <code>obar</code> and <code>opill</code> and exit. Bare <code>--switch</code> toggles.</td></tr>
+          <tr><td><code>-position</code></td><td><code>bottom</code></td><td>Override <code>bar.position</code> for this session with <code>top</code> or <code>bottom</code>.</td></tr>
           <tr><td><code>-margin</code></td><td><code>0</code></td><td>Gap in logical pixels between OBAR and its screen edge, for coexisting with another reserved strip.</td></tr>
           <tr><td><code>-tray-show-passive</code></td><td><code>false</code></td><td>Show tray items whose <code>StatusNotifierItem</code> status is <code>Passive</code>.</td></tr>
           <tr><td><code>-github</code></td><td><code>true</code></td><td>Use <code>-github=false</code> to disable the <a href="modules.html#module-github">GitHub module</a>.</td></tr>
-          <tr><td><code>-wallpaper-dir</code></td><td><em>XDG list</em></td><td>Directory to scan for wallpapers. Repeatable; replaces the default XDG directory search list.</td></tr>
+          <tr><td><code>-wallpaper-dir</code></td><td><em><code>wallpaper.dir</code></em></td><td>Directory to scan for wallpapers. Repeatable; overrides <code>wallpaper.dir</code> and the XDG default for this session.</td></tr>
         </tbody>
       </table>
     </div>
 
-    <h2 id="ipc">Commands for a running bar</h2>
-    <p>Run one command at a time. You can open a menu even if its module is hidden. The browser shortcuts <code>--wiki</code> and <code>--support</code> work without a running bar.</p>
-    <h3>Open a menu</h3>
+    <h2 id="opill-flags">Opill command-line options</h2>
+    <p><code>opill</code> is the floating pill / dynamic island companion. Its startup flags read <a href="configuration.html#opill-config"><code>opill/config.toml</code></a>.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Flag</th><th>Default</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>--switch [toggle|obar|opill]</code></td><td><code>toggle</code></td><td>Seamlessly switch between <code>opill</code> and <code>obar</code> and exit. Bare <code>--switch</code> toggles.</td></tr>
+          <tr><td><code>-config PATH</code></td><td><em>XDG config</em></td><td>Path to <code>opill/config.toml</code>.</td></tr>
+          <tr><td><code>-opacity opaque|dim</code></td><td><em>config</em></td><td>Override <code>island.surface_opacity</code> for this run.</td></tr>
+          <tr><td><code>-output NAME</code></td><td><em>focused/primary</em></td><td>Override <code>island.output</code> with a connector name such as <code>eDP-1</code>.</td></tr>
+          <tr><td><code>--version</code></td><td><code>false</code></td><td>Print the version and exit.</td></tr>
+          <tr><td><code>--help</code></td><td><code>false</code></td><td>Print flags, subcommands and keybinding examples, then exit.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="ipc">Commands for a running shell</h2>
+    <p>Run one command at a time. These are one-shot IPC requests to the running process: <code>obar</code> listens on <code>$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock</code> and <code>opill</code> listens on <code>$XDG_RUNTIME_DIR/opill-$WAYLAND_DISPLAY.sock</code>. You can open a menu even if its module is hidden. The browser shortcuts <code>--wiki</code> and <code>--support</code> work without a running bar.</p>
+
+    <h3 id="shell-switch">Switch between obar and opill</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Command</th><th>Effect</th></tr></thead>
+        <tbody>
+          <tr><td><code>obar --switch [toggle|obar|opill]</code></td><td>Gracefully stop the active shell, start the requested one and exit. Bare <code>--switch</code> or <code>toggle</code> switches to the other shell.</td></tr>
+          <tr><td><code>opill --switch [toggle|obar|opill]</code></td><td>Same handoff from the pill side. Startup waits for the replacement shell to acknowledge readiness.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Switching preserves shared wallpaper and OSD operations. Compositor bindings that call <code>obar --wall next|prev|random|set &lt;index&gt;</code> or <code>obar --osd brightness &lt;0..100&gt;</code> keep working while <code>opill</code> is running: the helper transparently routes to whichever shell is active. The same applies to <code>opill --wall</code> and <code>opill --osd brightness</code> when <code>obar</code> is running.</p>
+
+    <h3 id="open-menu">Open a bar menu</h3>
     <p>Use <code>obar --menu</code> to list names or <code>obar --menu wifi</code> to open Wi-Fi. Click a tray icon to open its own menu.</p>
     <div class="table-wrap"><table>
       <thead><tr><th>Menu names</th><th>Aliases</th></tr></thead>
@@ -102,7 +131,8 @@
         <tr><td><code>layout</code>, <code>wallpaper</code></td><td>None</td></tr>
       </tbody>
     </table></div>
-    <h3>Bar, notifications, OSD and wallpaper</h3>
+
+    <h3 id="obar-ipc">Bar, notifications, OSD and wallpaper</h3>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Command</th><th>Effect</th></tr></thead>
@@ -117,6 +147,21 @@
         </tbody>
       </table>
     </div>
+
+    <h3 id="opill-ipc">Companion pill IPC</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Command</th><th>Effect</th></tr></thead>
+        <tbody>
+          <tr><td><code>opill --pill [toggle|expand|collapse]</code></td><td>Toggle, expand or collapse the pill. Expand and collapse are idempotent and preserve any higher-priority active OSD.</td></tr>
+          <tr><td><code>opill --media &lt;play-pause|next|prev&gt;</code></td><td>Send transport control to the selected MPRIS player. Reports a clear error when no player is active.</td></tr>
+          <tr><td><code>opill --wall &lt;next|prev|random|set &lt;index&gt;&gt;</code></td><td>Change the shared wallpaper across outputs without opening thumbnail caches.</td></tr>
+          <tr><td><code>opill --osd brightness &lt;0..100&gt;</code></td><td>Show the brightness OSD on the running pill, matching <code>obar --osd brightness</code>.</td></tr>
+          <tr><td><code>opill --recording stop</code></td><td>Stop an active screen recording through the native stop path or <code>OBAR_RECORD_CMD</code>. Guarded: only acts when a recording is active and single-flight.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Shared keybinding continuity: bind <code>obar --wall next|prev|random|set</code> and <code>obar --osd brightness</code> once. When <code>opill</code> is running, those commands transparently fall back to the pill socket instead of failing, and the reverse fallback works for <code>opill</code> equivalents while <code>obar</code> is running.</p>
 
     <nav class="pager" aria-label="Previous and next">
       <a class="prev" href="configuration.html">
@@ -133,8 +178,13 @@
   <aside class="toc" aria-label="On this page">
     <p class="toc-label">On this page</p>
     <nav>
-      <a href="#flags">Command-line options</a>
-      <a href="#ipc">Commands for a running bar</a>
+      <a href="#flags">Obar options</a>
+      <a href="#opill-flags">Opill options</a>
+      <a href="#ipc">Commands for a running shell</a>
+      <a class="sub" href="#shell-switch">Switch shells</a>
+      <a class="sub" href="#open-menu">Open a menu</a>
+      <a class="sub" href="#obar-ipc">Bar, notifications, OSD and wallpaper</a>
+      <a class="sub" href="#opill-ipc">Companion pill IPC</a>
     </nav>
   </aside>
 </div>

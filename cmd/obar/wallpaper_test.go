@@ -197,13 +197,20 @@ func TestWallpaperApplyStartsEveryOutput(t *testing.T) {
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	t.Setenv("SWAYBG_LOG", logPath)
 
+	statePath := filepath.Join(t.TempDir(), "wallpaper.json")
 	manager := wallpaper.NewManager()
 	defer manager.StopAll()
 	out := make(chan wallpaperApplyResult, 1)
-	go applyWallpaper(manager, 7, []string{"eDP-1", "HDMI-A-1"}, "/w/a.jpg", "", out)
+	go applyWallpaper(manager, statePath, 7, []string{"eDP-1", "HDMI-A-1"}, "/w/a.jpg", "", out)
 	result := <-out
 	if result.err != nil {
 		t.Fatal(result.err)
+	}
+	if result.stateErr != nil {
+		t.Fatalf("state save: %v", result.stateErr)
+	}
+	if got := wallpaper.LoadState(statePath).Path; got != "/w/a.jpg" {
+		t.Fatalf("saved state = %q, want /w/a.jpg", got)
 	}
 	if len(result.outputs) != 2 {
 		t.Fatalf("outputs = %v, want both", result.outputs)
@@ -242,13 +249,17 @@ func TestWallpaperApplyStartsEveryOutput(t *testing.T) {
 func TestWallpaperApplyReportsAMissingChild(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	t.Setenv("PATH", t.TempDir())
+	statePath := filepath.Join(t.TempDir(), "wallpaper.json")
 	manager := wallpaper.NewManager()
 	defer manager.Close()
 	out := make(chan wallpaperApplyResult, 1)
-	applyWallpaper(manager, 1, []string{"eDP-1", "HDMI-A-1"}, "/w/a.jpg", "", out)
+	applyWallpaper(manager, statePath, 1, []string{"eDP-1", "HDMI-A-1"}, "/w/a.jpg", "", out)
 	result := <-out
 	if result.err == nil {
 		t.Fatal("missing swaybg did not report an error")
+	}
+	if got := wallpaper.LoadState(statePath).Path; got != "" {
+		t.Fatalf("failed apply saved state %q", got)
 	}
 }
 
@@ -360,7 +371,7 @@ func TestWallpaperCommandSuccessPostsAfterApply(t *testing.T) {
 func TestWallpaperApplyReportsUnchangedPath(t *testing.T) {
 	manager := &fakeWallpaperApplier{}
 	out := make(chan wallpaperApplyResult, 1)
-	applyWallpaper(manager, 1, []string{"eDP-1"}, "/w/same.jpg", "/w/same.jpg", out)
+	applyWallpaper(manager, filepath.Join(t.TempDir(), "wallpaper.json"), 1, []string{"eDP-1"}, "/w/same.jpg", "/w/same.jpg", out)
 	result := <-out
 	if result.err != nil {
 		t.Fatal(result.err)

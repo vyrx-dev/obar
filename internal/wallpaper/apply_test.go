@@ -183,6 +183,127 @@ func TestManagerRetiresExternalReplacementOnReapply(t *testing.T) {
 	}
 }
 
+func TestManagerApplyKeepsPreviousWallpaperWhenReplacementExitsImmediately(t *testing.T) {
+	_, pidPath := installSwaybgShim(t)
+	manager := NewManager()
+	t.Cleanup(manager.StopAll)
+
+	if err := manager.Apply("eDP-1", "/wallpapers/a.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	first := waitPIDs(t, pidPath, 1)[0]
+	if !manager.IsActive("eDP-1", "/wallpapers/a.jpg") {
+		t.Fatal("IsActive(a.jpg) = false right after Apply")
+	}
+
+	shim := filepath.Join(os.Getenv("PATH"), "swaybg")
+	if err := os.WriteFile(shim, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Apply("eDP-1", "/wallpapers/b.jpg"); err == nil {
+		t.Fatal("Apply succeeded when replacement swaybg exited immediately")
+	}
+	if !processAlive(first) {
+		t.Fatalf("previous swaybg %d was retired after failed replacement", first)
+	}
+	if !manager.IsActive("eDP-1", "/wallpapers/a.jpg") {
+		t.Fatal("registry no longer reports the previous live wallpaper as active")
+	}
+}
+
+func TestManagerCloseDuringStartupGraceTerminatesUncommittedChild(t *testing.T) {
+	_, pidPath := installSwaybgShim(t)
+	oldGrace := applyStartupGrace
+	applyStartupGrace = 400 * time.Millisecond
+	t.Cleanup(func() { applyStartupGrace = oldGrace })
+
+	manager := NewManager()
+	t.Cleanup(manager.StopAll)
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- manager.Apply("eDP-1", "/wallpapers/a.jpg")
+	}()
+
+	pid := waitPIDs(t, pidPath, 1)[0]
+	manager.Close()
+
+	select {
+	case err := <-errCh:
+		if err == nil {
+			t.Fatal("Apply succeeded after Close() during startup grace")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Apply did not return after Close()")
+	}
+
+	if processAlive(pid) {
+		t.Fatalf("uncommitted swaybg %d leaked after Close() during startup grace", pid)
+	}
+	if manager.IsActive("eDP-1", "/wallpapers/a.jpg") {
+		t.Fatal("uncommitted wallpaper was unexpectedly registered active")
+	}
+}
+
+func TestDefaultRegistryPathDisplayScopedAndNoTmp(t *testing.T) {
+	t.Run("display scoped in runtime dir", func(t *testing.T) {
+		runtimeDir := t.TempDir()
+		t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+		t.Setenv("WAYLAND_DISPLAY", "wayland-1")
+		want := filepath.Join(runtimeDir, "obar-swaybg-wayland-1.json")
+		if got := defaultRegistryPath(); got != want {
+			t.Fatalf("defaultRegistryPath() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("display sanitized with base", func(t *testing.T) {
+		runtimeDir := t.TempDir()
+		t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+		t.Setenv("WAYLAND_DISPLAY", "../wayland-2")
+		want := filepath.Join(runtimeDir, "obar-swaybg-wayland-2.json")
+		if got := defaultRegistryPath(); got != want {
+			t.Fatalf("defaultRegistryPath() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("no display uses default filename", func(t *testing.T) {
+		runtimeDir := t.TempDir()
+		t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+		t.Setenv("WAYLAND_DISPLAY", "")
+		want := filepath.Join(runtimeDir, "obar-swaybg.json")
+		if got := defaultRegistryPath(); got != want {
+			t.Fatalf("defaultRegistryPath() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("falls back to private cache runtime dir", func(t *testing.T) {
+		cacheRoot := t.TempDir()
+		t.Setenv("XDG_RUNTIME_DIR", "")
+		t.Setenv("XDG_CACHE_HOME", cacheRoot)
+		t.Setenv("WAYLAND_DISPLAY", "wayland-0")
+		want := filepath.Join(cacheRoot, "obar", "runtime", "obar-swaybg-wayland-0.json")
+		if got := defaultRegistryPath(); got != want {
+			t.Fatalf("defaultRegistryPath() = %q, want %q", got, want)
+		}
+		info, err := os.Stat(filepath.Dir(want))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o700 {
+			t.Fatalf("runtime dir mode = %o, want 700", perm)
+		}
+	})
+
+	t.Run("never falls back to shared temp dir", func(t *testing.T) {
+		t.Setenv("XDG_RUNTIME_DIR", "")
+		t.Setenv("XDG_CACHE_HOME", "")
+		t.Setenv("HOME", "")
+		if got := defaultRegistryPath(); got != "" {
+			t.Fatalf("defaultRegistryPath() = %q, want empty instead of shared temp dir %q", got, os.TempDir())
+		}
+	})
+}
+
 func TestManagerMissingSwaybg(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	t.Setenv("PATH", t.TempDir())

@@ -35,6 +35,8 @@ type Manager struct {
 	mu           sync.Mutex
 	children     map[string]*child
 	closing      bool
+	closeCh      chan struct{}
+	pending      sync.WaitGroup
 	registryPath string
 }
 
@@ -43,25 +45,50 @@ type child struct {
 	pid        int
 	startTicks uint64
 	done       chan struct{}
+	exitErr    error
 	stopping   atomic.Bool
 }
+
+// applyStartupGrace is how long Apply waits after starting swaybg to catch an
+// immediate failure (bad image, compositor error) before retiring the previous
+// wallpaper or updating the shared registry.
+var applyStartupGrace = 120 * time.Millisecond
 
 // NewManager returns a manager backed by the default shared runtime registry.
 func NewManager() *Manager {
 	return &Manager{
 		children:     make(map[string]*child),
+		closeCh:      make(chan struct{}),
 		registryPath: defaultRegistryPath(),
 	}
 }
 
+func (m *Manager) closeChannelLocked() chan struct{} {
+	if m.closeCh == nil {
+		m.closeCh = make(chan struct{})
+	}
+	return m.closeCh
+}
+
 func defaultRegistryPath() string {
+	name := "obar-swaybg.json"
+	if display := filepath.Base(strings.TrimSpace(os.Getenv("WAYLAND_DISPLAY"))); display != "" &&
+		display != "." && display != ".." && display != string(filepath.Separator) &&
+		!strings.ContainsRune(display, filepath.Separator) {
+		name = "obar-swaybg-" + display + ".json"
+	}
 	if runtimeDir := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR")); runtimeDir != "" {
-		return filepath.Join(runtimeDir, "obar-swaybg.json")
+		return filepath.Join(runtimeDir, name)
 	}
-	if statePath, err := StatePath(); err == nil {
-		return filepath.Join(filepath.Dir(statePath), "swaybg-pids.json")
+	statePath, err := StatePath()
+	if err != nil {
+		return ""
 	}
-	return filepath.Join(os.TempDir(), fmt.Sprintf("obar-swaybg-%d.json", os.Getuid()))
+	dir := filepath.Join(filepath.Dir(statePath), "runtime")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ""
+	}
+	return filepath.Join(dir, name)
 }
 
 // IsActive reports whether a detached swaybg started by obar or opill is
@@ -89,6 +116,16 @@ func (m *Manager) IsActive(output, path string) bool {
 // Apply starts a new detached swaybg showing path on output and then retires
 // any previously tracked swaybg for that output (from this or a previous run).
 func (m *Manager) Apply(output, path string) error {
+	m.mu.Lock()
+	if m.closing {
+		m.mu.Unlock()
+		return errors.New("wallpaper: manager closed")
+	}
+	closeCh := m.closeChannelLocked()
+	m.pending.Add(1)
+	m.mu.Unlock()
+	defer m.pending.Done()
+
 	binary, err := exec.LookPath("swaybg")
 	if err != nil {
 		return fmt.Errorf("wallpaper: swaybg: %w", err)
@@ -111,10 +148,42 @@ func (m *Manager) Apply(output, path string) error {
 		startTicks: ticks,
 		done:       make(chan struct{}),
 	}
+	started := make(chan struct{})
+	go func() {
+		err := cmd.Wait()
+		current.exitErr = err
+		close(current.done)
+		<-started
+		if err != nil && !current.stopping.Load() {
+			log.Printf("wallpaper: swaybg for %s exited: %v", output, err)
+		}
+	}()
+
+	// Wait briefly for the child to prove it stays alive. If it exits during
+	// the grace window, fail without touching the registry or the previous
+	// live wallpaper. If the manager closes mid-grace, terminate the
+	// uncommitted child so shutdown never leaks an unregistered swaybg.
+	timer := time.NewTimer(applyStartupGrace)
+	defer timer.Stop()
+	select {
+	case <-current.done:
+		current.stopping.Store(true)
+		close(started)
+		if current.exitErr != nil {
+			return fmt.Errorf("wallpaper: swaybg for %s exited immediately: %w", output, current.exitErr)
+		}
+		return fmt.Errorf("wallpaper: swaybg for %s exited immediately", output)
+	case <-closeCh:
+		close(started)
+		current.stop()
+		return errors.New("wallpaper: manager closed")
+	case <-timer.C:
+		close(started)
+	}
 
 	lockFile, err := m.lockRegistry(true)
 	if err != nil {
-		killAndWait(cmd)
+		current.stop()
 		return fmt.Errorf("wallpaper: lock registry: %w", err)
 	}
 	defer unlockRegistry(lockFile)
@@ -122,8 +191,7 @@ func (m *Manager) Apply(output, path string) error {
 	m.mu.Lock()
 	if m.closing {
 		m.mu.Unlock()
-		current.stopping.Store(true)
-		killAndWait(cmd)
+		current.stop()
 		return errors.New("wallpaper: manager closed")
 	}
 	previousChild := m.children[output]
@@ -136,20 +204,11 @@ func (m *Manager) Apply(output, path string) error {
 	}
 	if err := m.saveRegistryLocked(reg); err != nil {
 		m.mu.Unlock()
-		current.stopping.Store(true)
-		killAndWait(cmd)
+		current.stop()
 		return fmt.Errorf("wallpaper: save registry: %w", err)
 	}
 	m.children[output] = current
 	m.mu.Unlock()
-
-	go func() {
-		err := cmd.Wait()
-		close(current.done)
-		if err != nil && !current.stopping.Load() {
-			log.Printf("wallpaper: swaybg for %s exited: %v", output, err)
-		}
-	}()
 
 	// Retire the previously tracked swaybg for this output after starting the
 	// replacement so there is no black flash or leaked background process.
@@ -163,26 +222,44 @@ func (m *Manager) Apply(output, path string) error {
 	return nil
 }
 
-// Close stops accepting new wallpaper changes while leaving detached swaybg
+// Close stops accepting new wallpaper changes, aborts and drains any in-flight
+// uncommitted Apply operations, and leaves already-committed detached swaybg
 // processes running so switching between obar and opill never drops or
 // flickers the desktop wallpaper.
 func (m *Manager) Close() {
 	m.mu.Lock()
-	m.closing = true
+	if !m.closing {
+		m.closing = true
+		if m.closeCh != nil {
+			close(m.closeCh)
+		}
+	}
 	m.children = make(map[string]*child)
 	m.mu.Unlock()
+	m.pending.Wait()
 }
 
 // StopAll terminates every tracked swaybg process and clears the runtime
 // registry. Intended for tests and explicit teardown.
 func (m *Manager) StopAll() {
+	// Mark closing and drain in-flight Apply calls before taking the registry
+	// lock so an in-flight Apply waiting for the registry cannot deadlock.
+	m.mu.Lock()
+	if !m.closing {
+		m.closing = true
+		if m.closeCh != nil {
+			close(m.closeCh)
+		}
+	}
+	m.mu.Unlock()
+	m.pending.Wait()
+
 	lockFile, err := m.lockRegistry(true)
 	if err != nil {
 		log.Printf("wallpaper: lock registry for StopAll: %v", err)
 	}
 
 	m.mu.Lock()
-	m.closing = true
 	children := m.children
 	m.children = make(map[string]*child)
 	reg := m.loadRegistryLocked()

@@ -365,14 +365,16 @@
       placement.querySelectorAll("select").forEach(function (field) {
         settings[field.name] = field.value;
       });
-      var bar = settings.barPosition;
+      var bar = settings.position;
       var opposite = bar === "top" ? "bottom" : "top";
       screenExample.dataset.bar = bar;
-      screenExample.dataset.toast = settings.notifyPosition === "auto" ? opposite : settings.notifyPosition;
-      screenExample.dataset.osd = settings.osdPosition === "auto" ? opposite : settings.osdPosition;
-      var raw = JSON.stringify(settings, null, 2);
+      screenExample.dataset.toast = settings.notify_position === "auto" ? opposite : settings.notify_position;
+      screenExample.dataset.osd = settings.osd_position === "auto" ? opposite : settings.osd_position;
+      var raw = "[bar]\nposition = \"" + settings.position + "\"\n\n" +
+        "[overlays]\nnotify_position = \"" + settings.notify_position + "\"\n" +
+        "osd_position = \"" + settings.osd_position + "\"";
       example.dataset.raw = raw;
-      example.innerHTML = colourise(raw, "json");
+      example.innerHTML = colourise(raw, "ini");
     }
 
     placement.hidden = false;

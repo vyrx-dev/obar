@@ -3,10 +3,13 @@ package shellswitch
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -17,9 +20,40 @@ const (
 	gracefulStopTimeout = 2500 * time.Millisecond
 	forceStopTimeout    = 500 * time.Millisecond
 	lockRegisterPoll    = 15 * time.Millisecond
+
+	// ReadyFDEnv names the inherited pipe fd (fd 3) a replacement shell writes
+	// "ok\n" to once its Wayland surface is ready.
+	ReadyFDEnv = "OBAR_SWITCH_READY_FD"
 )
 
-var lockRegisterTimeout = 2500 * time.Millisecond
+var (
+	lockRegisterTimeout = 2500 * time.Millisecond
+	notifyReadyOnce     sync.Once
+)
+
+// NotifyReady acknowledges startup readiness to the parent Switch process over
+// the pipe fd named by ReadyFDEnv, if present. It is idempotent and a no-op
+// when the environment variable is unset.
+func NotifyReady() {
+	notifyReadyOnce.Do(func() {
+		raw := strings.TrimSpace(os.Getenv(ReadyFDEnv))
+		if raw == "" {
+			return
+		}
+		defer os.Unsetenv(ReadyFDEnv)
+
+		fd, err := strconv.Atoi(raw)
+		if err != nil || fd <= 2 {
+			return
+		}
+		file := os.NewFile(uintptr(fd), "obar-switch-ready")
+		if file == nil {
+			return
+		}
+		_, _ = file.WriteString("ok\n")
+		_ = file.Close()
+	})
+}
 
 // Flag implements flag.Value (with IsBoolFlag) so binaries can accept
 // --switch, --switch=toggle, --switch=obar, or --switch=opill.
@@ -133,29 +167,93 @@ func Switch(currentShell, target string) (string, error) {
 	}
 
 	if needLaunch {
-		if err := launchDetached(binary); err != nil {
+		readyRead, err := launchDetached(binary)
+		if err != nil {
 			return "", fmt.Errorf("shellswitch: launch %s: %w", resolved, err)
 		}
-		// Hold the switch mutex until the replacement publishes its session
-		// lock so a rapid follow-up Switch cannot observe neither shell running
-		// and launch a duplicate instance.
-		registered := false
-		deadline := time.Now().Add(lockRegisterTimeout)
-		for {
-			if _, _, alive := Running(resolved); alive {
-				registered = true
-				break
-			}
-			if !time.Now().Before(deadline) {
-				break
-			}
-			time.Sleep(lockRegisterPoll)
-		}
-		if !registered {
-			return "", fmt.Errorf("shellswitch: %s did not register within %s", resolved, lockRegisterTimeout)
+		// Hold the switch mutex until the replacement acknowledges readiness
+		// so a rapid follow-up Switch cannot observe neither shell running and
+		// launch a duplicate instance.
+		if err := waitForStartup(resolved, readyRead); err != nil {
+			return "", err
 		}
 	}
 	return resolved, nil
+}
+
+func waitForStartup(shell string, readyRead *os.File) error {
+	timeout := lockRegisterTimeout
+	start := time.Now()
+	defer func() { _ = readyRead.Close() }()
+
+	type ackResult struct {
+		ack string
+		err error
+	}
+	readyCh := make(chan ackResult, 1)
+	go func() {
+		ack, err := readReadyAck(readyRead)
+		readyCh <- ackResult{ack: ack, err: err}
+	}()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	select {
+	case res := <-readyCh:
+		if res.err != nil {
+			return fmt.Errorf("shellswitch: read %s readiness acknowledgement: %w", shell, res.err)
+		}
+		if res.ack == "ok\n" {
+			if waitRunningUntil(shell, start.Add(timeout)) {
+				return nil
+			}
+			return fmt.Errorf("shellswitch: %s became ready but is not running", shell)
+		}
+		if res.ack == "" {
+			if _, _, alive := Running(shell); alive {
+				return fmt.Errorf("shellswitch: %s closed readiness pipe without acknowledgement", shell)
+			}
+			return fmt.Errorf("shellswitch: %s exited before becoming ready", shell)
+		}
+		return fmt.Errorf("shellswitch: %s sent invalid readiness acknowledgement %q", shell, res.ack)
+	case <-timer.C:
+		_ = readyRead.Close()
+		return fmt.Errorf("shellswitch: %s did not become ready within %s", shell, timeout)
+	}
+}
+
+func readReadyAck(r io.Reader) (string, error) {
+	var single [1]byte
+	out := make([]byte, 0, 16)
+	for len(out) < 16 {
+		n, err := r.Read(single[:])
+		if n > 0 {
+			out = append(out, single[0])
+			if single[0] == '\n' {
+				return string(out), nil
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return string(out), nil
+			}
+			return string(out), err
+		}
+	}
+	return string(out), nil
+}
+
+func waitRunningUntil(shell string, deadline time.Time) bool {
+	for {
+		if _, _, alive := Running(shell); alive {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(lockRegisterPoll)
+	}
 }
 
 func chooseTarget(currentShell, requested string, obarRunning, opillRunning bool) (string, error) {
@@ -184,7 +282,10 @@ func chooseTarget(currentShell, requested string, obarRunning, opillRunning bool
 }
 
 func acquireSwitchMutex() (func(), error) {
-	path := switchMutexPath()
+	path, err := switchMutexPath()
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("shellswitch: create runtime dir: %w", err)
 	}
@@ -212,23 +313,46 @@ func resolveBinary(name string) (string, error) {
 	return exec.LookPath(name)
 }
 
-func launchDetached(binary string) error {
+func launchDetached(binary string) (*os.File, error) {
 	devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = devNull.Close() }()
+
+	readyRead, readyWrite, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
 
 	cmd := exec.Command(binary)
 	cmd.Stdin = devNull
 	cmd.Stdout = devNull
 	cmd.Stderr = devNull
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.ExtraFiles = []*os.File{readyWrite}
+	cmd.Env = append(envWithoutReadyFD(), ReadyFDEnv+"=3")
 	if err := cmd.Start(); err != nil {
-		return err
+		_ = readyWrite.Close()
+		_ = readyRead.Close()
+		return nil, err
 	}
+	_ = readyWrite.Close()
 	_ = cmd.Process.Release()
-	return nil
+	return readyRead, nil
+}
+
+func envWithoutReadyFD() []string {
+	env := os.Environ()
+	filtered := make([]string, 0, len(env)+1)
+	prefix := ReadyFDEnv + "="
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	return filtered
 }
 
 func stopProcess(pid int, wantTicks uint64) error {

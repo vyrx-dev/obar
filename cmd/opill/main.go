@@ -17,6 +17,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/audio"
 	"github.com/vyrx-dev/obar/internal/brightness"
 	"github.com/vyrx-dev/obar/internal/clock"
+	"github.com/vyrx-dev/obar/internal/ipc"
 	"github.com/vyrx-dev/obar/internal/island"
 	"github.com/vyrx-dev/obar/internal/mpris"
 	"github.com/vyrx-dev/obar/internal/niri"
@@ -24,6 +25,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/shellswitch"
 	"github.com/vyrx-dev/obar/internal/system"
 	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/wallpaper"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
@@ -38,6 +40,8 @@ const (
 	benchExpandAt    = 2000 * time.Millisecond
 	benchCollapseAt  = 3200 * time.Millisecond
 	benchCycleLength = 3500 * time.Millisecond
+
+	wallpaperChangeTimeout = 25 * time.Second
 )
 
 func main() {
@@ -50,26 +54,27 @@ func main() {
 	outputFlag := flag.String("output", "", "override target output name (e.g. eDP-1)")
 	benchMorph := flag.Duration("bench-morph", 0, "drive synthetic morph cycles for this duration (0 = interactive daemon)")
 	benchHz := flag.Int("bench-hz", 60, "pacing rate in Hz for -bench-morph (30-360)")
+	pillCommand := registerPillFlags(flag.CommandLine)
+	mediaCommand := flag.String("media", "", "control the selected media player: play-pause, next or prev")
+	wallCommand := registerWallpaperFlags(flag.CommandLine)
+	osdCommand := flag.String("osd", "", "show a brightness OSD on the running pill: brightness <percent 0..100>")
+	recordingCommand := flag.String("recording", "", "control screen recording: stop")
+	flag.Usage = writeUsage
 	flag.Parse()
+
+	setFlags := explicitFlags(os.Args[1:])
 	if *showVersion {
 		fmt.Println("opill", version)
 		return
 	}
+	if conflict := commandConflict(
+		setFlags["pill"], setFlags["media"], setFlags["wall"], setFlags["osd"], setFlags["recording"], setFlags["switch"],
+		setFlags["config"], setFlags["opacity"], setFlags["output"], setFlags["bench-morph"], setFlags["bench-hz"],
+	); conflict != "" {
+		fmt.Fprintf(os.Stderr, "opill: %s\n", conflict)
+		os.Exit(2)
+	}
 	if switchCommand.SetFlag {
-		var conflict string
-		flag.Visit(func(f *flag.Flag) {
-			if conflict != "" {
-				return
-			}
-			switch f.Name {
-			case "bench-morph", "bench-hz", "opacity", "output", "config":
-				conflict = f.Name
-			}
-		})
-		if conflict != "" {
-			fmt.Fprintf(os.Stderr, "opill: -switch cannot be combined with -%s\n", conflict)
-			os.Exit(2)
-		}
 		target, err := switchCommand.ResolveTarget(flag.Args())
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "opill: switch: %v\n", err)
@@ -80,6 +85,46 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	}
+	if pillCommand.set {
+		action, err := pillCommandFromArgs(pillCommand, flag.Args())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "opill: pill: %v\n", err)
+			os.Exit(2)
+		}
+		os.Exit(runPillCLI(action, os.Stdout, os.Stderr))
+	}
+	if setFlags["media"] {
+		verb, err := mediaCommandFromArgs(*mediaCommand, flag.Args())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "opill: media: %v\n", err)
+			os.Exit(2)
+		}
+		os.Exit(runMediaCLI(verb, os.Stdout, os.Stderr))
+	}
+	if wallCommand.set {
+		verb, arg, err := wallpaperCommandFromArgs(wallCommand, flag.Args())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "opill: wallpaper: %v\n", err)
+			os.Exit(2)
+		}
+		os.Exit(runWallpaperCLI(verb, arg, os.Stdout, os.Stderr))
+	}
+	if setFlags["osd"] {
+		percent, err := osdCommandFromArgs(append([]string{*osdCommand}, flag.Args()...))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "opill: osd: %v\n", err)
+			os.Exit(2)
+		}
+		os.Exit(runOSDCLI(percent, os.Stdout, os.Stderr))
+	}
+	if setFlags["recording"] {
+		verb, err := recordingCommandFromArgs(*recordingCommand, flag.Args())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "opill: recording: %v\n", err)
+			os.Exit(2)
+		}
+		os.Exit(runRecordingCLI(verb, os.Stdout, os.Stderr))
 	}
 	if *benchMorph < 0 {
 		fmt.Fprintf(os.Stderr, "opill: -bench-morph must not be negative\n")
@@ -107,7 +152,7 @@ func main() {
 		}
 	}
 
-	if strings.TrimSpace(*configPath) == "" {
+	if *benchMorph == 0 && strings.TrimSpace(*configPath) == "" {
 		if _, err := island.EnsureDefaultConfig(""); err != nil {
 			log.Printf("opill: seed default config: %v", err)
 		}
@@ -132,6 +177,22 @@ func main() {
 		cfg.Output = strings.TrimSpace(*outputFlag)
 	}
 	theme.SurfaceOpacity.Store(uint32(cfg.ThemeOpacity()))
+
+	var wallpaperManager *wallpaper.Manager
+	var wallpaperRoots []string
+	var wallpaperStatePath string
+	if *benchMorph == 0 {
+		wallpaperRoots = resolveWallpaperRoots(cfg.WallpaperDir)
+		if path, stateErr := wallpaper.StatePath(); stateErr != nil {
+			log.Printf("opill: wallpaper state: %v", stateErr)
+		} else {
+			wallpaperStatePath = path
+		}
+		wallpaperManager = wallpaper.NewManager()
+		// Closing the manager leaves detached swaybg children running so a
+		// shell switch never drops or flickers the desktop wallpaper.
+		defer wallpaperManager.Close()
+	}
 
 	client, err := wl.Connect()
 	if err != nil {
@@ -198,6 +259,9 @@ func main() {
 	firstFrame := make(chan struct{}, 1)
 	onFirstFrame := func() {
 		fmt.Printf("first-frame-us=%d\n", time.Since(startedAt).Microseconds())
+		if *benchMorph == 0 {
+			shellswitch.NotifyReady()
+		}
 		select {
 		case firstFrame <- struct{}{}:
 		default:
@@ -215,6 +279,24 @@ func main() {
 		instance.SetExternalPacing(true)
 		instance.SetDrawMetrics(true)
 		seedBenchState(instance, time.Now())
+	}
+
+	var ipcServer *ipc.Server
+	var ipcRequests chan ipcRequest
+	if *benchMorph == 0 {
+		ipcRequests = make(chan ipcRequest, 8)
+		socketPath, pathErr := ipc.EnvSocketPath("opill")
+		if pathErr != nil {
+			log.Printf("opill: ipc: %v", pathErr)
+		} else {
+			server, listenErr := ipc.Listen(socketPath, ipcListenerHandler(ipcRequests), log.Printf)
+			if listenErr != nil {
+				log.Printf("opill: ipc: %v", listenErr)
+			} else {
+				ipcServer = server
+			}
+		}
+		defer ipcServer.Close()
 	}
 
 	dispatchErrors := make(chan error, 1)
@@ -289,6 +371,9 @@ func main() {
 	var recordingFailureOnce sync.Once
 	var recordingStopInFlight atomic.Bool
 	var recordingWG sync.WaitGroup
+	var wallpaperBusy atomic.Bool
+	var wallpaperStateFailureOnce sync.Once
+	var wallpaperRestoreLogOnce sync.Once
 
 	var benchTicker *time.Ticker
 	var benchDeadline *time.Timer
@@ -337,6 +422,109 @@ func main() {
 		}
 	}
 
+	logRecordingFailure := func(err error) {
+		recordingFailureOnce.Do(func() {
+			log.Printf("opill: screen recording: %v", err)
+		})
+	}
+	stopRecording := func(ctx context.Context) error {
+		return system.StopOrRunRecording(ctx, nil)
+	}
+	handleIPCRequest := func(request ipcRequest) {
+		switch request.kind {
+		case ipcKindPill:
+			now := time.Now()
+			switch request.verb {
+			case "toggle":
+				if instance.ToggleExpanded(now) {
+					request.reply <- "ok expanded"
+				} else {
+					request.reply <- "ok collapsed"
+				}
+			case "expand":
+				instance.SetExpanded(true, now)
+				request.reply <- "ok expanded"
+			case "collapse":
+				instance.SetExpanded(false, now)
+				request.reply <- "ok collapsed"
+			default:
+				request.reply <- fmt.Sprintf("error unknown pill command %q (want toggle, expand or collapse)", request.verb)
+			}
+		case ipcKindMedia:
+			if !mprisClient.Snapshot().Visible {
+				request.reply <- "error no media player"
+				return
+			}
+			verb := request.verb
+			go func() {
+				var err error
+				switch verb {
+				case "play-pause":
+					err = mprisClient.PlayPause()
+				case "next":
+					err = mprisClient.Next()
+				case "prev":
+					err = mprisClient.Previous()
+				default:
+					request.reply <- fmt.Sprintf("error unknown media command %q (want play-pause, next or prev)", verb)
+					return
+				}
+				if err != nil {
+					if errors.Is(err, mpris.ErrNoPlayer) {
+						request.reply <- "error no media player"
+					} else {
+						request.reply <- "error " + err.Error()
+					}
+					return
+				}
+				request.reply <- "ok " + verb
+			}()
+		case ipcKindWallpaper:
+			if wallpaperManager == nil {
+				request.reply <- "error wallpaper unavailable"
+				return
+			}
+			if !wallpaperBusy.CompareAndSwap(false, true) {
+				request.reply <- "error busy"
+				return
+			}
+			outputs := allNamedOutputs(client)
+			verb, arg := request.verb, request.arg
+			go func() {
+				defer wallpaperBusy.Store(false)
+				roots := wallpaperRoots
+				if len(roots) == 0 {
+					roots = resolveWallpaperRoots(cfg.WallpaperDir)
+				}
+				ctx, cancel := context.WithTimeout(runCtx, wallpaperChangeTimeout)
+				defer cancel()
+				result, err := wallpaper.Change(ctx, wallpaperManager, roots, wallpaperStatePath, outputs, verb, arg)
+				if err != nil {
+					request.reply <- "error " + err.Error()
+					return
+				}
+				if result.StateErr != nil {
+					wallpaperStateFailureOnce.Do(func() {
+						log.Printf("opill: wallpaper state: %v", result.StateErr)
+					})
+				}
+				request.reply <- "ok " + result.Path
+			}()
+		case ipcKindOSD:
+			instance.ShowOSD(island.OSDLevel{Kind: island.OSDBrightness, Percent: request.percent}, time.Now())
+			request.reply <- fmt.Sprintf("ok brightness %d", request.percent)
+		case ipcKindRecording:
+			if request.verb != "stop" {
+				request.reply <- fmt.Sprintf("error unknown recording command %q (want stop)", request.verb)
+				return
+			}
+			request.reply <- requestRecordingStop(runCtx, system.IsRecording, &recordingStopInFlight, &recordingWG, stopRecording, logRecordingFailure)
+		default:
+			request.reply <- "error unknown command"
+		}
+	}
+
+	outputEvents := client.OutputEvents()
 	exiting := false
 	for !exiting {
 		var marcoC <-chan time.Time
@@ -354,8 +542,25 @@ func main() {
 			log.Printf("opill: wayland dispatch: %v", err)
 			exiting = true
 		case <-firstFrame:
-			if *benchMorph > 0 && !benchStarted {
-				startBench(time.Now())
+			if *benchMorph > 0 {
+				if !benchStarted {
+					startBench(time.Now())
+				}
+			} else if wallpaperManager != nil {
+				go func() {
+					outputs := allNamedOutputs(client)
+					restored, skipped, err := wallpaper.Restore(wallpaperManager, wallpaperRoots, wallpaperStatePath, outputs)
+					if skipped {
+						wallpaperRestoreLogOnce.Do(func() {
+							log.Printf("opill: wallpaper restore: %s is gone or outside the wallpaper directories", restored)
+						})
+					}
+					if err != nil {
+						wallpaperRestoreLogOnce.Do(func() {
+							log.Printf("opill: wallpaper restore: %v", err)
+						})
+					}
+				}()
 			}
 		case <-marcoC:
 			driveBenchCycle(time.Now())
@@ -403,17 +608,8 @@ func main() {
 				instance.SetRecording(systemClient.Snapshot().Recording, time.Now())
 			}
 		case <-recordingStops:
-			if *benchMorph == 0 && recordingStopInFlight.CompareAndSwap(false, true) {
-				recordingWG.Add(1)
-				go func() {
-					defer recordingWG.Done()
-					defer recordingStopInFlight.Store(false)
-					if err := system.StopOrRunRecording(runCtx, nil); err != nil && runCtx.Err() == nil {
-						recordingFailureOnce.Do(func() {
-							log.Printf("opill: screen recording: %v", err)
-						})
-					}
-				}()
+			if *benchMorph == 0 {
+				_ = requestRecordingStop(runCtx, system.IsRecording, &recordingStopInFlight, &recordingWG, stopRecording, logRecordingFailure)
 			}
 		case command := <-mediaCommands:
 			if *benchMorph == 0 {
@@ -433,6 +629,22 @@ func main() {
 			if *benchMorph == 0 {
 				audioClient.StepVolume(-notches)
 			}
+		case request := <-ipcRequests:
+			handleIPCRequest(request)
+		case event := <-outputEvents:
+			if event.Kind != wl.OutputRemoved || event.Output == nil {
+				continue
+			}
+			removed := event.Output == output || (outputName != "" && event.Output.Snapshot().DisplayName == outputName)
+			if !removed {
+				continue
+			}
+			name := outputName
+			if name == "" {
+				name = event.Output.Snapshot().DisplayName
+			}
+			log.Printf("opill: selected output %q removed; exiting", name)
+			exiting = true
 		}
 	}
 
@@ -443,6 +655,9 @@ func main() {
 		benchDeadline.Stop()
 	}
 	runCancel()
+	if ipcServer != nil {
+		ipcServer.Close()
+	}
 	// Close the Wayland socket and join the dispatch goroutine before
 	// destroying surface and pointer proxies so an in-flight event can never
 	// race with proxy teardown.
@@ -538,6 +753,27 @@ func workspaceStepID(workspaces []niri.Workspace, notches int) (uint64, bool) {
 		return 0, false
 	}
 	return workspaces[next].ID, true
+}
+
+func resolveWallpaperRoots(configuredDir string) []string {
+	if dir := strings.TrimSpace(configuredDir); dir != "" {
+		return wallpaper.Resolve([]string{dir})
+	}
+	return wallpaper.Resolve(nil)
+}
+
+func allNamedOutputs(client *wl.Client) []string {
+	outputs := client.OutputsSnapshot()
+	names := make([]string, 0, len(outputs))
+	for _, output := range outputs {
+		if output == nil {
+			continue
+		}
+		if name := output.Snapshot().DisplayName; name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func pickOutput(client *wl.Client, niriClient *niri.Client, preferred string) (*wl.Output, wl.OutputInfo, error) {

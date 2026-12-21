@@ -534,6 +534,19 @@ func TestRecordingCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	originalActive := recordingActive
+	t.Cleanup(func() { recordingActive = originalActive })
+
+	// Inactive live probe must skip OBAR_RECORD_CMD so a toggle script never
+	// accidentally starts recording after the recorder already exited.
+	recordingActive = func() (bool, error) { return false, nil }
+	t.Setenv("OBAR_RECORD_CMD", direct)
+	stopOrRunRecording()
+	if _, err := os.Stat(filepath.Join(home, "log")); !os.IsNotExist(err) {
+		t.Fatalf("inactive live probe ran OBAR_RECORD_CMD: %v", err)
+	}
+
+	recordingActive = func() (bool, error) { return true, nil }
 	for _, command := range []string{direct, `printf ' with args' >> "$HOME/log"`} {
 		t.Setenv("OBAR_RECORD_CMD", command)
 		stopOrRunRecording()
@@ -568,7 +581,12 @@ func TestRecordingCommand(t *testing.T) {
 
 func TestRecordingStopInFlightPreventsOverlap(t *testing.T) {
 	originalStop := recordingStop
-	t.Cleanup(func() { recordingStop = originalStop })
+	originalActive := recordingActive
+	t.Cleanup(func() {
+		recordingStop = originalStop
+		recordingActive = originalActive
+	})
+	recordingActive = func() (bool, error) { return true, nil }
 	t.Setenv("OBAR_RECORD_CMD", "")
 
 	started := make(chan struct{})

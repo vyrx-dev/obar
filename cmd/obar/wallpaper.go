@@ -2,12 +2,9 @@ package main
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"image"
 	"log"
 	"math/rand/v2"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -78,6 +75,7 @@ type wallpaperApplyResult struct {
 	path       string
 	changed    bool
 	err        error
+	stateErr   error
 }
 
 // wallpaperCommandResult carries a successful CLI/IPC wallpaper change back to
@@ -295,29 +293,30 @@ type wallpaperApplier interface {
 	Apply(output, path string) error
 }
 
-// applyWallpaperEverywhere starts one swaybg child per connector and joins the
-// failures. A partial failure is still reported so the caller can keep the card
-// or the CLI honest.
-func applyWallpaperEverywhere(manager wallpaperApplier, outputs []string, path string) error {
-	var failures []error
-	for _, output := range outputs {
-		if err := manager.Apply(output, path); err != nil {
-			failures = append(failures, err)
-		}
-	}
-	return errors.Join(failures...)
-}
-
 // applyWallpaper starts one swaybg child per known output off the dispatch
-// path. A failure on any output is reported after the others finish.
-func applyWallpaper(manager wallpaperApplier, generation uint64, outputs []string, path, previous string, out chan<- wallpaperApplyResult) {
+// path. A failure on any output is reported after the others finish. The
+// shared mutation lock serializes this picker apply with Change and Restore.
+func applyWallpaper(manager wallpaperApplier, statePath string, generation uint64, outputs []string, path, previous string, out chan<- wallpaperApplyResult) {
+	applyErr, stateErr := wallpaper.ApplyAndSave(manager, statePath, outputs, path)
 	out <- wallpaperApplyResult{
 		generation: generation,
 		outputs:    outputs,
 		path:       path,
 		changed:    path != previous,
-		err:        applyWallpaperEverywhere(manager, outputs, path),
+		err:        applyErr,
+		stateErr:   stateErr,
 	}
+}
+
+// logWallpaperStateFailure logs a state write failure once and never blocks
+// the wallpaper change itself.
+func logWallpaperStateFailure(err error, logf func(string, ...any)) {
+	if err == nil {
+		return
+	}
+	wallpaperStateFailureOnce.Do(func() {
+		logf("obar: wallpaper state: %v", err)
+	})
 }
 
 // saveWallpaperState records the last successfully applied path. A write
@@ -327,9 +326,7 @@ func saveWallpaperState(statePath, applied string, logf func(string, ...any)) {
 		return
 	}
 	if err := wallpaper.SaveState(statePath, wallpaper.State{Path: applied}); err != nil {
-		wallpaperStateFailureOnce.Do(func() {
-			logf("obar: wallpaper state: %v", err)
-		})
+		logWallpaperStateFailure(err, logf)
 	}
 }
 
@@ -340,33 +337,11 @@ var wallpaperStateFailureOnce sync.Once
 // same file. A missing file, a path outside the scan roots or a missing swaybg
 // logs once and leaves the bar untouched.
 func restoreWallpaper(manager wallpaperApplier, roots []string, statePath string, outputs []string, logf func(string, ...any)) {
-	if statePath == "" || len(outputs) == 0 {
-		return
+	restoredPath, skippedOutsideRoots, err := wallpaper.Restore(manager, roots, statePath, outputs)
+	if skippedOutsideRoots {
+		logf("obar: wallpaper restore: %s is gone or outside the wallpaper directories", restoredPath)
 	}
-	state := wallpaper.LoadState(statePath)
-	if state.Path == "" {
-		return
-	}
-	if !wallpaper.InRoots(state.Path, roots) {
-		logf("obar: wallpaper restore: %s is gone or outside the wallpaper directories", state.Path)
-		return
-	}
-	pending := outputs
-	if activeChecker, ok := manager.(interface {
-		IsActive(output, path string) bool
-	}); ok {
-		filtered := make([]string, 0, len(outputs))
-		for _, output := range outputs {
-			if !activeChecker.IsActive(output, state.Path) {
-				filtered = append(filtered, output)
-			}
-		}
-		pending = filtered
-	}
-	if len(pending) == 0 {
-		return
-	}
-	if err := applyWallpaperEverywhere(manager, pending, state.Path); err != nil {
+	if err != nil {
 		logf("obar: wallpaper restore: %v", err)
 	}
 }
@@ -375,42 +350,14 @@ func restoreWallpaper(manager wallpaperApplier, roots []string, statePath string
 // current list and applies the chosen file to every output. It runs off the
 // dispatch path; the returned string is the path the bar reports.
 func runWallpaperChange(manager wallpaperApplier, roots []string, statePath string, outputs []string, verb, arg string) (string, error) {
-	if len(outputs) == 0 {
-		return "", errors.New("no outputs")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	files, err := wallpaper.List(ctx, roots)
+	result, err := wallpaper.Change(ctx, manager, roots, statePath, outputs, verb, arg)
 	if err != nil {
-		return "", fmt.Errorf("scan: %w", err)
-	}
-	if len(files) == 0 {
-		return "", errors.New("no wallpapers")
-	}
-	paths := make([]string, len(files))
-	for index, file := range files {
-		paths[index] = file.Path
-	}
-	var index int
-	if verb == "set" {
-		parsed, err := strconv.Atoi(arg)
-		if err != nil || parsed < 0 || parsed >= len(paths) {
-			return "", fmt.Errorf("index %s is outside 0-%d", arg, len(paths)-1)
-		}
-		index = parsed
-	} else {
-		found, ok := wallpaper.ChooseIndex(paths, wallpaper.LoadState(statePath).Path, verb, rand.IntN)
-		if !ok {
-			return "", fmt.Errorf("unknown wallpaper command %q", verb)
-		}
-		index = found
-	}
-	chosen := paths[index]
-	if err := applyWallpaperEverywhere(manager, outputs, chosen); err != nil {
 		return "", err
 	}
-	saveWallpaperState(statePath, chosen, log.Printf)
-	return chosen, nil
+	logWallpaperStateFailure(result.StateErr, log.Printf)
+	return result.Path, nil
 }
 
 // logWallpaperRestoreOnce keeps a missing swaybg or a deleted wallpaper to one

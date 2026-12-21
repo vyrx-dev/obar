@@ -44,7 +44,6 @@
         <details class="config-nav">
           <summary>Configuration</summary>
           <a href="configuration.html"><span>Settings</span></a>
-          <a href="builder.html"><span>Layout builder</span></a>
           <a href="configuration.html#layout-editor"><span>Arrange modules</span></a>
           <a href="configuration.html#gestures"><span>Mouse shortcuts</span></a>
           <a href="configuration.html#live-reload"><span>Reload and reset</span></a>
@@ -73,6 +72,7 @@
 
     <h2 id="daemon">The notification daemon</h2>
     <p>OBAR implements the freedesktop notification server in-process. There is no separate daemon to install or supervise, and no <code>notify-send</code> dependency. Any client (a browser, a script, a CLI) talks to the same session bus name.</p>
+    <p>The companion pill (<code>opill</code>) in <code>v0.1.0</code> does not own <code>org.freedesktop.Notifications</code> yet. Run <code>obar</code> or a standalone notification daemon if you need desktop notifications alongside the pill.</p>
 
     <div class="note">
       <span class="note-label">One owner at a time</span>
@@ -160,7 +160,7 @@
     <p>For multiple monitors, pass the same <code>--display</code> number to both <code>ddcutil</code> commands. The OSD follows focus. Obar never polls the monitor.</p>
 
     <h2 id="placement">Placement</h2>
-    <p>By default, both appear opposite the bar. To keep the volume indicator at the top while notifications follow the bar, set <code>osdPosition</code> to <code>"top"</code> and leave <code>notifyPosition</code> on <code>"auto"</code>. <a href="configuration.html#placement">Preview and copy the settings</a>.</p>
+    <p>By default, both appear opposite the bar. To keep the volume indicator at the top while notifications follow the bar, set <code>overlays.osd_position = "top"</code> and leave <code>overlays.notify_position = "auto"</code>. <a href="configuration.html#placement">Preview and copy the TOML settings</a>.</p>
 
     <h2 id="ipc">IPC commands</h2>
     <p>The running bar answers on <code>$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock</code>. <code>--notify</code> is one of four mutually exclusive command families.</p>

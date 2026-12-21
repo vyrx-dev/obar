@@ -59,7 +59,7 @@ Disk tracks Downloads and Desktop.
 
 00:50.500 --> 00:55.000
 Add Music, Pictures and Videos to
-settings.diskPaths in layout.json.
+disk.paths in config.toml.
 
 00:55.000 --> 00:56.825
 Save to update the menu.
@@ -132,16 +132,16 @@ and the essentials on the right.
 Need a hand? Run obar --wiki.
 
 02:06.500 --> 02:08.500
-Open the website and choose Build a layout.
+Open the website and choose Configure.
 
 02:08.500 --> 02:12.700
 Drag CPU to the left. The preview updates as you go.
 
 02:12.750 --> 02:14.800
-Click Copy JSON.
+Edit the module columns.
 
 02:14.800 --> 02:17.875
-Paste into ~/.config/obar/layout.json and save.
+Save ~/.config/obar/config.toml and apply live.
 
 02:18.000 --> 02:23.900
 An all-in-one bar for minimalists.

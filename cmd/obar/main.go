@@ -60,8 +60,12 @@ var recordingFailureOnce sync.Once
 // stacking concurrent stop loops.
 var recordingStopInFlight atomic.Bool
 
-// recordingStop is a seam for tests; production uses the native stop helper.
-var recordingStop = system.StopRecording
+// recordingStop and recordingActive are seams for tests; production probes
+// live /proc state and uses the native stop helper.
+var (
+	recordingStop   = system.StopRecording
+	recordingActive = system.IsRecording
+)
 
 // errNoMediaPlayer is the clean `--menu media` failure when nothing is shown.
 var errNoMediaPlayer = errors.New("no player")
@@ -86,14 +90,26 @@ func notifyNamedIcon(name string, size int32) (*image.NRGBA, bool) {
 	return icon, icon != nil
 }
 
-// stopOrRunRecording stops active owned recorders natively unless the user
-// supplied OBAR_RECORD_CMD, in which case that command runs instead. The
-// recording probe observes the result independently.
+// stopOrRunRecording revalidates live recorder presence and then stops active
+// owned recorders natively unless the user supplied OBAR_RECORD_CMD, in which
+// case that command runs instead. The recording probe observes the result
+// independently.
 func stopOrRunRecording() {
 	if !recordingStopInFlight.CompareAndSwap(false, true) {
 		return
 	}
 	defer recordingStopInFlight.Store(false)
+
+	active, err := recordingActive()
+	if err != nil {
+		recordingFailureOnce.Do(func() {
+			log.Printf("obar: screen recording: %v", err)
+		})
+		return
+	}
+	if !active {
+		return
+	}
 
 	if err := system.StopOrRunRecording(context.Background(), recordingStop); err != nil {
 		recordingFailureOnce.Do(func() {
@@ -1032,7 +1048,8 @@ func main() {
 			fmt.Fprintf(os.Stderr, "obar: wallpaper: %v\n", err)
 			os.Exit(1)
 		}
-		os.Exit(runWallpaperCommand(path, verb, arg, os.Stdout, os.Stderr))
+		fallbackPath, _ := opillCommandSocketPath()
+		os.Exit(runWallpaperCommandWithFallback(path, fallbackPath, verb, arg, os.Stdout, os.Stderr))
 	}
 	if osdSet {
 		percent, err := osdCommandFromArgs(append([]string{*osdCommand}, flag.Args()...))
@@ -1045,7 +1062,8 @@ func main() {
 			fmt.Fprintf(os.Stderr, "obar: osd: %v\n", err)
 			os.Exit(1)
 		}
-		os.Exit(runOSDCommand(path, percent, os.Stdout, os.Stderr))
+		fallbackPath, _ := opillCommandSocketPath()
+		os.Exit(runOSDCommandWithFallback(path, fallbackPath, percent, os.Stdout, os.Stderr))
 	}
 	if *margin < 0 {
 		log.Fatalf("obar: -margin must not be negative, got %d", *margin)
@@ -1059,17 +1077,15 @@ func main() {
 		log.Fatalf("obar: -position must be top or bottom, got %q", *position)
 	}
 
-	if *margin == 0 {
-		switchHandle, lockErr := shellswitch.Register(shellswitch.ShellObar)
-		if errors.Is(lockErr, shellswitch.ErrAlreadyRunning) {
-			fmt.Fprintf(os.Stderr, "obar: another instance is already running\n")
-			os.Exit(1)
-		}
-		if lockErr != nil {
-			log.Printf("obar: session lock: %v", lockErr)
-		} else {
-			defer switchHandle.Close()
-		}
+	switchHandle, lockErr := shellswitch.Register(shellswitch.ShellObar)
+	if errors.Is(lockErr, shellswitch.ErrAlreadyRunning) {
+		fmt.Fprintf(os.Stderr, "obar: another instance is already running\n")
+		os.Exit(1)
+	}
+	if lockErr != nil {
+		log.Printf("obar: session lock: %v", lockErr)
+	} else {
+		defer switchHandle.Close()
 	}
 
 	// Register the directory watch before the startup read so an edit that
@@ -2508,7 +2524,7 @@ func main() {
 				return
 			}
 			previous := wallpaper.LoadState(wallpaperStatePath).Path
-			go applyWallpaper(wallpaperManager, generation, outputs, path, previous, wallpaperApplies)
+			go applyWallpaper(wallpaperManager, wallpaperStatePath, generation, outputs, path, previous, wallpaperApplies)
 		}
 		onVisible := func(needs []menu.WallpaperNeed) {
 			for _, need := range needs {
@@ -4848,6 +4864,9 @@ func main() {
 	onFirstFrame := func() {
 		firstFrameOnce.Do(func() {
 			fmt.Printf("first-frame-us=%d\n", time.Since(startedAt).Microseconds())
+			// A replacement launched by shellswitch waits on this readiness
+			// acknowledgement before the switch mutex is released.
+			shellswitch.NotifyReady()
 			// Brightness starts only after the first frame, so a cold start
 			// never waits on the sysfs scan.
 			select {
@@ -6041,8 +6060,9 @@ func main() {
 				continue
 			}
 			// The wallpaper changed even if the picker was closed while the
-			// children were starting, so the remembered path follows it.
-			saveWallpaperState(wallpaperStatePath, result.path, log.Printf)
+			// children were starting; ApplyAndSave already recorded the state
+			// under the shared mutation lock, so only mirror any write warning.
+			logWallpaperStateFailure(result.stateErr, log.Printf)
 			wallpaperNotifyID, _ = notifyWallpaperChange(localNotify, wallpaperNotifyID, result.path, result.changed, nil)
 			if result.generation == wallpaperGeneration && wallpaperMenu != nil && wallpaperMenu.IsOpen() {
 				closeWallpaperMenu()

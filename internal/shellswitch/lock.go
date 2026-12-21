@@ -56,27 +56,42 @@ func (h *Handle) Close() {
 	_ = file.Close()
 }
 
-func runtimeDir() string {
-	if dir := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR")); dir != "" {
-		return dir
+func runtimeDir() (string, error) {
+	dir := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR"))
+	if dir == "" {
+		return "", errors.New("shellswitch: XDG_RUNTIME_DIR is not set")
 	}
-	return os.TempDir()
+	return dir, nil
 }
 
-func lockPath(shell string) string {
-	dir := runtimeDir()
-	if dir == os.TempDir() {
-		return filepath.Join(dir, fmt.Sprintf("obar-shell-%d-%s.lock", os.Getuid(), shell))
+func waylandDisplayScope() string {
+	base := filepath.Base(strings.TrimSpace(os.Getenv("WAYLAND_DISPLAY")))
+	if base == "" || base == "." || base == ".." || strings.ContainsRune(base, filepath.Separator) {
+		return ""
 	}
-	return filepath.Join(dir, fmt.Sprintf("obar-shell-%s.lock", shell))
+	return base
 }
 
-func switchMutexPath() string {
-	dir := runtimeDir()
-	if dir == os.TempDir() {
-		return filepath.Join(dir, fmt.Sprintf("obar-shell-%d-switch.lock", os.Getuid()))
+func lockPath(shell string) (string, error) {
+	dir, err := runtimeDir()
+	if err != nil {
+		return "", err
 	}
-	return filepath.Join(dir, "obar-shell-switch.lock")
+	if display := waylandDisplayScope(); display != "" {
+		return filepath.Join(dir, fmt.Sprintf("obar-shell-%s-%s.lock", display, shell)), nil
+	}
+	return filepath.Join(dir, fmt.Sprintf("obar-shell-%s.lock", shell)), nil
+}
+
+func switchMutexPath() (string, error) {
+	dir, err := runtimeDir()
+	if err != nil {
+		return "", err
+	}
+	if display := waylandDisplayScope(); display != "" {
+		return filepath.Join(dir, fmt.Sprintf("obar-shell-%s-switch.lock", display)), nil
+	}
+	return filepath.Join(dir, "obar-shell-switch.lock"), nil
 }
 
 // Register acquires the non-blocking advisory session lock for shell ("obar"
@@ -88,7 +103,10 @@ func Register(shell string) (*Handle, error) {
 	if shell != ShellObar && shell != ShellOpill {
 		return nil, fmt.Errorf("shellswitch: unknown shell %q", shell)
 	}
-	path := lockPath(shell)
+	path, err := lockPath(shell)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("shellswitch: create runtime dir: %w", err)
 	}
@@ -141,7 +159,10 @@ func Running(shell string) (pid int, startTicks uint64, alive bool) {
 	if shell != ShellObar && shell != ShellOpill {
 		return 0, 0, false
 	}
-	path := lockPath(shell)
+	path, err := lockPath(shell)
+	if err != nil {
+		return 0, 0, false
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return 0, 0, false

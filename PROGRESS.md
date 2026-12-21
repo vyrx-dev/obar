@@ -31,6 +31,8 @@ Current baseline and regression invariants for **OBAR**. See [TODO.md](TODO.md) 
 | **`v0.1.0-rc` (`opill`)** | **`opill` warm idle (`60s`)** | `101,648` | **14.83 MiB** | `7,544` / `7,586` / `52 kB` | `17.91 MiB` | **`0.27%`** | `16` | `0` | `1,325` | `13` | `7.49 MB` (`4.9 MB` stripped) |
 | **`v0.1.0-rc` (`opill`)** | **`opill` active morph `60 Hz` (`10s`, `311/311` CBs, `128.3 µs` avg)** | `90,323` | **13.58 MiB** | `6,208` / `7,650` / `52 kB` | `16.67 MiB` | **`1.10%`** | `11` | `0` | `4,561` | `12` | `7.49 MB` (`4.9 MB` stripped) |
 | **`v0.1.0-rc` (`opill`)** | **`opill` active morph `144 Hz` (`10s`, `679/679` CBs, `114.4 µs` avg)** | `104,043` | **13.71 MiB** | `6,332` / `7,650` / `52 kB` | `16.79 MiB` | **`1.90%`** | `19` | `0` | `12,535` | `13` | `7.49 MB` (`4.9 MB` stripped) |
+| **`v0.1.0` final RC** | **`obar` warm idle (`60s`, shared IPC+wallpaper)** | `252,600` | **24.06 MiB** | `—` | `—` | `—` | `—` | `0` | `—` | `—` | `12 MB` stripped |
+| **`v0.1.0` final RC** | **`opill` warm idle (`60s`, IPC+wall restore)** | `109,900` | **15.66 MiB** | `—` | `—` | **`0.25%`** | `15` | `0` | `—` | `—` | `4.9 MB` stripped |
 
 *Earlier isolated module-gating check (`0.8.1`, 1 output): all 15 modules enabled averaged `22.22 MiB` PSS / `27.63 MiB` RSS (`29` fds); all disabled averaged `18.35 MiB` PSS / `23.22 MiB` RSS (`21` fds, `0` CPU ticks).*
 

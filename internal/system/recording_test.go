@@ -127,6 +127,24 @@ func TestRecordingRunningHealthyProc(t *testing.T) {
 	}
 }
 
+func TestIsRecordingLiveRecheck(t *testing.T) {
+	root := t.TempDir()
+	active, err := isRecording(root, 999, 1000)
+	if err != nil || active {
+		t.Fatalf("empty proc: active=%v err=%v, want false, nil", active, err)
+	}
+	writeRecorderProc(t, root, "100", "wf-recorder\n", "/usr/bin/wf-recorder\x00", 1000, "S (sleeping)", "100")
+	active, err = isRecording(root, 999, 1000)
+	if err != nil || !active {
+		t.Fatalf("live recorder: active=%v err=%v, want true, nil", active, err)
+	}
+	writeRecorderProc(t, root, "100", "wf-recorder\n", "/usr/bin/wf-recorder\x00", 1000, "Z (zombie)", "100")
+	active, err = isRecording(root, 999, 1000)
+	if err != nil || active {
+		t.Fatalf("exited recorder: active=%v err=%v, want false, nil", active, err)
+	}
+}
+
 type recordedSignal struct {
 	pid int
 	sig unix.Signal

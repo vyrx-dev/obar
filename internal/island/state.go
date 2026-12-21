@@ -291,13 +291,20 @@ func (s *State) SetRecording(recording bool) bool {
 // ToggleExpanded toggles the expanded panel hold. Opening starts the 8 s
 // inactivity deadline; closing clears it immediately.
 func (s *State) ToggleExpanded(now time.Time) bool {
+	return s.SetExpanded(!s.expanded, now)
+}
+
+// SetExpanded idempotently opens or closes the expanded panel hold at now and
+// returns the resulting expanded state. Expanding refreshes the 8 s inactivity
+// deadline; collapsing clears it while preserving any active OSD hold.
+func (s *State) SetExpanded(expanded bool, now time.Time) bool {
 	s.Tick(now)
-	if s.expanded {
-		s.expanded = false
-		s.expandedUntil = time.Time{}
-	} else {
+	if expanded {
 		s.expanded = true
 		s.expandedUntil = now.Add(ExpandedIdleDuration)
+	} else {
+		s.expanded = false
+		s.expandedUntil = time.Time{}
 	}
 	s.Mode = s.computeMode()
 	return s.expanded

@@ -2,19 +2,11 @@
 
 Active roadmap for **OBAR**. Current architecture, invariants, and benchmark baseline live in [PROGRESS.md](PROGRESS.md); deferred release, packaging, and repository operations live in [check-later.md](check-later.md).
 
-## Active Priority 1: `opill` Island Refinement & Multi-Resolution Scaling
+## Active Priority 1: `opill` Companion
 
-- [x] **Floating pill proportions, exclusive zone, workspace morph & auto-seeded TOML config**
-  - Compact floating pill (`28 px` height, `TopMargin = 6`, default `34 px` Wayland layer-shell exclusive zone flush with the pill bottom so compositor outer gaps never double-stack and windows never overlap or reflow on expand): narrow resting clock (`76×28`, resting in Clock even when media is paused), dynamic workspace width (`58–78×28` for 1–5 workspaces, `+18 px` only while recording) with `180 ms` `EaseOutQuint` dot-to-capsule focus animation (no outer halo), and clean expanded header without redundant `ws` text.
-  - Auto-seeds `${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml` with inline comments (`surface_opacity`, `exclusive_zone`, `output`, `media.player`) on first run (never overwriting user edits) alongside CLI overrides (`-opacity`, `-output`, `-config`).
+- Companion-specific roadmap, IPC contract, visual polish, and architectural decisions live in [OPILL_TODO.md](OPILL_TODO.md).
 - [ ] **Cross-resolution & refresh-rate performance verification (`obar` + `opill`)**
   - Ensure both `obar` and `opill` perform smoothly across common display scales and resolutions (`1080p 1×`, `1440p 1×/1.5×`, `4K 2×`, `3×`, ultrawide) and refresh rates (`60`, `120`, `144`, `240 Hz`), measuring PSS/RSS, CPU, and draw-time headroom after every meaningful addition.
-- [ ] **Post-`v0.1.0` `opill` interactive & media polish (references saved in `docs/research/references/`)**
-  - **Click-outside-to-dismiss** expanded pill via a lazy transparent click-catcher layer surface mapped only while expanded (zero idle overhead).
-  - **Compact playing media pill** (`opill-compact-media-eq-reference.png`): local rounded album cover art (`internal/artwork`, `file://`/`data:` only) on the left instead of a generic icon, track title centered, and a subtle animated 5-bar equalizer on the right while actively playing.
-  - **Cleaner expanded media card** (`opill-expanded-media-reference.png`): rounded album cover art, bold title + muted artist, compact equalizer, clickable seek/progress bar with elapsed/total timestamps, and centered transport controls.
-  - **Right-click quick settings & wallpaper carousel** (`opill-wallpaper-carousel-reference.png`, `pond-annotated-diagram-inspiration.png`): priority-ordered quick settings menu (Wi-Fi, Bluetooth, Volume, Power/Battery, etc.) plus shared rounded wallpaper selector carousel reusing `internal/wallpaper` (shared config, thumbnail cache, and detached persistent wallpaper state with `obar`).
-  - **Later companion additions**: attached top-edge notch style with concave outer corners, multi-output / hot-plug tracking, notification preview morph (`internal/notify`), rounded corner input regions, and optional `flake.nix` package output. See [docs/research/opill-feasibility.md](docs/research/opill-feasibility.md).
 
 ## Active Priority 2: Configuration Architecture & Wallpaper
 
@@ -22,11 +14,11 @@ Active roadmap for **OBAR**. Current architecture, invariants, and benchmark bas
   - See [docs/decisions/0017-config-architecture.md](docs/decisions/0017-config-architecture.md).
   - Separate sibling XDG configs with shared conventions: `~/.config/obar/config.toml` and `~/.config/opill/config.toml`.
   - Comment-preserving surgical TOML key patcher for `obar` interactive saves + automatic backward-compatible import from legacy `layout.json`.
-  - Detached `swaybg` wallpaper management (`internal/wallpaper`, `Setsid` + shared `pidfd`-verified runtime registry) so switching shells never drops or flickers the wallpaper.
-  - Built-in seamless shell switcher (`obar --switch` / `opill --switch` via `internal/shellswitch`, flock session locks + race-free `pidfd` shutdown) so `obar` and `opill` never overlap or leave stale exclusive zones.
+  - Detached `swaybg` wallpaper management (`internal/wallpaper`, `Setsid` + shared display-scoped `pidfd`-verified runtime registry) so switching shells preserves the desktop wallpaper.
+  - Built-in managed shell switcher (`obar --switch` / `opill --switch` via `internal/shellswitch`, display-scoped flock session locks + race-free `pidfd` shutdown + startup readiness acknowledgement) so managed transitions cleanly release the outgoing shell's exclusive zone before starting the replacement.
 - [ ] **Configurable wallpaper provider**
   - Keep `swaybg` as the default wallpaper provider (avoiding unnecessary fallback chains).
-  - Allow users to explicitly select a wallpaper provider in `[wallpaper]` config (e.g. `swaybg`, `awww`/`swww`, `hyprpaper`, `wpaperd`, `mpvpaper`, `wbg`).
+  - Allow users to explicitly select a wallpaper provider in `[wallpaper]` config (e.g. `swaybg`, `awww`/`swww`, `hyprpaper`, `wpaperd`, `mpvpaper`, `wbg`) once a second provider is implemented in `internal/wallpaper`.
 
 ## Queued Priority 3: Website & Documentation Redesign (After Island + Config)
 

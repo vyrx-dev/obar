@@ -474,6 +474,36 @@ func (i *Island) ToggleExpanded(now time.Time) bool {
 	return expanded
 }
 
+// SetExpanded idempotently expands or collapses the panel at now, refreshing
+// the inactivity deadline on expand while preserving any higher-priority OSD.
+func (i *Island) SetExpanded(expanded bool, now time.Time) bool {
+	if i == nil {
+		return false
+	}
+	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return false
+	}
+	i.state.Tick(now)
+	wasExpanded := i.state.Expanded()
+	nowExpanded := i.state.SetExpanded(expanded, now)
+	action := i.finishUpdateLocked(now, wasExpanded != nowExpanded)
+	i.mu.Unlock()
+	i.applyAction(action)
+	return nowExpanded
+}
+
+// Expanded reports whether the expanded hold is currently active.
+func (i *Island) Expanded() bool {
+	if i == nil {
+		return false
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.state.Expanded()
+}
+
 // TouchExpanded refreshes the expanded panel's inactivity timer.
 func (i *Island) TouchExpanded(now time.Time) bool {
 	if i == nil {
@@ -750,7 +780,7 @@ func (i *Island) onScroll(x, y int32, notches int) {
 	if i.state.TouchExpanded(now) {
 		action = i.finishUpdateLocked(now, false)
 	}
-	if i.state.Mode == ModeOSD {
+	if i.state.Mode == ModeOSD && i.state.OSD.Kind == OSDVolume {
 		callback = i.callbacks.OnVolumeStep
 	} else {
 		callback = i.callbacks.OnWorkspaceStep

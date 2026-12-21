@@ -44,7 +44,6 @@
         <details class="config-nav">
           <summary>Configuration</summary>
           <a href="configuration.html"><span>Settings</span></a>
-          <a href="builder.html"><span>Layout builder</span></a>
           <a href="configuration.html#layout-editor"><span>Arrange modules</span></a>
           <a href="configuration.html#gestures"><span>Mouse shortcuts</span></a>
           <a href="configuration.html#live-reload"><span>Reload and reset</span></a>
@@ -102,7 +101,7 @@
 powerprofilesctl list</code></pre>
     </div>
 
-    <p>OBAR does not store the profile in <code>layout.json</code>; it asks the daemon each time the card opens. A profile switch posts a native OBAR notification, and repeated switches replace the existing toast in place instead of stacking another. Without the daemon, the profile section is absent and the rest of the battery card still works.</p>
+    <p>OBAR does not store the profile in <code>config.toml</code>; it asks the daemon each time the card opens. A profile switch posts a native OBAR notification, and repeated switches replace the existing toast in place instead of stacking another. Without the daemon, the profile section is absent and the rest of the battery card still works.</p>
 
     <h2 id="threshold">Battery charge threshold</h2>
     <p>A charge limit is a hardware or firmware feature: it stops charging at a chosen percentage to reduce time spent at 100%. OBAR exposes it only when it can actually change it. A writable sysfs attribute is used first; UPower is the fallback.</p>

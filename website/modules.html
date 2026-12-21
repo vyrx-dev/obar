@@ -44,7 +44,6 @@
         <details class="config-nav">
           <summary>Configuration</summary>
           <a href="configuration.html"><span>Settings</span></a>
-          <a href="builder.html"><span>Layout builder</span></a>
           <a href="configuration.html#layout-editor"><span>Arrange modules</span></a>
           <a href="configuration.html#gestures"><span>Mouse shortcuts</span></a>
           <a href="configuration.html#live-reload"><span>Reload and reset</span></a>
@@ -384,7 +383,7 @@
 
     <div class="note">
       <span class="note-label">Text mode</span>
-      <p>Middle-click a supported module to switch between an icon and a label. See <a href="configuration.html#module-settings">textModules</a> for the list.</p>
+      <p>Middle-click a supported module to switch between an icon and a label. See <code>modules.text</code> in <a href="configuration.html#module-settings">configuration</a> for the list.</p>
     </div>
 
     <svg class="rule" aria-hidden="true"><use href="assets/icons.svg#rule1"/></svg>
@@ -402,7 +401,7 @@
           <div><b>requires</b><span>Niri with <code>$NIRI_SOCKET</code> set in the session</span></div>
           <div><b>states</b><span>focused · active elsewhere · urgent · inactive</span></div>
           <div><b>actions</b><span>left-click focus · scroll to step · middle-click style</span></div>
-          <div><b>style</b><span>numbers or pills · persisted as <code>workspaceStyle</code></span></div>
+          <div><b>style</b><span>numbers or pills · persisted as <code>bar.workspace_style</code></span></div>
           <div><b>fallback</b><span>No workspace row when the socket is unset or unreachable; other modules run</span></div>
         </div>
         <p>Left-click an inactive workspace to focus it, or scroll to step through workspaces on that monitor. The row appears only when Niri supplies workspaces over the socket.</p>
@@ -512,7 +511,7 @@
           <div><b>fallback</b><span>Unreadable root shows <code>--</code> (<code>disk --</code> in text mode); a missing mount table yields no mount rows</span></div>
         </div>
         <p>The root filesystem percentage is refreshed every thirty seconds, not every two. Like memory, the bar has no automatic danger color; a full disk is visible because the number moves, not because the bar starts shouting.</p>
-        <p>Left-click opens the read-only Disk card (<code>obar --menu disk</code>). A one-line header reads <code>used / total</code> with <code>&lt;avail&gt; available</code> on the right, above a segmented <code>/</code> meter: one calm tone per root-pool folder, a neutral other-used slice and a dark remaining track, with a solid amber or red override when space runs low. Sizes use binary units (<code>1024</code>-based <code>K</code>, <code>M</code>, <code>G</code>, <code>T</code>, with one decimal below 100). <code>available</code> is the space writable by unprivileged users (statfs <code>Bavail</code>), not raw unused blocks: filesystem metadata, snapshots and reserved blocks mean <code>used + available</code> can be intentionally smaller than <code>total</code>. <code>settings.diskPaths</code> is the single folder list. It is seeded with <code>~/Downloads</code>, <code>~/Desktop</code>, <code>~/Music</code>, <code>~/Pictures</code> and <code>~/Videos</code>; up to six entries are scanned, sorted largest first, and a folder on another filesystem still gets a row without joining the root pool. Btrfs subvolumes of one pool are grouped by backing device, and nested paths are counted once. An explicit <code>[]</code> hides the folders section and skips the scan. A configured mount point gets its own meter below the root with <code>used / total · available</code>, and <code>/boot low</code> shows <code>&lt;avail&gt; available</code> only when it matters.</p>
+        <p>Left-click opens the read-only Disk card (<code>obar --menu disk</code>). A one-line header reads <code>used / total</code> with <code>&lt;avail&gt; available</code> on the right, above a segmented <code>/</code> meter: one calm tone per root-pool folder, a neutral other-used slice and a dark remaining track, with a solid amber or red override when space runs low. Sizes use binary units (<code>1024</code>-based <code>K</code>, <code>M</code>, <code>G</code>, <code>T</code>, with one decimal below 100). <code>available</code> is the space writable by unprivileged users (statfs <code>Bavail</code>), not raw unused blocks: filesystem metadata, snapshots and reserved blocks mean <code>used + available</code> can be intentionally smaller than <code>total</code>. <code>disk.paths</code> is the single folder list. It is seeded with <code>~/Downloads</code>, <code>~/Desktop</code>, <code>~/Music</code>, <code>~/Pictures</code> and <code>~/Videos</code>; up to six entries are scanned, sorted largest first, and a folder on another filesystem still gets a row without joining the root pool. Btrfs subvolumes of one pool are grouped by backing device, and nested paths are counted once. An explicit <code>[]</code> hides the folders section and skips the scan. A configured mount point gets its own meter below the root with <code>used / total · available</code>, and <code>/boot low</code> shows <code>&lt;avail&gt; available</code> only when it matters.</p>
       </article>
 
       <article class="module-doc" id="module-ai">
@@ -613,7 +612,7 @@
         <p>The clock wakes at minute boundaries and after <code>systemd-logind</code> reports a resume, so a late timer still paints the current minute. It is rightmost by default in both tray modes and can be reordered.</p>
         <p>Left-click opens the calendar: a Monday-first six-row grid with month chevrons. Today is a quiet sage-tinted cell fill with no bottom rail and bright foreground text. Clicking the month or year title jumps back to today. Right-click opens the Notification Center. The calendar and notification center are the same card surface, so only one is open at a time. Do Not Disturb stays in the center's bell and in <code>obar --notify dnd</code>.</p>
         <p>Middle-click the clock or run <code>obar --menu timer</code>. Type a duration up to 24 hours and press Enter or Start. A bare number is minutes. You can also enter <code>1h30m</code> or <code>05:00</code> (minutes and seconds). Reset clears the field and any error.</p>
-        <p>A warm amber 2 px line shrinks toward the left along the edge facing the desktop. It sits at the top of a bottom bar or the bottom of a top bar. Middle-click the clock again to see the exact time, pause, resume or cancel. Pausing freezes the line in gray. Suspend time counts toward the deadline. The completion alert stays visible until dismissed, even during Do Not Disturb. Set <code>settings.timerProgress</code> to <code>false</code> in <a href="configuration.html#view-settings">view settings</a> to hide the line while alarms still work.</p>
+        <p>A warm amber 2 px line shrinks toward the left along the edge facing the desktop. It sits at the top of a bottom bar or the bottom of a top bar. Middle-click the clock again to see the exact time, pause, resume or cancel. Pausing freezes the line in gray. Suspend time counts toward the deadline. The completion alert stays visible until dismissed, even during Do Not Disturb. Set <code>timer.progress</code> to <code>false</code> in <a href="configuration.html#view-settings">view settings</a> to hide the line while alarms still work.</p>
       </article>
 
       <article class="module-doc" id="module-wallpaper">

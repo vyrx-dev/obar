@@ -445,6 +445,38 @@ func (c *Client) recordingRunning(root string, selfPID int) (bool, error) {
 	return c.recordingRunningForUID(root, selfPID, os.Getuid())
 }
 
+// IsRecording performs a live /proc scan for any supported screen recorder
+// owned by the current user, independent of the 2 s worker snapshot.
+func IsRecording() (bool, error) {
+	return isRecording(procRootPath, os.Getpid(), os.Getuid())
+}
+
+func isRecording(root string, selfPID, selfUID int) (bool, error) {
+	buffer := make([]byte, 4096)
+	self := strconv.Itoa(selfPID)
+	directory, err := os.Open(root)
+	if err != nil {
+		return false, err
+	}
+	defer directory.Close()
+	for {
+		names, err := directory.Readdirnames(64)
+		for _, name := range names {
+			if name != self && isPID(name) &&
+				procIsRecorder(root, name, buffer) &&
+				procOwnedAndAlive(root, name, selfUID, buffer) {
+				return true, nil
+			}
+		}
+		if err == io.EOF {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+}
+
 func (c *Client) recordingRunningForUID(root string, selfPID, selfUID int) (bool, error) {
 	if c.procBuffer == nil {
 		c.procBuffer = make([]byte, 4096)
