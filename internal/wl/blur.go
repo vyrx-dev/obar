@@ -96,6 +96,31 @@ func InwardLogicalRect(x, y, w, h, scale int32) (InputRect, bool) {
 	}, true
 }
 
+// OutwardLogicalRect converts a physical-pixel rectangle into surface-local
+// logical pixels by rounding every edge outward, so a pointer hit region never
+// clips inside the visible pixels on HiDPI outputs.
+func OutwardLogicalRect(x, y, w, h, scale int32) (InputRect, bool) {
+	if w <= 0 || h <= 0 {
+		return InputRect{}, false
+	}
+	if scale < 1 {
+		scale = 1
+	}
+	left := floorDivInt64(int64(x), int64(scale))
+	top := floorDivInt64(int64(y), int64(scale))
+	right := ceilDivInt64(int64(x)+int64(w), int64(scale))
+	bottom := ceilDivInt64(int64(y)+int64(h), int64(scale))
+	if right <= left || bottom <= top {
+		return InputRect{}, false
+	}
+	return InputRect{
+		X:      int32(left),
+		Y:      int32(top),
+		Width:  int32(right - left),
+		Height: int32(bottom - top),
+	}, true
+}
+
 // ScaleInputRectsInPlace scales every rectangle in rects by scale in place.
 func ScaleInputRectsInPlace(rects []InputRect, scale int32) []InputRect {
 	if scale <= 1 {

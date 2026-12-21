@@ -57,6 +57,36 @@ func (c *Canvas) clipRect(x0, y0, x1, y1 int32) (int32, int32, int32, int32) {
 	return x0, y0, x1, y1
 }
 
+// Clear zeroes every byte of the canvas, making all pixels fully transparent
+// without alpha-compositing over the previous frame. It allocates nothing.
+func (c *Canvas) Clear() {
+	clear(c.Pix)
+}
+
+// ClearRect zeroes a clamped rectangle of the canvas without
+// alpha-compositing over the existing pixels. It respects SetClip and
+// allocates nothing.
+func (c *Canvas) ClearRect(x, y, w, h int32) {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	x0 := clampInt32(x, 0, c.W)
+	y0 := clampInt32(y, 0, c.H)
+	x1 := clampInt64ToInt32(int64(x)+int64(w), 0, c.W)
+	y1 := clampInt64ToInt32(int64(y)+int64(h), 0, c.H)
+	x0, y0, x1, y1 = c.clipRect(x0, y0, x1, y1)
+	if x0 >= x1 || y0 >= y1 {
+		return
+	}
+	stride := int(c.Stride)
+	start := int(x0) * 4
+	end := int(x1) * 4
+	for yy := int(y0); yy < int(y1); yy++ {
+		row := c.Pix[yy*stride:]
+		clear(row[start:end])
+	}
+}
+
 // Fill paints the whole canvas with a solid colour.
 func (c *Canvas) Fill(col color.RGBA) {
 	pix := packARGB(col)

@@ -577,6 +577,7 @@ var (
 	NetworkDisconnectedForeground = DangerForeground
 	CPUCriticalForeground         = DangerForeground
 	RecordingForeground           = DangerForeground
+	RecordingDot                  = DangerForeground
 	NixUpdateForeground           = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
 	NixUpdateWarningForeground    = WarningForeground
 	NixUpdateCriticalForeground   = DangerForeground
