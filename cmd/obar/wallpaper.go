@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/vyrx-dev/obar/internal/menu"
-	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wallpaper"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
@@ -115,41 +114,18 @@ const wallpaperScanPageSize = 24
 // once the first frame is on screen, so a cold start stays a single frame.
 const wallpaperWarmDelay = 5 * time.Second
 
-// wallpaperPreviewSizes maps the live bars' scales onto the exact physical
-// preview sizes the picker requests, de-duplicated so two outputs at the same
-// scale share one cache entry. The keys match because both sides call
-// cacheKey with the same scaled width and height.
-func wallpaperPreviewSizes(scales []int32) []wallpaper.PreviewSize {
-	sizes := make([]wallpaper.PreviewSize, 0, len(scales))
-	seen := make(map[wallpaper.PreviewSize]bool, len(scales))
-	for _, scale := range scales {
-		if scale < 1 {
-			scale = 1
-		}
-		size := wallpaper.PreviewSize{
-			Width:  int(theme.WallpaperPreviewWidth * scale),
-			Height: int(theme.WallpaperPreviewHeight * scale),
-		}
-		if seen[size] {
-			continue
-		}
-		seen[size] = true
-		sizes = append(sizes, size)
-	}
-	return sizes
-}
-
-// startWallpaperWarm fills the preview cache once, one child at a time, after
-// the first frame. It pauses while a picker is open and returns when the ctx is
-// cancelled, so a shut-down bar leaves no child behind and a warm bar owns no
-// timer. Without a preview tool it stays silent; the picker already logged it.
-func startWallpaperWarm(ctx context.Context, cache *wallpaper.Cache, tool *wallpaper.PreviewTool, dirs []string, pickerOpen *wallpaper.PauseGate, scales []int32) {
+// startWallpaperWarm fills the canonical 204x115 preview cache once, one
+// child at a time, after the first frame. It pauses while a picker is open and
+// returns when the ctx is cancelled, so a shut-down bar leaves no child behind
+// and a warm bar owns no timer. Without a preview tool it stays silent; the
+// picker already logged it.
+func startWallpaperWarm(ctx context.Context, cache *wallpaper.Cache, tool *wallpaper.PreviewTool, dirs []string, pickerOpen *wallpaper.PauseGate) {
 	if tool == nil {
 		return
 	}
 	wallpaper.Warm(ctx, wallpaper.WarmOptions{
 		Dirs:  dirs,
-		Sizes: wallpaperPreviewSizes(scales),
+		Sizes: []wallpaper.PreviewSize{{Width: wallpaper.WarmWidth, Height: wallpaper.WarmHeight}},
 		Cache: cache,
 		Tool:  tool,
 		Pause: pickerOpen,
@@ -257,13 +233,19 @@ func (w *wallpaperPreviewWorker) run() {
 	}
 }
 
-// decodeWallpaperThumbnail renders one preview through the shared cache. With
-// the external tool the bar only decodes the small JPEG; without it only small
-// sources are decoded in-process. The source stays out of the bar either way.
+// decodeWallpaperThumbnail renders one preview through the shared canonical
+// 204x115 cache entry and resizes it in memory to the physical request size.
+// With the external tool the bar only decodes the small JPEG; without it only
+// small sources are decoded in-process. The source stays out of the bar either
+// way.
 func decodeWallpaperThumbnail(ctx context.Context, cache *wallpaper.Cache, tool *wallpaper.PreviewTool, need menu.WallpaperNeed) (*image.NRGBA, error) {
-	thumb, err := cache.Preview(ctx, need.Path, int(need.Width), int(need.Height), tool)
+	canonical, err := cache.PreviewCanonical(ctx, need.Path, tool)
 	if err != nil {
 		return nil, err
+	}
+	thumb := wallpaper.ResizePreview(canonical, int(need.Width), int(need.Height))
+	if thumb == nil {
+		return nil, nil
 	}
 	return wallpaperNRGBA(thumb), nil
 }

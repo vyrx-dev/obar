@@ -323,29 +323,40 @@ func prepareArtwork(source *image.NRGBA, scale int32) (*island.Artwork, bool) {
 	return &island.Artwork{Large: large, Small: small}, true
 }
 
-// applyRoundedMask applies a rounded-rectangle alpha mask with 4x4 edge
+// applyRoundedMask applies a rounded-square alpha mask with 4x4 edge
 // supersampling in place on a tightly packed NRGBA buffer.
 func applyRoundedMask(pix []byte, side, radius int) {
-	if side <= 0 || len(pix) < side*side*4 {
+	applyRoundedRectMask(pix, side, side, radius)
+}
+
+// applyRoundedRectMask applies a rounded-rectangle alpha mask with 4x4 edge
+// supersampling in place on a tightly packed NRGBA buffer. Shared by media
+// artwork and the wallpaper picker's prepared preview views.
+func applyRoundedRectMask(pix []byte, width, height, radius int) {
+	if width <= 0 || height <= 0 || len(pix) < width*height*4 {
 		return
 	}
 	if radius < 0 {
 		radius = 0
 	}
-	if radius > side/2 {
-		radius = side / 2
+	limit := width / 2
+	if height/2 < limit {
+		limit = height / 2
+	}
+	if radius > limit {
+		radius = limit
 	}
 	if radius == 0 {
 		return
 	}
-	for y := 0; y < side; y++ {
-		for x := 0; x < side; x++ {
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
 			coverage := 0
 			for sy := 0; sy < 4; sy++ {
 				fy := float64(y) + (float64(sy)+0.5)/4
 				for sx := 0; sx < 4; sx++ {
 					fx := float64(x) + (float64(sx)+0.5)/4
-					if insideRoundedSquare(fx, fy, float64(side), float64(radius)) {
+					if insideRoundedRect(fx, fy, float64(width), float64(height), float64(radius)) {
 						coverage++
 					}
 				}
@@ -353,7 +364,7 @@ func applyRoundedMask(pix []byte, side, radius int) {
 			if coverage == 16 {
 				continue
 			}
-			offset := (y*side + x) * 4
+			offset := (y*width + x) * 4
 			if coverage == 0 {
 				pix[offset+3] = 0
 				continue
@@ -363,21 +374,21 @@ func applyRoundedMask(pix []byte, side, radius int) {
 	}
 }
 
-func insideRoundedSquare(fx, fy, side, radius float64) bool {
-	if fx < 0 || fy < 0 || fx > side || fy > side {
+func insideRoundedRect(fx, fy, width, height, radius float64) bool {
+	if fx < 0 || fy < 0 || fx > width || fy > height {
 		return false
 	}
 	cx := fx
 	if cx < radius {
 		cx = radius
-	} else if cx > side-radius {
-		cx = side - radius
+	} else if cx > width-radius {
+		cx = width - radius
 	}
 	cy := fy
 	if cy < radius {
 		cy = radius
-	} else if cy > side-radius {
-		cy = side - radius
+	} else if cy > height-radius {
+		cy = height - radius
 	}
 	dx, dy := fx-cx, fy-cy
 	return dx*dx+dy*dy <= radius*radius

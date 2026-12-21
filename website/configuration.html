@@ -376,22 +376,24 @@ dir = ""</code></pre>
     </details>
 
     <p>The compact pill reserves 34 logical pixels by default: a 6 px top margin plus the 28 px pill, with <code>exclusive_zone = true</code> so tiled windows never sit under it. With <code>exclusive_zone = false</code>, windows may extend beneath the floating pill. Set <code>island.output</code> to a connector name such as <code>eDP-1</code>; an empty value targets the focused or primary output. The pill renders on one selected output, uses <code>output</code> at startup rather than following focus continuously, exits cleanly if that selected output disappears, and does not own a built-in <code>org.freedesktop.Notifications</code> daemon.</p>
-    <p>Current compact playing media includes local album artwork, the track title and a five-bar synthetic equalizer paced at 15 to 20 Hz; paused media returns to the compact clock. The expanded media panel includes a seekable timeline with timestamps, capability-aware transport controls and a Date/Info fallback when no player is present. <code>recording_indicator</code> shows a red dot while a supported recorder runs, and clicking the dot requests the native stop action or runs <code>OBAR_RECORD_CMD</code>. Wallpaper changes apply across all outputs.</p>
+    <p>Current compact playing media includes local album artwork, the track title and a five-bar synthetic equalizer paced at 15 to 20 Hz; paused media returns to the compact clock. The expanded media panel includes a seekable timeline with timestamps, capability-aware transport controls and a Date/Info fallback when no player is present. Middle-click opens the five-preview wallpaper carousel in a wide tier with exclusive keyboard focus while open, lazy thumbnail previews and filename search. <code>recording_indicator</code> shows a red dot while a supported recorder runs, and clicking the dot requests the native stop action or runs <code>OBAR_RECORD_CMD</code>. Wallpaper changes apply across all outputs.</p>
 
     <div class="table-wrap">
       <table>
         <thead><tr><th>Pill gesture</th><th>Current action</th></tr></thead>
         <tbody>
           <tr><td>Left-click the compact pill</td><td>Open the media panel.</td></tr>
-          <tr><td>Left-click an empty expanded pill area or outside it</td><td>Collapse the panel.</td></tr>
+          <tr><td>Middle-click the compact or expanded pill</td><td>Open the wallpaper carousel; middle-click again to close it. Outside clicks close, and left-clicks on the carousel background are consumed.</td></tr>
+          <tr><td>Left-click an empty expanded media area or outside it</td><td>Collapse the panel.</td></tr>
           <tr><td>Scroll on the compact pill</td><td>Step Niri workspaces.</td></tr>
           <tr><td>Scroll in the expanded media panel</td><td>Adjust volume.</td></tr>
+          <tr><td>Arrow keys, wheel, Page Up/Down, Home/End in the wallpaper carousel</td><td>Move between previews; Enter or clicking the centred card applies it. Type to filter, Backspace edits, Ctrl+U clears, and Escape clears or closes.</td></tr>
           <tr><td>Scroll while the volume OSD is visible</td><td>Adjust volume.</td></tr>
           <tr><td>Scroll while the brightness OSD is visible</td><td>No adjustment. The brightness OSD is display-only.</td></tr>
           <tr><td>Click an enabled playback control</td><td>Dispatch the corresponding MPRIS command to the selected player.</td></tr>
           <tr><td>Click or drag an enabled timeline</td><td>Seek in the selected player.</td></tr>
           <tr><td>Click the recording indicator</td><td>Request a recording stop through the native path or <code>OBAR_RECORD_CMD</code>.</td></tr>
-          <tr><td>Right-click or middle-click</td><td>No enabled Quick Settings or wallpaper panel.</td></tr>
+          <tr><td>Right-click</td><td>No enabled Quick Settings panel yet.</td></tr>
         </tbody>
       </table>
     </div>

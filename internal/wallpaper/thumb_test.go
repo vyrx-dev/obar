@@ -69,6 +69,38 @@ func TestThumbnailErrors(t *testing.T) {
 	}
 }
 
+func TestResizePreviewReusesCanonicalAndHandlesSubimageOrigin(t *testing.T) {
+	source := image.NewRGBA(image.Rect(0, 0, 204, 115))
+	for y := 0; y < 115; y++ {
+		for x := 0; x < 204; x++ {
+			source.SetRGBA(x, y, color.RGBA{R: uint8(x), G: uint8(y), B: 7, A: 0xff})
+		}
+	}
+	if got := ResizePreview(source, 204, 115); got != source {
+		t.Fatal("1x matching dimensions copied the canonical image")
+	}
+	wide := image.NewRGBA(image.Rect(0, 0, 300, 200))
+	for y := 0; y < 200; y++ {
+		for x := 0; x < 300; x++ {
+			wide.SetRGBA(x, y, color.RGBA{R: uint8(x), G: uint8(y), B: 3, A: 0xff})
+		}
+	}
+	sub := wide.SubImage(image.Rect(40, 30, 40+204, 30+115)).(*image.RGBA)
+	resized := ResizePreview(sub, 204, 115)
+	if resized == sub {
+		t.Fatal("nonzero-origin subimage was returned directly")
+	}
+	if resized.Bounds() != image.Rect(0, 0, 204, 115) {
+		t.Fatalf("resized bounds = %v", resized.Bounds())
+	}
+	if got := resized.RGBAAt(0, 0); got.R != 40 || got.G != 30 || got.B != 3 {
+		t.Fatalf("resized origin pixel = %+v, want source at (40,30)", got)
+	}
+	if got := resized.RGBAAt(203, 114); got.R != 243 || got.G != 144 {
+		t.Fatalf("resized last pixel = %+v, want source at (243,144)", got)
+	}
+}
+
 func writeImagePNG(t *testing.T, path string, img image.Image) {
 	t.Helper()
 	file, err := os.Create(path)

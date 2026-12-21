@@ -2,6 +2,7 @@ package island
 
 import (
 	"log"
+	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,6 +37,7 @@ type Callbacks struct {
 	OnVolumeStep         func(notches int)
 	OnBrightnessStep     func(notches int)
 	OnWallpaperStep      func(notches int)
+	OnWallpaperApply     func(session, revision, applyID uint64, path string)
 	OnNotificationScroll func(notches int)
 	OnPanelChange        func(previous, current PanelKind)
 }
@@ -100,41 +102,48 @@ func tierForPanel(panel PanelKind) Tier {
 // Lock ordering: resizeMu (outermost) -> WlLock (inside surface methods) -> mu
 // (leaf lock, never held across Wayland calls).
 type Island struct {
-	client  *wl.Client
-	output  *wl.Output
-	surface *wl.LayerSurface
-	pointer *wl.PointerRouter
-	faces   *render.FaceSet
+	client       *wl.Client
+	output       *wl.Output
+	surface      *wl.LayerSurface
+	pointer      *wl.PointerRouter
+	keyboard     *wl.KeyboardRouter
+	ownsKeyboard bool
+	// keyboardAttached tracks a real wl.KeyboardRouter attached to the pill.
+	keyboardAttached bool
+	faces            *render.FaceSet
 
 	// Optional hooks for unit testing surface resize / invalidation races and
 	// panel lifecycle without a Wayland compositor.
-	setSizeFn    func(width, height int32) error
-	invalidateFn func()
-	newCatcherFn func() (catcherSurface, error)
-	setLayerFn   func(layer uint32) error
-	nowFn        func() time.Time
+	setSizeFn     func(width, height int32) error
+	invalidateFn  func()
+	newCatcherFn  func() (catcherSurface, error)
+	setLayerFn    func(layer uint32) error
+	setKeyboardFn func(mode uint32)
+	nowFn         func() time.Time
 
 	callbacks Callbacks
 
 	resizeMu sync.Mutex
 
-	mu                 sync.Mutex
-	state              *State
-	geom               *Geometry
-	paintedGeom        Geometry
-	tier               Tier
-	appliedTier        Tier
-	appliedPanel       PanelKind
-	overlayActive      bool
-	catcher            catcherSurface
-	catcherShown       bool
-	catcherFailureOnce sync.Once
-	layerFailureOnce   sync.Once
-	hover              HitTarget
-	hits               HitRects
-	closed             bool
-	outputLogicalWidth int32
-	enabledPanels      PanelMask
+	mu                  sync.Mutex
+	state               *State
+	geom                *Geometry
+	paintedGeom         Geometry
+	tier                Tier
+	appliedTier         Tier
+	appliedPanel        PanelKind
+	overlayActive       bool
+	catcher             catcherSurface
+	catcherShown        bool
+	catcherFailureOnce  sync.Once
+	layerFailureOnce    sync.Once
+	keyboardFailureOnce sync.Once
+	keyboardMode        uint32
+	hover               HitTarget
+	hits                HitRects
+	closed              bool
+	outputLogicalWidth  int32
+	enabledPanels       PanelMask
 
 	timer         *time.Timer
 	timerDeadline time.Time
@@ -155,6 +164,13 @@ type Island struct {
 	mediaSettledPosAt     time.Time
 	scrub                 mediaScrub
 	paintScale            int32
+
+	// Wallpaper picker state and demand wake channel.
+	wallpaper            *wallpaperState
+	wallpaperSession     uint64
+	wallpaperViewChanges chan struct{}
+	wallpaperDemand      WallpaperDemand
+	wallpaperDemandSet   bool
 
 	// Five-bar equalizer frame scheduling. Every media paint clears any armed
 	// deadline and marks mediaFramePending so the next compositor frame
@@ -229,21 +245,22 @@ func NewWithOptions(client *wl.Client, output *wl.Output, info wl.OutputInfo, fa
 		layer = wl.LayerOverlay
 	}
 	instance := &Island{
-		client:             client,
-		output:             output,
-		faces:              faces,
-		callbacks:          callbacks,
-		state:              state,
-		geom:               geom,
-		paintedGeom:        *geom,
-		tier:               TierCompact,
-		appliedTier:        TierCompact,
-		appliedPanel:       PanelNone,
-		outputLogicalWidth: outputLogicalWidth,
-		enabledPanels:      enabledPanels,
-		expiries:           make(chan struct{}, 1),
-		mediaViewChanges:   make(chan struct{}, 1),
-		paintScale:         scale,
+		client:               client,
+		output:               output,
+		faces:                faces,
+		callbacks:            callbacks,
+		state:                state,
+		geom:                 geom,
+		paintedGeom:          *geom,
+		tier:                 TierCompact,
+		appliedTier:          TierCompact,
+		appliedPanel:         PanelNone,
+		outputLogicalWidth:   outputLogicalWidth,
+		enabledPanels:        enabledPanels,
+		expiries:             make(chan struct{}, 1),
+		mediaViewChanges:     make(chan struct{}, 1),
+		wallpaperViewChanges: make(chan struct{}, 1),
+		paintScale:           scale,
 	}
 	exclusiveZone := int32(0)
 	if opts.ExclusiveZone {
@@ -277,6 +294,27 @@ func NewWithOptions(client *wl.Client, output *wl.Output, info wl.OutputInfo, fa
 	return instance, nil
 }
 
+// NewHeadless constructs an offscreen Island with deterministic resting state
+// for integration tests and tooling that exercise state transitions without a
+// Wayland compositor.
+func NewHeadless(now time.Time) *Island {
+	state := NewState()
+	state.Tick(now)
+	geometry := NewGeometry()
+	geometry.SetMode(ModeClock, now)
+	return &Island{
+		state:                state,
+		geom:                 geometry,
+		tier:                 TierCompact,
+		appliedTier:          TierCompact,
+		enabledPanels:        PanelMaskAll,
+		expiries:             make(chan struct{}, 1),
+		mediaViewChanges:     make(chan struct{}, 1),
+		wallpaperViewChanges: make(chan struct{}, 1),
+		paintScale:           1,
+	}
+}
+
 // AttachPointer registers press, scroll and hover handlers on the surface.
 func (i *Island) AttachPointer(router *wl.PointerRouter) {
 	if i == nil || router == nil || i.surface == nil {
@@ -291,7 +329,88 @@ func (i *Island) AttachPointer(router *wl.PointerRouter) {
 		Cancel:  i.onCancel,
 	})
 	router.OnScroll(surface, i.onScroll)
+	router.OnHorizontalScroll(surface, i.onHorizontalScroll)
 	router.OnHover(surface, i.onHover)
+}
+
+// AttachKeyboard registers the island pill surface's keyboard handler. The
+// optional router is created and owned by main; when omitted, an internal
+// router is created lazily for convenience and closed with the island.
+func (i *Island) AttachKeyboard(routers ...*wl.KeyboardRouter) {
+	if i == nil || i.surface == nil || i.surface.Surface() == nil {
+		return
+	}
+	var router *wl.KeyboardRouter
+	owned := false
+	if len(routers) > 0 {
+		router = routers[0]
+	} else if i.client != nil {
+		created, err := wl.NewKeyboard(i.client)
+		if err != nil {
+			log.Printf("opill: keyboard input: %v", err)
+			return
+		}
+		router = created
+		owned = created != nil
+	}
+	if router == nil {
+		i.mu.Lock()
+		i.keyboardAttached = false
+		i.mu.Unlock()
+		i.keyboardFailureOnce.Do(func() {
+			log.Printf("opill: keyboard unavailable; wallpaper search will ignore text input")
+		})
+		return
+	}
+	i.mu.Lock()
+	i.keyboard = router
+	i.ownsKeyboard = owned
+	i.keyboardAttached = true
+	i.mu.Unlock()
+	router.On(i.surface.Surface(), i.onKey)
+}
+
+// keyboardAvailableLocked reports whether keyboard navigation and search entry
+// can work, which requires an attached wl.KeyboardRouter.
+func (i *Island) keyboardAvailableLocked() bool {
+	return i.keyboardAttached
+}
+
+// KeyboardMode returns the last requested layer-surface keyboard mode.
+func (i *Island) KeyboardMode() uint32 {
+	if i == nil {
+		return wl.KeyboardNone
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.keyboardMode
+}
+
+func (i *Island) reconcileKeyboardLocked(panel PanelKind) {
+	i.mu.Lock()
+	desired := uint32(wl.KeyboardNone)
+	if panel == PanelWallpaper {
+		if i.keyboardAvailableLocked() {
+			desired = wl.KeyboardExclusive
+		} else {
+			i.keyboardFailureOnce.Do(func() {
+				log.Printf("opill: keyboard unavailable; pointer-only wallpaper picker")
+			})
+		}
+	}
+	current := i.keyboardMode
+	i.keyboardMode = desired
+	i.mu.Unlock()
+	if current == desired {
+		return
+	}
+	if i.setKeyboardFn != nil {
+		i.setKeyboardFn(desired)
+		return
+	}
+	if i.surface != nil {
+		i.surface.SetKeyboardInteractivity(desired)
+	}
 }
 
 // Expiries fires when the single hold timer reaches its NextExpiry deadline.
@@ -334,8 +453,15 @@ func (i *Island) Close() {
 	i.mediaViewCompact = false
 	i.mediaViewCard = false
 	i.mediaCardSession++
+	i.discardWallpaperLocked()
+	i.notifyWallpaperDemandLocked()
+	i.keyboardMode = wl.KeyboardNone
+	i.keyboardAttached = false
 	surface := i.surface
 	pointer := i.pointer
+	keyboard := i.keyboard
+	ownsKeyboard := i.ownsKeyboard
+	i.ownsKeyboard = false
 	catcher := i.catcher
 	prevPanel := i.appliedPanel
 	if prevPanel == PanelNone {
@@ -357,6 +483,12 @@ func (i *Island) Close() {
 	}
 	if pointer != nil && surface != nil {
 		pointer.Forget(surface.Surface())
+	}
+	if keyboard != nil && surface != nil {
+		keyboard.Forget(surface.Surface())
+	}
+	if ownsKeyboard && keyboard != nil {
+		keyboard.Close()
 	}
 	if surface != nil {
 		surface.Destroy()
@@ -482,8 +614,12 @@ func (i *Island) cancelScrubCaptureLocked(now time.Time) bool {
 	}
 	wasVisible := i.state != nil && mediaCardVisible(i.state)
 	i.scrub = mediaScrub{}
-	if i.state != nil && i.state.Panel() != PanelNone {
-		i.state.SetPanelIdlePaused(false, now)
+	if i.state != nil {
+		if i.state.Panel() == PanelWallpaper {
+			i.reconcileWallpaperPauseLocked(now)
+		} else if i.state.Panel() != PanelNone {
+			i.state.SetPanelIdlePaused(false, now)
+		}
 	}
 	return wasVisible
 }
@@ -509,6 +645,19 @@ func (i *Island) cleanupScrubLocked(now time.Time) bool {
 }
 
 func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
+	if i.state != nil {
+		prevMode, prevPanel := i.state.Mode, i.state.Panel()
+		i.state.Tick(now)
+		if i.state.Mode != prevMode || i.state.Panel() != prevPanel {
+			force = true
+		}
+	}
+	i.syncWallpaperPanelLocked()
+	i.reconcileWallpaperPauseLocked(now)
+	wallWas, wallActive := false, false
+	if i.wallpaper != nil {
+		wallWas, wallActive = i.wallpaper.stepAnimation(now)
+	}
 	pillMoved := i.geom.SetTargetPanel(i.state.Mode, i.state.Panel(), len(i.state.Workspaces), i.state.Recording, now)
 	wsMoved := false
 	if i.state.Mode == ModeWorkspace {
@@ -519,6 +668,7 @@ func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
 	animating := i.geom.StepAt(now)
 	syncTier := i.resolveTierLocked(animating)
 	i.notifyMediaViewLocked()
+	i.notifyWallpaperDemandLocked()
 	scrubChanged := i.cleanupScrubLocked(now)
 
 	allowed := mediaAnimationAllowed(i.state, i.closed, i.externalPacing.Load())
@@ -537,7 +687,7 @@ func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
 	}
 	i.scheduleTimerLocked(now)
 	return islandAction{
-		invalidate: force || pillMoved || wsMoved || syncTier || scrubChanged,
+		invalidate: force || pillMoved || wsMoved || syncTier || scrubChanged || wallWas || wallActive,
 		syncTier:   syncTier,
 	}
 }
@@ -694,6 +844,7 @@ func (i *Island) syncPanelLocked() (prev, next PanelKind, changed bool) {
 
 	if desired == prev {
 		if desired == PanelNone {
+			i.reconcileKeyboardLocked(PanelNone)
 			if catcher != nil && catcherShown {
 				i.hideCatcher()
 			}
@@ -704,12 +855,14 @@ func (i *Island) syncPanelLocked() (prev, next PanelKind, changed bool) {
 		}
 		if !overlayActive {
 			if !i.setPillLayer(wl.LayerOverlay, true) {
+				i.reconcileKeyboardLocked(desired)
 				return prev, desired, false
 			}
 			i.showCatcher()
 		} else if catcher != nil && !catcherShown {
 			i.showCatcher()
 		}
+		i.reconcileKeyboardLocked(desired)
 		return prev, desired, false
 	}
 	next = desired
@@ -717,12 +870,14 @@ func (i *Island) syncPanelLocked() (prev, next PanelKind, changed bool) {
 	switch {
 	case prev == PanelNone && desired != PanelNone:
 		if !i.setPillLayer(wl.LayerOverlay, true) {
+			i.reconcileKeyboardLocked(desired)
 			i.mu.Lock()
 			i.appliedPanel = desired
 			i.mu.Unlock()
 			return prev, next, true
 		}
 		i.showCatcher()
+		i.reconcileKeyboardLocked(desired)
 		i.mu.Lock()
 		i.appliedPanel = desired
 		i.mu.Unlock()
@@ -734,6 +889,7 @@ func (i *Island) syncPanelLocked() (prev, next PanelKind, changed bool) {
 		retriedElevation := false
 		if !overlayActive {
 			if !i.setPillLayer(wl.LayerOverlay, true) {
+				i.reconcileKeyboardLocked(desired)
 				i.mu.Lock()
 				i.appliedPanel = desired
 				i.mu.Unlock()
@@ -744,12 +900,14 @@ func (i *Island) syncPanelLocked() (prev, next PanelKind, changed bool) {
 		if retriedElevation || (catcher != nil && !catcherShown) {
 			i.showCatcher()
 		}
+		i.reconcileKeyboardLocked(desired)
 		i.mu.Lock()
 		i.appliedPanel = desired
 		i.mu.Unlock()
 		return prev, next, true
 
 	case prev != PanelNone && desired == PanelNone:
+		i.reconcileKeyboardLocked(PanelNone)
 		if catcher != nil && catcherShown {
 			i.hideCatcher()
 		}
@@ -1580,14 +1738,19 @@ func (i *Island) Advance(now time.Time) bool {
 	}
 	wasAnimating := i.geom.Animating()
 	animating := i.geom.StepAt(now)
+	wallWas, wallActive := false, false
+	if i.wallpaper != nil {
+		wallWas, wallActive = i.wallpaper.stepAnimation(now)
+	}
 	syncTier := i.resolveTierLocked(animating)
+	i.notifyWallpaperDemandLocked()
 	action := islandAction{
-		invalidate: animating || wasAnimating || syncTier,
+		invalidate: animating || wasAnimating || wallWas || wallActive || syncTier,
 		syncTier:   syncTier,
 	}
 	i.mu.Unlock()
 	i.applyAction(action)
-	return animating
+	return animating || wallActive
 }
 
 // Mode returns the current effective mode.
@@ -1615,7 +1778,10 @@ func (i *Island) AppliedTier() Tier {
 func (i *Island) Animating() bool {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	return i.geom.Animating()
+	if i.geom.Animating() {
+		return true
+	}
+	return i.wallpaper != nil && i.wallpaper.animation.active
 }
 
 // SetExternalPacing disables compositor OnFrame auto-stepping so -bench-morph
@@ -1706,11 +1872,29 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 	if !i.externalPacing.Load() {
 		i.geom.StepAt(now)
 	}
+	if !i.externalPacing.Load() && i.wallpaper != nil {
+		i.wallpaper.stepAnimation(now)
+	}
 	// Snapshot the exact geometry painted into this buffer so blurRegion and
 	// inputRegion (which run immediately afterward under the same WlLock in
 	// LayerSurface.paint) commit regions for this exact frame.
 	i.paintedGeom = *i.geom
 	i.paintScale = scale
+	var wallpaperFrameValue wallpaperFrame
+	if i.wallpaper != nil && i.state != nil && i.state.Panel() == PanelWallpaper {
+		operationScale := scale
+		if operationScale < 1 {
+			operationScale = 1
+		}
+		surfaceLogical := float64(width) / float64(operationScale)
+		layout := layoutWallpaperPill(wallpaperTargetWidth(surfaceLogical))
+		i.wallpaper.updateCaptions(i.faces, operationScale,
+			int32(math.Round(layout.focalW)), int32(math.Round(float64(theme.IslandWallpaperSideWidth))))
+		wallpaperFrameValue = i.wallpaper.snapshot(now, operationScale, i.wallpaper.searching, "")
+		wallpaperFrameValue.Visible = i.wallpaperEffectivelyVisibleLocked()
+		wallpaperFrameValue.Keyboard = i.keyboardAvailableLocked()
+	}
+	i.notifyWallpaperDemandLocked()
 	mediaPosition, mediaPositionKnown := i.resolvedMediaPositionLocked(now)
 	var phase int64
 	if !i.mediaEpoch.IsZero() {
@@ -1735,6 +1919,7 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 		PillW:             i.paintedGeom.W,
 		PillH:             i.paintedGeom.H,
 		PillRadius:        i.paintedGeom.Radius,
+		Wallpaper:         wallpaperFrameValue,
 	}
 	hits := Draw(pixels, width, height, stride, scale, frame, i.faces)
 	i.hits = hits
@@ -1792,9 +1977,14 @@ func (i *Island) onFrame() {
 	}
 	wasAnimating := i.geom.Animating()
 	animating := i.geom.StepAt(now)
+	wallWas, wallActive := false, false
+	if i.wallpaper != nil {
+		wallWas, wallActive = i.wallpaper.stepAnimation(now)
+	}
 	syncTier := i.resolveTierLocked(animating)
+	i.notifyWallpaperDemandLocked()
 	action := islandAction{
-		invalidate: animating || wasAnimating || syncTier,
+		invalidate: animating || wasAnimating || wallWas || wallActive || syncTier,
 		syncTier:   syncTier,
 	}
 	allowed := mediaAnimationAllowed(i.state, i.closed, i.externalPacing.Load())
@@ -1834,6 +2024,14 @@ func (i *Island) onHover(x, y int32, inside bool) {
 	i.mu.Lock()
 	if i.closed {
 		i.mu.Unlock()
+		return
+	}
+	if i.state != nil && i.state.Panel() == PanelWallpaper {
+		changed := i.wallpaperHoverLocked(x, y, inside)
+		i.mu.Unlock()
+		if changed {
+			i.applyAction(islandAction{invalidate: true})
+		}
 		return
 	}
 	target := HitNone
@@ -1918,7 +2116,7 @@ func (i *Island) updateScrubLocked(x int32) bool {
 }
 
 func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
-	now := time.Now()
+	now := i.currentTime()
 	var callback func()
 	var mediaCallback func(uint64)
 	var mediaGeneration uint64
@@ -1960,6 +2158,17 @@ func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
 	} else {
 		switch button {
 		case wl.BtnLeft:
+			if panel == PanelWallpaper {
+				handled, wallAction, wallApply := i.wallpaperPressLocked(target, x, y, now)
+				if handled {
+					i.mu.Unlock()
+					i.applyAction(wallAction)
+					if wallApply != nil {
+						wallApply()
+					}
+					return
+				}
+			}
 			switch target {
 			case HitRecording:
 				i.state.TouchPanel(now)
@@ -2028,7 +2237,7 @@ func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
 }
 
 func (i *Island) onMotion(x, y int32, pressID uint64) {
-	now := time.Now()
+	now := i.currentTime()
 	i.mu.Lock()
 	if i.closed {
 		i.mu.Unlock()
@@ -2061,7 +2270,7 @@ func (i *Island) onRelease(x, y int32, button uint32, pressID uint64) {
 	if button != wl.BtnLeft {
 		return
 	}
-	now := time.Now()
+	now := i.currentTime()
 	i.mu.Lock()
 	if i.closed {
 		i.mu.Unlock()
@@ -2107,7 +2316,7 @@ func (i *Island) onRelease(x, y int32, button uint32, pressID uint64) {
 }
 
 func (i *Island) onCancel(pressID uint64) {
-	now := time.Now()
+	now := i.currentTime()
 	i.mu.Lock()
 	if i.closed {
 		i.mu.Unlock()
@@ -2127,7 +2336,7 @@ func (i *Island) onCancel(pressID uint64) {
 
 func (i *Island) onCatcherPress(button uint32) {
 	_ = button
-	now := time.Now()
+	now := i.currentTime()
 	i.mu.Lock()
 	if i.closed {
 		i.mu.Unlock()
@@ -2144,7 +2353,7 @@ func (i *Island) onCatcherPress(button uint32) {
 }
 
 func (i *Island) onScroll(x, y int32, notches int) {
-	now := time.Now()
+	now := i.currentTime()
 	var callback func(int)
 	i.mu.Lock()
 	if i.closed {
@@ -2176,9 +2385,7 @@ func (i *Island) onScroll(x, y int32, notches int) {
 		case PanelQuick:
 			// Quick panel sliders are wired in a later phase; consume scroll.
 		case PanelWallpaper:
-			i.state.TouchPanel(now)
-			action = i.finishUpdateLocked(now, false)
-			callback = i.callbacks.OnWallpaperStep
+			action = i.scrollWallpaperLocked(notches, now)
 		case PanelNotifications:
 			i.state.TouchPanel(now)
 			action = i.finishUpdateLocked(now, false)

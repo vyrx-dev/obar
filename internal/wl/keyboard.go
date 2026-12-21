@@ -20,17 +20,28 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// KeyEvent is one key press with its layout text, if any.
-type KeyEvent struct {
-	Key  uint32
-	Rune rune
-}
-
 type xkbState struct {
 	mu     sync.Mutex
 	ctx    *C.struct_xkb_context
 	keymap *C.struct_xkb_keymap
 	state  *C.struct_xkb_state
+	// Modifier indices are resolved once when the keymap is installed.
+	ctrl []C.xkb_mod_index_t
+	alt  []C.xkb_mod_index_t
+	logo []C.xkb_mod_index_t
+}
+
+func (s *xkbState) modIndicesLocked(keymap *C.struct_xkb_keymap, names ...string) []C.xkb_mod_index_t {
+	indices := make([]C.xkb_mod_index_t, 0, len(names))
+	for _, name := range names {
+		cname := C.CString(name)
+		index := C.xkb_keymap_mod_get_index(keymap, cname)
+		C.free(unsafe.Pointer(cname))
+		if index != C.xkb_mod_index_t(^uint32(0)) {
+			indices = append(indices, index)
+		}
+	}
+	return indices
 }
 
 func newXKBState() *xkbState {
@@ -64,9 +75,12 @@ func (s *xkbState) setKeymap(text []byte) {
 		C.xkb_keymap_unref(s.keymap)
 	}
 	s.keymap, s.state = keymap, state
+	s.ctrl = s.modIndicesLocked(keymap, "Control", "Ctrl")
+	s.alt = s.modIndicesLocked(keymap, "Mod1", "Alt")
+	s.logo = s.modIndicesLocked(keymap, "Mod4", "Super", "Logo")
 }
 
-func (s *xkbState) updateModifiers(depressed, latched, locked uint32) {
+func (s *xkbState) updateModifiers(depressed, latched, locked, group uint32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state == nil {
@@ -74,29 +88,40 @@ func (s *xkbState) updateModifiers(depressed, latched, locked uint32) {
 	}
 	C.xkb_state_update_mask(s.state,
 		C.xkb_mod_mask_t(depressed), C.xkb_mod_mask_t(latched), C.xkb_mod_mask_t(locked),
-		0, 0, 0)
+		0, 0, C.xkb_layout_index_t(group))
 }
 
-// runeFor returns the UTF-8 text for one evdev keycode, or 0 for a special key.
-func (s *xkbState) runeFor(key uint32) rune {
+func (s *xkbState) modActiveLocked(indices []C.xkb_mod_index_t) bool {
+	for _, index := range indices {
+		if C.xkb_state_mod_index_is_active(s.state, index, C.XKB_STATE_MODS_EFFECTIVE) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveKey returns the layout text and effective modifiers for one evdev
+// keycode in one XKB lock acquisition.
+func (s *xkbState) resolveKey(key uint32) (ch rune, ctrl, alt, logo bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state == nil {
-		return 0
+		return 0, false, false, false
 	}
 	keycode := C.xkb_keycode_t(key + 8)
 	sym := C.xkb_state_key_get_one_sym(s.state, keycode)
-	if sym == 0 {
-		return 0
+	if sym != 0 {
+		var buffer [16]C.char
+		n := C.xkb_keysym_to_utf8(sym, &buffer[0], C.size_t(len(buffer)))
+		if n > 1 {
+			text := C.GoStringN(&buffer[0], n-1)
+			ch, _ = utf8.DecodeRuneInString(text)
+		}
 	}
-	var buffer [16]C.char
-	n := C.xkb_keysym_to_utf8(sym, &buffer[0], C.size_t(len(buffer)))
-	if n <= 1 {
-		return 0
-	}
-	text := C.GoStringN(&buffer[0], n-1)
-	r, _ := utf8.DecodeRuneInString(text)
-	return r
+	ctrl = s.modActiveLocked(s.ctrl)
+	alt = s.modActiveLocked(s.alt)
+	logo = s.modActiveLocked(s.logo)
+	return ch, ctrl, alt, logo
 }
 
 func (s *xkbState) close() {
@@ -110,6 +135,7 @@ func (s *xkbState) close() {
 		C.xkb_keymap_unref(s.keymap)
 		s.keymap = nil
 	}
+	s.ctrl, s.alt, s.logo = nil, nil, nil
 	if s.ctx != nil {
 		C.xkb_context_unref(s.ctx)
 		s.ctx = nil

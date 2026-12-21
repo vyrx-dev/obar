@@ -184,8 +184,12 @@ func main() {
 	var wallpaperManager *wallpaper.Manager
 	var wallpaperRoots []string
 	var wallpaperStatePath string
+	wallpaperConfigDir := cfg.WallpaperDir
+	resolveConfiguredRoots := func() []string {
+		return resolveWallpaperRoots(wallpaperConfigDir)
+	}
 	if *benchMorph == 0 {
-		wallpaperRoots = resolveWallpaperRoots(cfg.WallpaperDir)
+		wallpaperRoots = resolveConfiguredRoots()
 		if path, stateErr := wallpaper.StatePath(); stateErr != nil {
 			log.Printf("opill: wallpaper state: %v", stateErr)
 		} else {
@@ -233,6 +237,10 @@ func main() {
 	if pointerErr != nil {
 		log.Printf("opill: pointer input: %v", pointerErr)
 	}
+	keyboard, keyboardErr := wl.NewKeyboard(client)
+	if keyboardErr != nil {
+		log.Printf("opill: keyboard input: %v", keyboardErr)
+	}
 
 	recordingStops := make(chan struct{}, 1)
 	mediaJobs := make(chan mediaJob, actionQueueSize)
@@ -244,6 +252,16 @@ func main() {
 	positionSampler.SetSeekEpochSource(mediaWorker.SeekEpoch)
 	workspaceSteps := make(chan int, 8)
 	volumeSteps := make(chan int, 8)
+	wallpaperApplyRequests := make(chan wallpaperApplyRequest, actionQueueSize)
+	wallpaperMutations := make(chan wallpaperMutationResult, 8)
+	var wallpaperCoordinator *wallpaperCoordinator
+	if *benchMorph == 0 {
+		wallpaperCoordinator = newWallpaperCoordinator(wallpaperCoordinatorOptions{
+			rootsFn:   resolveConfiguredRoots,
+			statePath: wallpaperStatePath,
+			scale:     scale,
+		})
+	}
 	postSignal := func(ch chan struct{}) {
 		select {
 		case ch <- struct{}{}:
@@ -296,6 +314,17 @@ func main() {
 			default:
 			}
 		},
+		OnWallpaperApply: func(session, revision, applyID uint64, path string) {
+			_ = revision
+			request := wallpaperApplyRequest{Session: session, ID: applyID, Path: path}
+			select {
+			case wallpaperApplyRequests <- request:
+			default:
+				if instance != nil {
+					instance.SetWallpaperApplyResult(session, applyID, "", "wallpaper busy", time.Now())
+				}
+			}
+		},
 	}
 	firstFrame := make(chan struct{}, 1)
 	onFirstFrame := func() {
@@ -310,13 +339,15 @@ func main() {
 	}
 	instance, err = island.NewWithOptions(client, output, info, faces, callbacks, onFirstFrame, island.Options{
 		ExclusiveZone: cfg.ExclusiveZone,
+		EnabledPanels: island.PanelMaskMedia | island.PanelMaskWallpaper,
 	})
 	if err != nil {
-		closeClients(clockClient, audioClient, brightnessClient, mprisClient, systemClient, pointer, client)
+		closeClients(clockClient, audioClient, brightnessClient, mprisClient, systemClient, pointer, keyboard, client)
 		log.Fatalf("opill: create surface: %v", err)
 	}
 	mediaWorker.SetTimelineRevSource(instance.MediaTimelineRev)
 	instance.AttachPointer(pointer)
+	instance.AttachKeyboard(keyboard)
 	if *benchMorph > 0 {
 		instance.SetExternalPacing(true)
 		instance.SetDrawMetrics(true)
@@ -426,9 +457,15 @@ func main() {
 	var recordingFailureOnce sync.Once
 	var recordingStopInFlight atomic.Bool
 	var recordingWG sync.WaitGroup
-	var wallpaperBusy atomic.Bool
+	wallpaperGate := &wallpaperMutationGate{}
+	var wallpaperMutationSeq uint64
+	var lastAppliedMutationSeq uint64
+	var lastPresentedMutationSeq uint64
+	var wallpaperMutationWG sync.WaitGroup
 	var wallpaperStateFailureOnce sync.Once
 	var wallpaperRestoreLogOnce sync.Once
+	var wallpaperScanFailureOnce sync.Once
+	var wallpaperScanSkipOnce sync.Once
 
 	var benchTicker *time.Ticker
 	var benchDeadline *time.Timer
@@ -537,35 +574,64 @@ func main() {
 				request.reply <- "error busy"
 			}
 		case ipcKindWallpaper:
+			if request.verb == "open" {
+				instance.SetPanel(island.PanelWallpaper, time.Now())
+				name := outputName
+				if name == "" {
+					name = "wallpaper"
+				}
+				request.reply <- "ok " + name
+				return
+			}
 			if wallpaperManager == nil {
 				request.reply <- "error wallpaper unavailable"
 				return
 			}
-			if !wallpaperBusy.CompareAndSwap(false, true) {
+			if !wallpaperGate.tryBegin() {
 				request.reply <- "error busy"
 				return
 			}
 			outputs := allNamedOutputs(client)
+			if len(outputs) == 0 {
+				wallpaperGate.end()
+				request.reply <- "error no outputs"
+				return
+			}
 			verb, arg := request.verb, request.arg
+			configDir := wallpaperConfigDir
+			wallpaperMutationSeq++
+			sequence := wallpaperMutationSeq
+			reqCopy := request
+			wallpaperMutationWG.Add(1)
 			go func() {
-				defer wallpaperBusy.Store(false)
-				roots := wallpaperRoots
-				if len(roots) == 0 {
-					roots = resolveWallpaperRoots(cfg.WallpaperDir)
-				}
+				defer wallpaperMutationWG.Done()
 				ctx, cancel := context.WithTimeout(runCtx, wallpaperChangeTimeout)
 				defer cancel()
-				result, err := wallpaper.Change(ctx, wallpaperManager, roots, wallpaperStatePath, outputs, verb, arg)
-				if err != nil {
-					request.reply <- "error " + err.Error()
-					return
+				roots := resolveWallpaperRoots(configDir)
+				var result wallpaper.ChangeResult
+				var err error
+				if ctx.Err() != nil {
+					err = ctx.Err()
+				} else {
+					result, err = executeWallpaperChange(ctx, wallpaperManager, roots, wallpaperStatePath, outputs, verb, arg)
 				}
-				if result.StateErr != nil {
-					wallpaperStateFailureOnce.Do(func() {
-						log.Printf("opill: wallpaper state: %v", result.StateErr)
-					})
+				mutation := wallpaperMutationResult{
+					path:     result.Path,
+					previous: result.Previous,
+					changed:  result.Changed,
+					stateErr: result.StateErr,
+					applyErr: err,
+					verb:     verb,
+					arg:      arg,
+					request:  &reqCopy,
+					sequence: sequence,
 				}
-				request.reply <- "ok " + result.Path
+				select {
+				case wallpaperMutations <- mutation:
+				case <-runCtx.Done():
+					wallpaperGate.end()
+					reqCopy.reply <- wallpaperApplyBusyReply(ctx.Err())
+				}
 			}()
 		case ipcKindOSD:
 			instance.ShowOSD(island.OSDLevel{Kind: island.OSDBrightness, Percent: request.percent}, time.Now())
@@ -578,6 +644,115 @@ func main() {
 			request.reply <- requestRecordingStop(runCtx, system.IsRecording, &recordingStopInFlight, &recordingWG, stopRecording, logRecordingFailure)
 		default:
 			request.reply <- "error unknown command"
+		}
+	}
+
+	handleWallpaperMutationResult := func(result wallpaperMutationResult) {
+		now := time.Now()
+		if result.stateErr != nil {
+			wallpaperStateFailureOnce.Do(func() {
+				log.Printf("opill: wallpaper state: %v", result.stateErr)
+			})
+		}
+		if result.applyErr != nil {
+			if result.interactive {
+				instance.SetWallpaperApplyResult(result.session, result.applyID, "", conciseWallpaperError(result.applyErr), now)
+			}
+			if result.request != nil {
+				result.request.reply <- "error " + conciseWallpaperError(result.applyErr)
+			}
+			wallpaperGate.end()
+			return
+		}
+		if result.sequence >= lastAppliedMutationSeq {
+			lastAppliedMutationSeq = result.sequence
+			if wallpaperCoordinator != nil {
+				wallpaperCoordinator.NoteApplied(result.path)
+			}
+		}
+		demand := instance.WallpaperDemand()
+		if demand.Open && demand.Session != 0 && result.sequence >= lastPresentedMutationSeq {
+			lastPresentedMutationSeq = result.sequence
+			instance.SetWallpaperActive(demand.Session, result.path)
+			if wallpaperCoordinator != nil {
+				wallpaperCoordinator.EnsureSource(demand.Session, result.path)
+			}
+		}
+		if result.interactive {
+			instance.CompleteWallpaperApply(result.session, result.applyID, result.path, "", now)
+		}
+		if result.request != nil {
+			result.request.reply <- "ok " + result.path
+		}
+		wallpaperGate.end()
+	}
+
+	dispatchInteractiveWallpaperApply := func(request wallpaperApplyRequest) {
+		now := time.Now()
+		item, ok, message := validateInteractiveWallpaperRequest(instance, request)
+		if !ok {
+			if message != "" {
+				instance.SetWallpaperApplyResult(request.Session, request.ID, "", message, now)
+			}
+			return
+		}
+		if !wallpaperGate.tryBegin() {
+			instance.SetWallpaperApplyResult(request.Session, request.ID, "", "wallpaper busy", now)
+			return
+		}
+		if wallpaperManager == nil {
+			wallpaperGate.end()
+			instance.SetWallpaperApplyResult(request.Session, request.ID, "", "wallpaper unavailable", now)
+			return
+		}
+		outputs := allNamedOutputs(client)
+		configDir := wallpaperConfigDir
+		wallpaperMutationSeq++
+		sequence := wallpaperMutationSeq
+		wallpaperMutationWG.Add(1)
+		go func() {
+			defer wallpaperMutationWG.Done()
+			roots := resolveWallpaperRoots(configDir)
+			applyErr, stateErr := executeInteractiveWallpaperApply(wallpaperManager, wallpaperStatePath, outputs, request.Path, roots, item.Size, item.ModTime)
+			mutation := wallpaperMutationResult{
+				interactive: true,
+				session:     request.Session,
+				applyID:     request.ID,
+				path:        request.Path,
+				applyErr:    applyErr,
+				stateErr:    stateErr,
+				sequence:    sequence,
+			}
+			select {
+			case wallpaperMutations <- mutation:
+			case <-runCtx.Done():
+				wallpaperGate.end()
+			}
+		}()
+	}
+
+	handleWallpaperUpdate := func(update wallpaperUpdate) {
+		switch update.kind {
+		case wallpaperUpdateScan:
+			active := update.rememberedPath
+			if wallpaperCoordinator != nil {
+				active = wallpaperCoordinator.ActivePath(update.rememberedPath)
+			}
+			if !instance.SetWallpaperFiles(update.session, update.files, active, update.err) {
+				return
+			}
+			if update.skipped > 0 {
+				wallpaperScanSkipOnce.Do(func() {
+					log.Printf("opill: wallpaper scan skipped %d files (unreadable or over 24 MP)", update.skipped)
+				})
+			}
+			if update.err != nil {
+				wallpaperScanFailureOnce.Do(func() {
+					log.Printf("opill: wallpaper scan: %v", update.err)
+				})
+			}
+		case wallpaperUpdatePreview:
+			instance.SetWallpaperPreview(update.session, update.revision, update.key, update.preview, update.failed)
 		}
 	}
 
@@ -726,6 +901,32 @@ func main() {
 			}
 		case request := <-ipcRequests:
 			handleIPCRequest(request)
+		case <-instance.WallpaperViewChanges():
+			if *benchMorph == 0 && wallpaperCoordinator != nil {
+				wallpaperCoordinator.Reconcile(instance.WallpaperDemand())
+			}
+		case <-wallpaperCoordinator.Wake():
+			if *benchMorph == 0 && wallpaperCoordinator != nil {
+				for {
+					update, ok := wallpaperCoordinator.TakeUpdate()
+					if !ok {
+						break
+					}
+					handleWallpaperUpdate(update)
+				}
+			}
+		case <-wallpaperCoordinator.Retired():
+			if *benchMorph == 0 && wallpaperCoordinator != nil {
+				wallpaperCoordinator.Reconcile(instance.WallpaperDemand())
+			}
+		case request := <-wallpaperApplyRequests:
+			if *benchMorph == 0 {
+				dispatchInteractiveWallpaperApply(request)
+			}
+		case result := <-wallpaperMutations:
+			if *benchMorph == 0 {
+				handleWallpaperMutationResult(result)
+			}
 		case event := <-outputEvents:
 			if event.Kind != wl.OutputRemoved || event.Output == nil {
 				continue
@@ -759,11 +960,15 @@ func main() {
 	_ = client.Close()
 	<-dispatchDone
 	instance.Close()
+	if wallpaperCoordinator != nil {
+		wallpaperCoordinator.Close()
+	}
 	artCoordinator.Close()
 	close(mediaJobs)
 	close(focusJobs)
 	workerWG.Wait()
-	closeClients(clockClient, audioClient, brightnessClient, mprisClient, systemClient, pointer, nil)
+	wallpaperMutationWG.Wait()
+	closeClients(clockClient, audioClient, brightnessClient, mprisClient, systemClient, pointer, keyboard, nil)
 	recordingWG.Wait()
 }
 
@@ -806,7 +1011,7 @@ func startActionWorker[T any](ctx context.Context, jobs <-chan T, handle func(T)
 }
 
 func closeClients(clockClient *clock.Clock, audioClient *audio.Client, brightnessClient *brightness.Client,
-	mprisClient *mpris.Client, systemClient *system.Client, pointer *wl.PointerRouter, client *wl.Client) {
+	mprisClient *mpris.Client, systemClient *system.Client, pointer *wl.PointerRouter, keyboard *wl.KeyboardRouter, client *wl.Client) {
 	if clockClient != nil {
 		clockClient.Close()
 	}
@@ -824,6 +1029,9 @@ func closeClients(clockClient *clock.Clock, audioClient *audio.Client, brightnes
 	}
 	if pointer != nil {
 		pointer.Close()
+	}
+	if keyboard != nil {
+		keyboard.Close()
 	}
 	if client != nil {
 		_ = client.Close()

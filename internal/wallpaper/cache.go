@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -80,6 +81,25 @@ func (c *Cache) ClearMemory() {
 // files until it is under budget. Keys are the cache keys without the ".jpg"
 // extension. A cache with no directory is a no-op.
 func (c *Cache) Prune(keep map[string]struct{}, maxBytes int64) {
+	c.prune(keep, maxBytes, false)
+}
+
+// sharedCacheRetention is how long thumbnails outside a warm pass's own keep
+// set remain valid for companion shells using different wallpaper directories.
+const (
+	sharedCacheRetention         = 7 * 24 * time.Hour
+	maxSharedCacheUnknownEntries = 2048
+)
+
+// PruneShared removes expired stale entries and enforces size/unknown-count
+// budgets without deleting recent valid cache entries that another shell
+// (such as opill with a different wallpaper directory) wrote to the shared
+// cache directory.
+func (c *Cache) PruneShared(keep map[string]struct{}, maxBytes int64) {
+	c.prune(keep, maxBytes, true)
+}
+
+func (c *Cache) prune(keep map[string]struct{}, maxBytes int64, preserveRecentUnknown bool) {
 	c.mu.Lock()
 	dir := c.dir
 	c.mu.Unlock()
@@ -95,7 +115,9 @@ func (c *Cache) Prune(keep map[string]struct{}, maxBytes int64) {
 		size    int64
 		modTime time.Time
 	}
+	now := time.Now()
 	var files []cachedFile
+	var unknown []cachedFile
 	var total int64
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jpg") {
@@ -103,11 +125,28 @@ func (c *Cache) Prune(keep map[string]struct{}, maxBytes int64) {
 		}
 		name := entry.Name()
 		key := strings.TrimSuffix(name, ".jpg")
+		inKeep := false
 		if keep != nil {
-			if _, ok := keep[key]; !ok {
+			_, inKeep = keep[key]
+		}
+		if keep != nil && !inKeep {
+			if !preserveRecentUnknown {
 				_ = os.Remove(filepath.Join(dir, name))
 				continue
 			}
+			info, infoErr := entry.Info()
+			if infoErr != nil {
+				continue
+			}
+			if now.Sub(info.ModTime()) > sharedCacheRetention {
+				_ = os.Remove(filepath.Join(dir, name))
+				continue
+			}
+			file := cachedFile{name: name, size: info.Size(), modTime: info.ModTime()}
+			files = append(files, file)
+			unknown = append(unknown, file)
+			total += info.Size()
+			continue
 		}
 		info, err := entry.Info()
 		if err != nil {
@@ -115,6 +154,25 @@ func (c *Cache) Prune(keep map[string]struct{}, maxBytes int64) {
 		}
 		files = append(files, cachedFile{name: name, size: info.Size(), modTime: info.ModTime()})
 		total += info.Size()
+	}
+	if preserveRecentUnknown && len(unknown) > maxSharedCacheUnknownEntries {
+		sort.Slice(unknown, func(i, j int) bool { return unknown[i].modTime.Before(unknown[j].modTime) })
+		removeCount := len(unknown) - maxSharedCacheUnknownEntries
+		removed := make(map[string]struct{}, removeCount)
+		for _, file := range unknown[:removeCount] {
+			if os.Remove(filepath.Join(dir, file.name)) == nil {
+				removed[file.name] = struct{}{}
+				total -= file.size
+			}
+		}
+		filtered := files[:0]
+		for _, file := range files {
+			if _, gone := removed[file.name]; gone {
+				continue
+			}
+			filtered = append(filtered, file)
+		}
+		files = filtered
 	}
 	if total <= maxBytes {
 		return
@@ -134,7 +192,19 @@ func (c *Cache) Prune(keep map[string]struct{}, maxBytes int64) {
 // is available. Without a tool only sources under FallbackMaxPixels are decoded
 // in-process; larger ones return ErrSourceTooLarge.
 func (c *Cache) Preview(ctx context.Context, path string, width, height int, tool *PreviewTool) (*image.RGBA, error) {
-	return c.cached(path, width, height, func(abs string) (*image.RGBA, error) {
+	return c.preview(ctx, path, width, height, nil, tool)
+}
+
+// sourceMeta identifies the scanned regular file a preview request was made
+// against. When present, the cache refuses sources whose current metadata no
+// longer matches before touching memory or disk.
+type sourceMeta struct {
+	size    int64
+	modTime int64
+}
+
+func (c *Cache) preview(ctx context.Context, path string, width, height int, expected *sourceMeta, tool *PreviewTool) (*image.RGBA, error) {
+	return c.cached(path, width, height, expected, func(abs string) (*image.RGBA, error) {
 		if tool != nil {
 			return tool.Render(ctx, abs, width, height)
 		}
@@ -202,7 +272,7 @@ func (c *Cache) Warm(ctx context.Context, path string, width, height int, tool *
 }
 
 // cached resolves the key and the memory/disk layers around one generator.
-func (c *Cache) cached(path string, width, height int, generate func(string) (*image.RGBA, error)) (*image.RGBA, error) {
+func (c *Cache) cached(path string, width, height int, expected *sourceMeta, generate func(string) (*image.RGBA, error)) (*image.RGBA, error) {
 	if width <= 0 || height <= 0 {
 		return nil, errBadSize
 	}
@@ -210,9 +280,15 @@ func (c *Cache) cached(path string, width, height int, generate func(string) (*i
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Stat(abs)
+	info, err := os.Lstat(abs)
 	if err != nil {
 		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("wallpaper: preview source is not a regular file")
+	}
+	if expected != nil && (info.Size() != expected.size || info.ModTime().UnixNano() != expected.modTime) {
+		return nil, errors.New("wallpaper: preview source changed since it was scanned")
 	}
 	key := cacheKey(abs, info.ModTime().UnixNano(), info.Size(), width, height)
 

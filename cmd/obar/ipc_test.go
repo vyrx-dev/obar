@@ -301,8 +301,8 @@ func TestRunWallpaperCommandReportsMissingAndRefused(t *testing.T) {
 	if stdout.Len() != 0 {
 		t.Errorf("missing socket stdout = %q, want empty", stdout.String())
 	}
-	if !strings.Contains(stderr.String(), "obar: wallpaper: not running") {
-		t.Errorf("missing socket stderr = %q, want not running", stderr.String())
+	if !strings.Contains(stderr.String(), "obar: wallpaper: neither obar nor opill is running") {
+		t.Errorf("missing socket stderr = %q, want neither shell diagnostic", stderr.String())
 	}
 
 	path := filepath.Join(testutil.ShortTempDir(t), "obar-refused.sock")
@@ -320,8 +320,8 @@ func TestRunWallpaperCommandReportsMissingAndRefused(t *testing.T) {
 	if stdout.Len() != 0 {
 		t.Errorf("refused socket stdout = %q, want empty", stdout.String())
 	}
-	if !strings.Contains(stderr.String(), "obar: wallpaper: connection refused") {
-		t.Errorf("refused socket stderr = %q, want connection refused", stderr.String())
+	if !strings.Contains(stderr.String(), "obar: wallpaper: neither obar nor opill is running") {
+		t.Errorf("refused socket stderr = %q, want neither shell diagnostic", stderr.String())
 	}
 }
 
@@ -540,26 +540,29 @@ func TestOSDBrightnessFallsBackToOpill(t *testing.T) {
 	}
 }
 
-func TestWallpaperOpenDoesNotFallBackToOpill(t *testing.T) {
+func TestWallpaperOpenFallsBackToOpillSymmetrically(t *testing.T) {
 	dir := testutil.ShortTempDir(t)
 	primary := filepath.Join(dir, "obar-wayland-1.sock")
 	fallback := filepath.Join(dir, "opill-wayland-1.sock")
-	lines := fakeSocketReply(t, fallback, "ok wayland-1")
+	lines := fakeSocketReply(t, fallback, "ok HDMI-A-1")
 
 	var stdout, stderr bytes.Buffer
-	if code := runWallpaperCommand(primary, "open", "", &stdout, &stderr); code != 1 {
-		t.Fatalf("exit = %d, want 1", code)
+	if code := runWallpaperCommand(primary, "open", "", &stdout, &stderr); code != 0 {
+		t.Fatalf("exit = %d, stderr = %q, want 0", code, stderr.String())
 	}
-	if stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want empty", stdout.String())
+	if got, want := stdout.String(), "ok HDMI-A-1\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
 	}
-	if !strings.Contains(stderr.String(), "obar: wallpaper: not running") {
-		t.Errorf("stderr = %q, want not running", stderr.String())
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty", stderr.String())
 	}
 	select {
 	case line := <-lines:
-		t.Fatalf("--wall open fell back to opill: %q", line)
-	case <-time.After(100 * time.Millisecond):
+		if line != "wallpaper\n" {
+			t.Errorf("opill line = %q, want bare wallpaper", line)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("opill socket saw no open line")
 	}
 }
 

@@ -50,7 +50,7 @@ func (p *pillFlag) Set(value string) error {
 
 func registerPillFlags(fs *flag.FlagSet) *pillFlag {
 	pill := &pillFlag{}
-	fs.Var(pill, "pill", "expand or collapse the island pill: toggle (default), expand or collapse; bare --pill toggles")
+	fs.Var(pill, "pill", "control the island pill: toggle (default), expand, collapse or wallpaper; bare --pill toggles")
 	return pill
 }
 
@@ -78,10 +78,10 @@ func pillCommandFromArgs(pill *pillFlag, args []string) (string, error) {
 		return "", fmt.Errorf("unexpected argument %q after pill", args[0])
 	}
 	switch action {
-	case "toggle", "expand", "collapse":
+	case "toggle", "expand", "collapse", "wallpaper":
 		return action, nil
 	default:
-		return "", fmt.Errorf("unknown pill command %q (want toggle, expand or collapse)", action)
+		return "", fmt.Errorf("unknown pill command %q (want toggle, expand, collapse or wallpaper)", action)
 	}
 }
 
@@ -261,11 +261,12 @@ func (w *wallpaperFlag) Set(value string) error {
 
 func registerWallpaperFlags(fs *flag.FlagSet) *wallpaperFlag {
 	wall := &wallpaperFlag{}
-	fs.Var(wall, "wall", "change the wallpaper on every output: next, prev, random or set <index>")
+	fs.Var(wall, "wall", "open the wallpaper carousel or change the wallpaper on every output: open, next, prev, random or set <index>")
 	return wall
 }
 
 var wallpaperCommandVerbs = map[string]bool{
+	"open":   true,
 	"next":   true,
 	"prev":   true,
 	"random": true,
@@ -273,8 +274,8 @@ var wallpaperCommandVerbs = map[string]bool{
 }
 
 // wallpaperCommandFromArgs resolves the flag value plus the bare words Go's
-// flag package leaves as positional arguments. opill intentionally supports
-// only change verbs; the picker (`open`) remains an obar feature.
+// flag package leaves as positional arguments. Bare --wall and --wall open
+// both resolve to the idempotent picker open command.
 func wallpaperCommandFromArgs(wall *wallpaperFlag, args []string) (verb, arg string, err error) {
 	verb = "open"
 	explicit := false
@@ -291,11 +292,11 @@ func wallpaperCommandFromArgs(wall *wallpaperFlag, args []string) (verb, arg str
 			verb = candidate
 			args = args[1:]
 		} else if !explicit {
-			return "", "", fmt.Errorf("unknown wallpaper command %q (want next, prev, random, or set <index>)", args[0])
+			return "", "", fmt.Errorf("unknown wallpaper command %q (want open, next, prev, random, or set <index>)", args[0])
 		}
 	}
 	switch verb {
-	case "next", "prev", "random":
+	case "open", "next", "prev", "random":
 		if len(args) > 0 {
 			return "", "", fmt.Errorf("unexpected argument %q after %s", args[0], verb)
 		}
@@ -310,7 +311,7 @@ func wallpaperCommandFromArgs(wall *wallpaperFlag, args []string) (verb, arg str
 		}
 		return "set", strconv.Itoa(index), nil
 	default:
-		return "", "", fmt.Errorf("unknown wallpaper command %q (want next, prev, random, or set <index>)", verb)
+		return "", "", fmt.Errorf("unknown wallpaper command %q (want open, next, prev, random, or set <index>)", verb)
 	}
 }
 
@@ -474,16 +475,18 @@ func writeUsage() {
 	fmt.Fprint(out, "Usage: opill [flags]\n\nFlags:\n")
 	flag.CommandLine.PrintDefaults()
 	fmt.Fprint(out, "\nCommands:\n")
-	fmt.Fprintln(out, "  opill --pill [toggle|expand|collapse]        expand or collapse the pill; bare --pill toggles")
-	fmt.Fprintln(out, "  opill --media <play-pause|next|prev|seek ±seconds|percent>  control the selected MPRIS player")
+	fmt.Fprintln(out, "  opill --pill [toggle|expand|collapse|wallpaper]  Control the pill or open its wallpaper carousel.")
+	fmt.Fprintln(out, "    bare --pill toggles; --pill wallpaper opens the carousel")
+	fmt.Fprintln(out, "  opill --media <play-pause|next|prev|seek ±seconds|percent>  Control the selected MPRIS player.")
 	fmt.Fprintln(out, "    e.g. opill --media seek +10 | opill --media seek -10 | opill --media seek 50%")
-	fmt.Fprintln(out, "  opill --wall <next|prev|random|set <index>>  change the wallpaper on every output")
+	fmt.Fprintln(out, "  opill --wall [open|next|prev|random|set <index>]  Open the wallpaper carousel or change all named outputs.")
+	fmt.Fprintln(out, "    Bare --wall opens the carousel.")
 	fmt.Fprintln(out, "  opill --osd brightness <0..100>              show the brightness OSD on the running pill")
 	fmt.Fprintln(out, "  opill --recording stop                       stop an active screen recording")
 	fmt.Fprintln(out, "  opill --switch [toggle|obar|opill]           switch between obar and opill")
 	fmt.Fprintln(out, "  opill --version                              print version and exit")
-	fmt.Fprint(out, "\nShared with obar:\n")
-	fmt.Fprintln(out, "  --wall and --osd fall back to a running obar when opill is not running.")
+	fmt.Fprint(out, "\nShared commands\n")
+	fmt.Fprintln(out, "  --wall and --osd brightness use the running companion when the preferred shell is absent.")
 	fmt.Fprint(out, "\nCompositor keybindings (example):\n")
 	fmt.Fprintln(out, `  binds {`)
 	fmt.Fprintln(out, `    Mod+Shift+Space { spawn "opill" "--pill" "toggle"; }`)
