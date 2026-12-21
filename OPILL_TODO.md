@@ -53,12 +53,14 @@ Based on the visual references saved locally in `docs/research/references/`:
 Features worth bringing over from `obar` without duplicating underlying backends or bloating `opill`'s idle footprint:
 
 - [x] **Click-outside-to-dismiss & panel state machine (Phase 1)**: Mapped a lazy scale-1 transparent click-catcher layer surface (`opill-catcher`) using `Hide()`/`Show()` reuse + `LayerOverlay` elevation (`LayerSurface.SetLayer`) while any panel is open (`+0.26 MiB` PSS open, `0` FD/shmem leaks, destroyed cleanly on `Close()` after dispatch shutdown). Added `PanelKind` + `PanelMask` and 4 geometry tiers (`Compact`, `Expanded`, `Panel`, `Wide`), and finalized gesture routing (left-click → Media, right-click → Quick Panel, middle-click → Wallpaper Carousel; removed right-click `PlayPause`).
-- [ ] **Expanded wallpaper carousel (`opill-wallpaper-carousel-reference.png`)**:
-  - Reuse `internal/wallpaper` (shared scan, selection, detached `swaybg` manager, and thumbnail cache — keeping carousel UI state, search query, and animations strictly inside `internal/island`).
-  - Top-left search toggle + centered `"Search wallpapers..."` input bar, horizontal 5-card rounded thumbnail strip with centered highlighted active card and filename caption.
-  - Temporary keyboard focus (`wl.KeyboardOnDemand`) acquired **only** while search/carousel is open and released immediately on close.
-  - Expose via `opill --wall open` (and bare `opill --wall`), matching `obar --wall`.
-  - Share `204×115` thumbnail disk cache keys with `obar` and call `ClearMemory()` on close.
+- [x] **Expanded wallpaper carousel (`#155`, `05065c6`)**:
+  - Reuses `internal/wallpaper` (shared scan, selection, detached `swaybg` manager, and canonical `204×115` disk thumbnail cache — keeping carousel UI state, search query, and animations strictly inside `internal/island`).
+  - Top-left search toggle + centered `"Search wallpapers..."` input bar, horizontal 5-card rounded thumbnail strip (`584×216`) with centered highlighted active card and filename caption.
+  - Exclusive keyboard focus (`wl.KeyboardExclusive`) acquired **only** while the carousel is open and released back to `wl.KeyboardNone` immediately on close, switch, or shutdown, with immediate arrow/key input during the open morph.
+  - Exposed via middle-click, `opill --wall open` (and bare `opill --wall`), and `opill --pill wallpaper`, matching `obar --wall`.
+  - Shares canonical `204×115` thumbnail disk cache keys with `obar` and calls `ClearMemory()` on close (`0` FD/shmem leaks across open/close cycles; `12.33–12.59 MiB` cold idle PSS / `0.00%` CPU).
+- [ ] **Compact pill polish & shared Spotify/HTTPS artwork (PR 4.5)**:
+  - Smooth Tide-inspired 30 FPS continuous 5-bar equalizer (`Canvas.FillVerticalCapsuleF`), compact pill drag-to-swipe gestures (L→R Clock, R→L Media, auto-return on playback interaction), integrated `REC` elapsed timer (`AT_CLKTCK` + `CLOCK_BOOTTIME`, pinned `(PID, StartTicks)` Stop, removing the top-corner dot), and shared Spotify/HTTPS + WebP artwork loading in `internal/artwork` for both `obar` and `opill`.
 - [ ] **Quick settings overview (`pond-annotated-diagram-inspiration.png`, `344×216`, right-click)**:
   - Priority-ordered compact quick-controls panel reusing existing `internal/network`, `internal/bluetooth`, `internal/audio`, `internal/brightness` (adding `Snapshot`/`SetPercent`/`Step`), `internal/battery`, `internal/aiusage` (mandatory AI Usage row via shared helpers extracted from `cmd/obar/aiusage.go`), and `internal/system` (single-line `CPU · RAM · Disk` telemetry via demand mask only while open — zero idle polling/RSS growth).
   - Expose via `opill --menu <settings|wallpaper|media>` or `opill --pill <settings|wallpaper>` consistently with `obar --menu`.
