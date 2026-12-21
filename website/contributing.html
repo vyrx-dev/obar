@@ -44,7 +44,6 @@
         <details class="config-nav">
           <summary>Configuration</summary>
           <a href="configuration.html"><span>Settings</span></a>
-          <a href="builder.html"><span>Layout builder</span></a>
           <a href="configuration.html#layout-editor"><span>Arrange modules</span></a>
           <a href="configuration.html#gestures"><span>Mouse shortcuts</span></a>
           <a href="configuration.html#live-reload"><span>Reload and reset</span></a>
@@ -86,6 +85,10 @@
         <thead><tr><th>Path</th><th>Responsibility</th></tr></thead>
         <tbody>
           <tr><td><code>cmd/obar/</code></td><td>Entry point, CLI flags, IPC server, event loop, module and card wiring.</td></tr>
+          <tr><td><code>cmd/opill/</code></td><td>Floating pill companion entry point, flags, shell switching, and IPC commands.</td></tr>
+          <tr><td><code>internal/island/</code></td><td>Pill state, rendering, <code>opill/config.toml</code> loader, gestures and transitions.</td></tr>
+          <tr><td><code>internal/ipc/</code></td><td>Shared Unix socket transport with bounded lines, deadlines and one-shot commands.</td></tr>
+          <tr><td><code>internal/shellswitch/</code></td><td>Advisory display locks and graceful <code>obar</code> / <code>opill</code> switching.</td></tr>
           <tr><td><code>internal/wl/</code></td><td>Wayland client, <code>wl_shm</code> buffers, <code>LayerSurface</code>, seat and pointer routing, <code>RoundedBlurRects</code>.</td></tr>
           <tr><td><code>internal/wl/proto/</code></td><td>Committed generated bindings for <code>zwlr_layer_shell_v1</code> and <code>ext_background_effect_v1</code>.</td></tr>
           <tr><td><code>internal/render/</code></td><td>Canvas, FreeType and fontconfig text, supersampled rounded rects and strokes, easing, ellipsis.</td></tr>
@@ -95,7 +98,7 @@
           <tr><td><code>internal/menu/</code></td><td>Popup surface, row-list cards, calendar, layout editor, wallpaper carousel.</td></tr>
           <tr><td><code>internal/osd/</code></td><td>Lazy brightness and volume capsule: burst coalescing, auto-hide, blurred regions.</td></tr>
           <tr><td><code>internal/notify/</code></td><td><code>org.freedesktop.Notifications</code> daemon, bounded toast model, per-output strips.</td></tr>
-          <tr><td><code>internal/settings/</code></td><td>Atomic, size-bounded reader/writer for <code>layout.json</code>.</td></tr>
+          <tr><td><code>internal/settings/</code></td><td>Atomic, size-bounded reader/writer for <code>config.toml</code> with comment-preserving TOML patching, inotify reload, and legacy <code>layout.json</code> import.</td></tr>
           <tr><td><code>internal/niri/</code></td><td>Niri <code>$NIRI_SOCKET</code> event stream and one-shot workspace focus.</td></tr>
           <tr><td><code>internal/clock/</code></td><td>Minute-boundary timer and logind resume watch.</td></tr>
           <tr><td><code>internal/system/</code></td><td>Shared two-second tick for <code>/proc/stat</code>, memory, thirty-second disk, and the recording scan.</td></tr>
@@ -122,7 +125,7 @@
     <h2 id="invariants">Engineering invariants</h2>
 
     <h3 id="theme-invariant">The theme is the only visual source</h3>
-    <p>Never hardcode colors, radii, paddings or durations in renderers, cards or modules. Tokens live in <code>internal/theme/theme.go</code>. The only runtime visual override is <code>settings.borderRadius</code>. There is no theme file and no configuration DSL, and adding one would be a design change, not a feature patch.</p>
+    <p>Never hardcode colors, radii, paddings or durations in renderers, cards or modules. Tokens live in <code>internal/theme/theme.go</code>. The only runtime configuration override for chrome is <code>bar.border_radius</code> in <code>config.toml</code>. There is no theme file and no configuration DSL, and adding one would be a design change, not a feature patch.</p>
 
     <h3 id="event-invariant">Event-driven idle</h3>
     <p>Use D-Bus signals, inotify, <code>poll(2)</code> or compositor events. Never add a per-module polling loop or an idle timer. If periodic sampling is unavoidable, ride the shared two-second tick in <code>internal/system</code>. Closed cards, hidden OSDs and empty notification strips must hold zero timers and zero buffers. An unchanged snapshot must skip the Wayland commit entirely.</p>
@@ -138,8 +141,9 @@
       <table>
         <thead><tr><th>Surface</th><th>Bound</th></tr></thead>
         <tbody>
-          <tr><td>IPC socket</td><td>4096-byte line cap, at most 16 concurrent handlers, read and write deadlines.</td></tr>
-          <tr><td><code>layout.json</code></td><td>1 MiB read/write cap, temp file + <code>fsync</code> + rename + parent-dir sync, serialized by <code>updateMu</code>.</td></tr>
+          <tr><td>IPC sockets</td><td><code>obar-$WAYLAND_DISPLAY.sock</code> and <code>opill-$WAYLAND_DISPLAY.sock</code>: 4096-byte line cap, at most 16 concurrent handlers, read and write deadlines.</td></tr>
+          <tr><td><code>config.toml</code></td><td>1 MiB read/write cap, surgical comment-preserving TOML patches, temp file + <code>fsync</code> + rename + parent-dir sync, serialized by <code>updateMu</code>. <code>opill</code> applies the same 1 MiB cap and validates its config on load.</td></tr>
+          <tr><td>Legacy <code>layout.json</code></td><td>1 MiB read cap during one-time import when <code>config.toml</code> is missing; the legacy file is left intact.</td></tr>
           <tr><td>Subprocesses</td><td>Always <code>exec.CommandContext</code> with a timeout or deadline; never poll through a shell.</td></tr>
           <tr><td>External URLs</td><td>Only validated <code>https://github.com/...</code> URLs, the fixed wiki URL <code>https://vyrx-dev.github.io/obar/</code> and the fixed Ko-fi URL <code>https://ko-fi.com/vyrxx</code> reach <code>xdg-open</code> through one bounded helper. CLI browser flags take no URL argument.</td></tr>
           <tr><td>Image tools</td><td>Absolute paths to ImageMagick, bounded concurrent decodes, tray icon cache capped at 128.</td></tr>
@@ -154,7 +158,9 @@
       <pre><code class="language-bash">git clone https://github.com/vyrx-dev/obar
 cd obar
 CGO_ENABLED=1 go build -o obar ./cmd/obar
-./obar --version</code></pre>
+CGO_ENABLED=1 go build -o opill ./cmd/opill
+./obar --version
+./opill --version</code></pre>
     </div>
 
     <h2 id="skills">Development guides</h2>
@@ -187,7 +193,7 @@ XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
 
     <h2 id="testing">Testing rules</h2>
     <ul>
-      <li><strong>No host side effects.</strong> Tests never talk to the real session or system bus, the real <code>gh</code>, the real <code>ai-usagebar</code>, <code>~/Scripts/screenrecord</code>, or apply real wallpapers through <code>swaybg</code>.</li>
+      <li><strong>No host side effects.</strong> Tests never talk to the real session or system bus, the real <code>gh</code>, the real <code>ai-usagebar</code>, a real screen recorder, or apply real wallpapers through <code>swaybg</code>.</li>
       <li><strong>Private D-Bus.</strong> The <code>internal/mpris</code>, <code>internal/bluetooth</code>, <code>internal/tray</code> and <code>internal/notify</code> packages spin up an isolated <code>dbus-daemon</code> per test and set <code>DBUS_SESSION_BUS_ADDRESS</code>. Reuse that pattern.</li>
       <li><strong>Fake CLI shims.</strong> For <code>internal/github</code>, <code>internal/aiusage</code> and <code>internal/wallpaper</code>, write an executable shell script into <code>t.TempDir()</code>, prepend it to <code>PATH</code>, and feed golden JSON or image fixtures.</li>
       <li><strong>Short socket paths.</strong> Linux <code>sun_path</code> is capped at 108 bytes. Use <code>testutil.ShortTempDir(t)</code> from <code>internal/testutil</code> for IPC, <code>$NIRI_SOCKET</code> and private D-Bus sockets.</li>
@@ -197,7 +203,7 @@ XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
 
     <div class="note">
       <span class="note-label">Live visual checks</span>
-      <p>Use the live session only. Never launch a nested compositor or a second Niri instance. Do not overwrite the running binary or the user's <code>layout.json</code>; use a temporary <code>XDG_CONFIG_HOME</code>. Capture crops into <code>/tmp</code>, not the repository. Restore the original bar process in a trap if you stopped it.</p>
+      <p>Use the live session only. Never launch a nested compositor or a second Niri instance. Do not overwrite the running binary or the user's <code>config.toml</code>; use a temporary <code>XDG_CONFIG_HOME</code>. Capture crops into <code>/tmp</code>, not the repository. Restore the original bar process in a trap if you stopped it.</p>
     </div>
 
     <h2 id="licensing">Licensing &amp; attribution</h2>

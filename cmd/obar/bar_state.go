@@ -12,7 +12,7 @@ import (
 // lives in settings.barPosition, the tray mode in settings.trayMode, the base
 // surface opacity in settings.surfaceOpacity, the media label form in
 // settings.mediaCompact and the workspace form in settings.workspaceStyle, all
-// in the existing layout.json.
+// in the existing config.toml.
 type barStateValue struct {
 	Position theme.BarPosition
 	Drawer   bool

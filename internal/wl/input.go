@@ -58,7 +58,8 @@ type AxisHandler func(x, y int32, notches int)
 // PointerRouter routes wl_pointer presses, drags and scrolls to per-surface
 // handlers.
 type PointerRouter struct {
-	pointer *client.Pointer
+	wlClient *Client
+	pointer  *client.Pointer
 
 	mu        sync.Mutex
 	focused   *client.Surface
@@ -159,6 +160,7 @@ func NewPointer(c *Client) (*PointerRouter, error) {
 		return nil, err
 	}
 	r := &PointerRouter{
+		wlClient:  c,
 		pointer:   pointer,
 		handlers:  make(map[*client.Surface]PointerHandlers),
 		scrollers: make(map[*client.Surface]AxisHandler),
@@ -343,8 +345,16 @@ func (r *PointerRouter) Forget(surface *client.Surface) {
 }
 
 func (r *PointerRouter) Close() {
-	if r != nil && r.pointer != nil {
+	if r == nil {
+		return
+	}
+	if r.wlClient != nil {
+		r.wlClient.WlLock()
+		defer r.wlClient.WlUnlock()
+	}
+	if r.pointer != nil {
 		_ = r.pointer.Release()
+		r.pointer = nil
 	}
 }
 
@@ -354,6 +364,7 @@ type KeyHandler func(event KeyEvent)
 
 // KeyboardRouter routes wl_keyboard presses to per-surface handlers.
 type KeyboardRouter struct {
+	wlClient *Client
 	keyboard *client.Keyboard
 
 	mu       sync.Mutex
@@ -373,17 +384,29 @@ func NewKeyboard(c *Client) (*KeyboardRouter, error) {
 		return nil, err
 	}
 	r := &KeyboardRouter{
+		wlClient: c,
 		keyboard: keyboard,
 		handlers: make(map[*client.Surface]KeyHandler),
 		xkb:      newXKBState(),
 	}
 	keyboard.SetKeymapHandler(func(e client.KeyboardKeymapEvent) {
 		if e.Fd >= 0 {
-			r.xkb.setKeymap(readKeymap(e.Fd, e.Size))
+			data := readKeymap(e.Fd, e.Size)
+			r.mu.Lock()
+			xkb := r.xkb
+			r.mu.Unlock()
+			if xkb != nil {
+				xkb.setKeymap(data)
+			}
 		}
 	})
 	keyboard.SetModifiersHandler(func(e client.KeyboardModifiersEvent) {
-		r.xkb.updateModifiers(e.ModsDepressed, e.ModsLatched, e.ModsLocked)
+		r.mu.Lock()
+		xkb := r.xkb
+		r.mu.Unlock()
+		if xkb != nil {
+			xkb.updateModifiers(e.ModsDepressed, e.ModsLatched, e.ModsLocked)
+		}
 	})
 	keyboard.SetEnterHandler(func(e client.KeyboardEnterEvent) {
 		r.mu.Lock()
@@ -407,9 +430,14 @@ func NewKeyboard(c *Client) (*KeyboardRouter, error) {
 		if focused != nil {
 			handler = r.handlers[focused]
 		}
+		xkb := r.xkb
 		r.mu.Unlock()
 		if handler != nil {
-			handler(KeyEvent{Key: e.Key, Rune: r.xkb.runeFor(e.Key)})
+			var ch rune
+			if xkb != nil {
+				ch = xkb.runeFor(e.Key)
+			}
+			handler(KeyEvent{Key: e.Key, Rune: ch})
 		}
 	})
 	return r, nil
@@ -452,10 +480,25 @@ func (r *KeyboardRouter) Forget(surface *client.Surface) {
 }
 
 func (r *KeyboardRouter) Close() {
-	if r != nil && r.keyboard != nil {
-		_ = r.keyboard.Release()
+	if r == nil {
+		return
 	}
-	if r != nil && r.xkb != nil {
-		r.xkb.close()
+	if r.wlClient != nil {
+		r.wlClient.WlLock()
+		if r.keyboard != nil {
+			_ = r.keyboard.Release()
+			r.keyboard = nil
+		}
+		r.wlClient.WlUnlock()
+	} else if r.keyboard != nil {
+		_ = r.keyboard.Release()
+		r.keyboard = nil
+	}
+	r.mu.Lock()
+	xkb := r.xkb
+	r.xkb = nil
+	r.mu.Unlock()
+	if xkb != nil {
+		xkb.close()
 	}
 }

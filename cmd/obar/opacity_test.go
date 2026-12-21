@@ -41,11 +41,11 @@ func TestToggleSurfaceOpacityFlipsAndWritesNoSettings(t *testing.T) {
 
 	configDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configDir)
-	path := filepath.Join(configDir, "obar", "layout.json")
+	path := filepath.Join(configDir, "obar", "config.toml")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	original := []byte(`{"modules":[],"settings":{"mediaPlayer":"spotify","textModules":["cpu"]}}`)
+	original := []byte("[media]\nplayer = \"spotify\"\n\n[modules]\ntext = [\"cpu\"]\n")
 	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +65,6 @@ func TestToggleSurfaceOpacityFlipsAndWritesNoSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(after, original) {
-		t.Fatalf("layout.json changed:\n got %s\nwant %s", after, original)
+		t.Fatalf("config.toml changed:\n got %s\nwant %s", after, original)
 	}
 }

@@ -92,12 +92,25 @@ type LayerSurface struct {
 	// compositor from falling back to the full-geometry layer rule.
 	BlurRegion func(width, height, scale int32) []InputRect
 
+	// InputRegion, when set, returns the pointer hit rectangles for this commit
+	// in physical pixels. It mirrors BlurRegion: physical rectangles become
+	// outward-rounded logical ones, clipping never eats visible edge pixels, and
+	// an empty result sends an explicit empty wl_region (click-through) rather
+	// than falling back to the full surface.
+	InputRegion func(width, height, scale int32) []InputRect
+
 	// lastBlurRects remembers the last logical region committed to blurEffect
 	// so ordinary repaints with unchanged geometry skip creating and destroying
 	// a wl_region on every frame.
 	lastBlurRects []InputRect
 	blurApplied   bool
 	blurEffect    *backgroundeffect.ExtBackgroundEffectSurfaceV1
+
+	// lastInputRects caches the last logical input region sent by the
+	// InputRegion callback so unchanged animation frames cause zero Wayland
+	// region traffic.
+	lastInputRects []InputRect
+	inputApplied   bool
 
 	bufA, bufB *ShmBuffer
 	single     bool
@@ -393,6 +406,9 @@ func (b *LayerSurface) paint() {
 	b.Draw(buf.Data, buf.Width, buf.Height, buf.Stride, b.Scale)
 
 	b.applyBlurLocked(buf.Width, buf.Height)
+	if b.InputRegion != nil && b.inputRegionEnabled() {
+		b.applyInputRegionLocked(buf.Width, buf.Height)
+	}
 
 	if err := b.wlSurface.Attach(buf.Buffer, 0, 0); err != nil {
 		fmt.Fprintf(os.Stderr, "obar: attach: %v\n", err)
@@ -574,6 +590,66 @@ func (b *LayerSurface) clearBlurLocked() {
 	}
 	defer region.Destroy()
 	_ = b.blurEffect.SetBlurRegion(region)
+}
+
+// applyInputRegionLocked sends the input region that belongs to the commit
+// being prepared. It runs under the Wayland lock, after Draw, and converts the
+// callback's physical rectangles outward to logical coordinates so a pointer
+// hit never clips inside the painted pill. Identical consecutive regions skip
+// wl_region creation; an empty region is still sent explicitly as empty so the
+// surface stays click-through rather than restoring full-surface input.
+func (b *LayerSurface) applyInputRegionLocked(width, height int32) bool {
+	if b.client == nil || b.client.Globals.Compositor == nil || b.wlSurface == nil || b.InputRegion == nil || !b.inputRegionEnabled() {
+		return false
+	}
+	rects := logicalInputRects(b.InputRegion(width, height, b.Scale), width, height, b.Scale)
+	if b.inputApplied && slices.Equal(rects, b.lastInputRects) {
+		return true
+	}
+	region, err := b.client.Globals.Compositor.CreateRegion()
+	if err != nil {
+		return false
+	}
+	defer region.Destroy()
+	for _, rect := range rects {
+		if rect.Width > 0 && rect.Height > 0 {
+			_ = region.Add(rect.X, rect.Y, rect.Width, rect.Height)
+		}
+	}
+	if err := b.wlSurface.SetInputRegion(region); err != nil {
+		return false
+	}
+	b.lastInputRects = append(b.lastInputRects[:0], rects...)
+	b.inputApplied = true
+	return true
+}
+
+// logicalInputRects clips physical rectangles to the surface and converts them
+// outward to surface-local logical coordinates, then clips the logical result
+// to the surface bounds. The result is non-nil even when nothing survives, so
+// the caller sends an empty region instead of a full-surface fallback.
+func logicalInputRects(rects []InputRect, width, height, scale int32) []InputRect {
+	if scale < 1 {
+		scale = 1
+	}
+	out := make([]InputRect, 0, len(rects))
+	for _, rect := range rects {
+		x0 := max(int64(rect.X), 0)
+		y0 := max(int64(rect.Y), 0)
+		x1 := min(int64(rect.X)+int64(rect.Width), int64(width))
+		y1 := min(int64(rect.Y)+int64(rect.Height), int64(height))
+		if x1 <= x0 || y1 <= y0 {
+			continue
+		}
+		logical, ok := OutwardLogicalRect(int32(x0), int32(y0), int32(x1-x0), int32(y1-y0), scale)
+		if !ok {
+			continue
+		}
+		out = append(out, logical)
+	}
+	logicalWidth := int32(ceilDivInt64(int64(width), int64(scale)))
+	logicalHeight := int32(ceilDivInt64(int64(height), int64(scale)))
+	return ClipInputRects(out, 0, 0, logicalWidth, logicalHeight)
 }
 
 // logicalBlurRects clips physical rectangles to the surface and converts them
@@ -774,6 +850,8 @@ func (b *LayerSurface) Hide() {
 	// missing frame callback must not leave the layer rule frosting the whole
 	// surface rectangle.
 	b.clearBlurLocked()
+	b.inputApplied = false
+	b.lastInputRects = nil
 	_ = b.wlSurface.Attach(nil, 0, 0)
 	_ = b.wlSurface.Commit()
 	// Buffers that the compositor has already released can go now; busy ones
@@ -790,6 +868,10 @@ func (b *LayerSurface) inputRegionEnabled() bool {
 }
 
 func (b *LayerSurface) setInputLocked(enabled bool) {
+	// This explicit write replaces any region the InputRegion callback last
+	// sent, so the next paint must apply the callback's region again.
+	b.inputApplied = false
+	b.lastInputRects = b.lastInputRects[:0]
 	region, err := b.client.Globals.Compositor.CreateRegion()
 	if err != nil {
 		return
@@ -847,6 +929,8 @@ func (b *LayerSurface) Destroy() {
 	}
 	b.blurApplied = false
 	b.lastBlurRects = nil
+	b.inputApplied = false
+	b.lastInputRects = nil
 	if b.wlSurface != nil {
 		_ = b.wlSurface.Destroy()
 		b.wlSurface = nil

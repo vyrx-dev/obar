@@ -19,7 +19,7 @@ nix develop --command golangci-lint run ./...
 
 ## Writing Hermetic Tests
 
-- **No host side effects**: Unit and integration tests must never talk to the user's real D-Bus session/system bus, real `gh`, real `ai-usagebar`, `OBAR_RECORD_CMD` / `~/Scripts/screenrecord`, or apply real wallpapers via `swaybg`.
+- **No host side effects**: Unit and integration tests must never talk to the user's real D-Bus session/system bus, real `gh`, real `ai-usagebar`, stop a real screen recorder, or apply real wallpapers via `swaybg`.
 - **Private D-Bus harness**: Packages `internal/mpris`, `internal/bluetooth`, `internal/tray`, and `internal/notify` spin up an isolated `dbus-daemon` per test (`DBUS_SESSION_BUS_ADDRESS`). Reuse that pattern for any D-Bus feature.
 - **Fake CLI shims**: For subprocess clients (`internal/github`, `internal/aiusage`, `internal/wallpaper`), write executable shell scripts into `t.TempDir()`, prepend it to `PATH`, and feed golden JSON/image fixtures.
 - **Unix socket path limit**: Linux `sun_path` is capped at 108 bytes. For Unix socket tests (IPC, `$NIRI_SOCKET`, private D-Bus), use `testutil.ShortTempDir(t)` from `internal/testutil`.
@@ -62,7 +62,7 @@ When a UI, layout, or blur change requires visual inspection on the live composi
 - **Do not disrupt the user's desktop**:
   - Do not overwrite the user's running binary or touch `~/.config/obar/layout.json` (use a temp `XDG_CONFIG_HOME` for experimental runs).
   - Do not toggle or disconnect Wi-Fi, change system volume/mute, or move windows/workspaces unasked.
-  - Never invoke `OBAR_RECORD_CMD` or `~/Scripts/screenrecord` during tests.
+  - Never stop a live recorder or use a real host recording command during tests; inject an isolated fake stop hook instead.
   - Ensure Waybar is not running while inspecting OBAR.
 - **Useful inspection commands**:
   - Check active layer surfaces: `niri msg layers`

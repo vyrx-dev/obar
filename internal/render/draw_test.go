@@ -377,6 +377,97 @@ func TestStrokeRoundRectCornersTranslucentNeverDoubleBlends(t *testing.T) {
 // TestFillAndStrokeRoundRectSinglePassOuterCoverage verifies that filling and
 // stroking a rounded capsule resolves outer-edge coverage once (alpha 159 for
 // 10/16 samples at (5,0) with radius 8, rather than double-blending to 218).
+func TestClearZeroesEveryByte(t *testing.T) {
+	canvas := &Canvas{Pix: make([]byte, 5*4*4), W: 5, H: 4, Stride: 5 * 4}
+	canvas.Fill(color.RGBA{R: 0xff, G: 0x80, B: 0x40, A: 0xff})
+	canvas.Clear()
+	for i, b := range canvas.Pix {
+		if b != 0 {
+			t.Fatalf("byte %d = %d after Clear, want 0", i, b)
+		}
+	}
+}
+
+func TestClearRectZeroesOnlyTheClampedRectangle(t *testing.T) {
+	canvas := &Canvas{Pix: make([]byte, 6*5*4), W: 6, H: 5, Stride: 6 * 4}
+	canvas.Fill(color.RGBA{R: 0x11, G: 0x22, B: 0x33, A: 0xff})
+	canvas.ClearRect(1, 1, 2, 2)
+	alphaAt := func(x, y int32) byte { return canvas.Pix[y*canvas.Stride+x*4+3] }
+	for y := int32(0); y < 5; y++ {
+		for x := int32(0); x < 6; x++ {
+			inside := x >= 1 && x < 3 && y >= 1 && y < 3
+			got := alphaAt(x, y)
+			if inside && got != 0 {
+				t.Errorf("inside (%d,%d) alpha = %d, want 0", x, y, got)
+			}
+			if !inside && got != 0xff {
+				t.Errorf("outside (%d,%d) alpha = %d, want 255", x, y, got)
+			}
+		}
+	}
+}
+
+func TestClearRectClipsToCanvasAndClip(t *testing.T) {
+	canvas := &Canvas{Pix: make([]byte, 8*8*4), W: 8, H: 8, Stride: 8 * 4}
+	canvas.Fill(color.RGBA{A: 0xff})
+	// Negative origin and oversized extent clip to the canvas without panicking.
+	canvas.ClearRect(-4, -4, 6, 5)
+	alphaAt := func(x, y int32) byte { return canvas.Pix[y*canvas.Stride+x*4+3] }
+	for y := int32(0); y < 8; y++ {
+		for x := int32(0); x < 8; x++ {
+			inside := x < 2 && y < 1
+			want := byte(0xff)
+			if inside {
+				want = 0
+			}
+			if got := alphaAt(x, y); got != want {
+				t.Fatalf("clipped (%d,%d) alpha = %d, want %d", x, y, got, want)
+			}
+		}
+	}
+	canvas.Fill(color.RGBA{A: 0xff})
+	canvas.SetClip(2, 2, 3, 3)
+	canvas.ClearRect(0, 0, 8, 8)
+	for y := int32(0); y < 8; y++ {
+		for x := int32(0); x < 8; x++ {
+			inside := x >= 2 && x < 5 && y >= 2 && y < 5
+			want := byte(0xff)
+			if inside {
+				want = 0
+			}
+			if got := alphaAt(x, y); got != want {
+				t.Fatalf("SetClip (%d,%d) alpha = %d, want %d", x, y, got, want)
+			}
+		}
+	}
+	// Degenerate and off-canvas rectangles are no-ops.
+	canvas.ClearClip()
+	canvas.Fill(color.RGBA{A: 0xff})
+	canvas.ClearRect(0, 0, 0, 4)
+	canvas.ClearRect(2, 2, -1, -1)
+	canvas.ClearRect(100, 100, 4, 4)
+	if got := alphaAt(0, 0); got != 0xff {
+		t.Fatalf("degenerate clear changed pixel alpha = %d, want 255", got)
+	}
+}
+
+func TestClearRectRespectsStride(t *testing.T) {
+	// A padded stride keeps rows separate: clearing the first row must not
+	// touch the padding or the next row.
+	canvas := &Canvas{Pix: make([]byte, 3*12), W: 3, H: 2, Stride: 12}
+	canvas.Fill(color.RGBA{A: 0xff})
+	canvas.ClearRect(0, 0, 3, 1)
+	for x := int32(0); x < 3; x++ {
+		off := int(x) * 4
+		if canvas.Pix[off+3] != 0 {
+			t.Fatalf("row 0 col %d alpha = %d, want 0", x, canvas.Pix[off+3])
+		}
+		if canvas.Pix[int(canvas.Stride)+off+3] != 0xff {
+			t.Fatalf("row 1 col %d alpha = %d, want 255", x, canvas.Pix[int(canvas.Stride)+off+3])
+		}
+	}
+}
+
 func TestFillAndStrokeRoundRectSinglePassOuterCoverage(t *testing.T) {
 	canvas := &Canvas{Pix: make([]byte, 80*48*4), W: 80, H: 48, Stride: 80 * 4}
 	fill := color.RGBA{R: 0x16, G: 0x18, B: 0x1d, A: 0xff}

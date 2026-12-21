@@ -44,7 +44,6 @@
         <details class="config-nav">
           <summary>Configuration</summary>
           <a href="configuration.html"><span>Settings</span></a>
-          <a href="builder.html"><span>Layout builder</span></a>
           <a href="configuration.html#layout-editor"><span>Arrange modules</span></a>
           <a href="configuration.html#gestures"><span>Mouse shortcuts</span></a>
           <a href="configuration.html#live-reload"><span>Reload and reset</span></a>
@@ -73,7 +72,7 @@
 
     <div class="note">
       <span class="note-label">Read this first</span>
-      <p>If you want to rearrange existing modules, use the layout editor or <code>layout.json</code>; you do not need to touch Go. If you want a new data source, visual state or card, the path below is the supported one. The scoped guide in <code>agents/skills/adding-modules/SKILL.md</code> is the canonical checklist; this page explains it in context.</p>
+      <p>If you want to rearrange existing modules, use the layout editor or edit <code>config.toml</code>; you do not need to touch Go. If you want a new data source, visual state or card, the path below is the supported one. The scoped guide in <code>agents/skills/adding-modules/SKILL.md</code> is the canonical checklist; this page explains it in context.</p>
     </div>
 
     <h2 id="why">Why there is no plugin API</h2>
@@ -129,7 +128,7 @@ func DrawWeather(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft i
       <li><code>defaultSection(id)</code>: <code>left</code>, <code>center</code> or <code>right</code> when a file has no valid section.</li>
     </ul>
 
-    <p><code>normalizeModules</code> then migrates every existing <code>layout.json</code> automatically: a missing known ID is appended enabled at the end of its default section, unknown IDs are dropped, the first duplicate wins, and every section is renumbered stably. Existing user ordering is preserved. If the module toggles between icon and text, add its ID to <code>TextModuleIDs</code> in canonical bar order as well.</p>
+    <p><code>normalizeModules</code> then migrates every existing <code>config.toml</code> automatically: legacy <code>nix</code> becomes <code>updates</code>, unknown IDs are dropped, the first duplicate wins, and each section is renumbered stably. Existing user ordering is preserved. An ID omitted from the enabled <code>modules.left</code>, <code>modules.center</code> and <code>modules.right</code> arrays is disabled in its default section; a hidden module in another section is remembered as <code>section:id</code> in <code>modules.hidden</code>. Legacy <code>layout.json</code> files are imported through the same normalization when <code>config.toml</code> does not exist yet. If the module toggles between icon and text, add its ID to <code>TextModuleIDs</code> in canonical bar order as well.</p>
 
     <div class="code">
       <div class="code-head"><span>go · settings additions</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
@@ -147,7 +146,7 @@ var TextModuleIDs = [...]string{
 }</code></pre>
     </div>
 
-    <p>Do not add a new config file or an unnecessary <code>settings.*</code> key. If a value can be derived from the backend, derive it. If it must persist, add it to the one settings object and update <code>SaveViewState</code> or a focused save function.</p>
+    <p>Do not add a new config file or an unnecessary table/key. If a value can be derived from the backend, derive it. If it must persist, add it to the one <code>config.toml</code> schema under <code>internal/settings</code> and update <code>SaveViewState</code> or a focused save function.</p>
 
     <h2 id="bar">3. Wire the bar</h2>
     <p>In <code>internal/bar/bar.go</code>, add the enum constant to <code>ModuleID</code> and the matching string to <code>moduleIDs</code>, in exactly the same order as <code>settings.ModuleIDs</code> and before <code>NumModules</code>. Add the backend client or getter closure to <code>bar.Clients</code> and <code>Bar</code>.</p>
@@ -210,7 +209,7 @@ var cardCommands = []cardCommand{
           <tr><td>Skip unchanged repaints</td><td>Compare the display state before calling <code>invalidateAll()</code>. An idle tick that changes nothing must produce zero Wayland commits.</td></tr>
           <tr><td>Fail quietly</td><td>Hide the module or draw a placeholder (<code>--</code>, <code>?</code>) and log once with <code>sync.Once</code> or <code>sync.Map</code>. Never crash the bar for a missing daemon.</td></tr>
           <tr><td>Bound subprocesses</td><td>Always use <code>exec.CommandContext</code> with a timeout or deadline. Validate external URLs; pass absolute paths to image tools; cap concurrency and cache sizes.</td></tr>
-          <tr><td>No new config format</td><td>Persist only in <code>layout.json</code> through <code>internal/settings</code>. Machine-specific overrides belong in CLI flags.</td></tr>
+          <tr><td>No new config format</td><td>Persist only in <code>config.toml</code> through <code>internal/settings</code>. Machine-specific overrides belong in CLI flags.</td></tr>
         </tbody>
       </table>
     </div>
@@ -221,7 +220,7 @@ var cardCommands = []cardCommand{
       <li>Update <code>internal/settings/settings_test.go</code> and <code>internal/bar/layout_test.go</code> whenever <code>ModuleIDs</code> or <code>TextModuleIDs</code> changes.</li>
       <li>Unit-test the renderer on an in-memory <code>[]byte</code> buffer. Assert the returned ink bounds and the hidden <code>(0, 0)</code> case at scale 1 and 2.</li>
       <li>For D-Bus backends, start a private <code>dbus-daemon</code> and set <code>DBUS_SESSION_BUS_ADDRESS</code>. Never touch the real session or system bus.</li>
-      <li>For CLI backends, write an executable fake into <code>t.TempDir()</code>, prepend it to <code>PATH</code>, and feed golden JSON. Never run the real <code>gh</code> or the owner's recording script.</li>
+      <li>For CLI backends, write an executable fake into <code>t.TempDir()</code>, prepend it to <code>PATH</code>, and feed golden JSON. Never run the real <code>gh</code> or stop a live recorder process.</li>
       <li>Use <code>testutil.ShortTempDir(t)</code> for Unix sockets; <code>sun_path</code> is capped at 108 bytes.</li>
       <li>Run under <code>-race</code>, stop every goroutine and timer in <code>t.Cleanup</code>, and run <code>scripts/measure-idle.sh</code> if the change adds rendering, ticks, buffers, surfaces or background work.</li>
     </ul>

@@ -162,8 +162,8 @@ func TestMarkedSliderDrawsFillThumbAndDimsDisallowedMark(t *testing.T) {
 	trackY := frameTop + 56 - 9 - 11 - theme.MenuSliderTrackHeight
 	trackMid := trackY + theme.MenuSliderTrackHeight/2
 
-	if got := redAt(canvas, trackX+4, trackMid); got != theme.MenuForeground.R {
-		t.Fatalf("filled track red = %#x, want Foreground", got)
+	if got := redAt(canvas, trackX+4, trackMid); got != theme.AccentForeground.R {
+		t.Fatalf("filled track red = %#x, want AccentForeground", got)
 	}
 	if got := redAt(canvas, trackX+width-4, trackMid); got != theme.MenuSelectedBackground.R {
 		t.Fatalf("unfilled track red = %#x, want the track background", got)
@@ -174,8 +174,8 @@ func TestMarkedSliderDrawsFillThumbAndDimsDisallowedMark(t *testing.T) {
 	if got := redAt(canvas, trackX+width, trackMid+1); got != theme.MenuSecondaryForeground.R {
 		t.Fatalf("allowed 100%% tick red = %#x, want secondary", got)
 	}
-	if got := redAt(canvas, markedSliderX(m, 80), trackMid); got != theme.MenuForeground.R {
-		t.Fatalf("thumb red = %#x, want Foreground", got)
+	if got := redAt(canvas, markedSliderX(m, 80), trackMid); got != theme.AccentForeground.R {
+		t.Fatalf("thumb red = %#x, want AccentForeground", got)
 	}
 }
 
@@ -254,4 +254,32 @@ func TestMarkedSliderPublishedFrameStaysImmutableDuringDrag(t *testing.T) {
 	}
 	m.handleLevelCancel(0)
 	<-done
+}
+
+// TestMarkedSliderDisabledStaysNeutral keeps the charge-limit marked slider in
+// muted neutral colors when disabled instead of applying the sage accent.
+func TestMarkedSliderDisabledStaysNeutral(t *testing.T) {
+	item := markedSliderItem()
+	item.Disabled = true
+	m := markedSliderTestMenu(t, item)
+	canvas := drawSlideTest(m, 260, 200)
+
+	card := m.cardRectLocked()
+	frameTop := card.y + m.contentTopLocked()
+	left, width := markedSliderTrackX(card.w, m.boxInsetValue(), 1)
+	trackX := card.x + left
+	trackY := frameTop + 56 - 9 - 11 - theme.MenuSliderTrackHeight
+	trackMid := trackY + theme.MenuSliderTrackHeight/2
+	if got := redAt(canvas, trackX+4, trackMid); got != theme.MenuSecondaryForeground.R {
+		t.Fatalf("disabled fill red = %#x, want muted secondary %#x", got, theme.MenuSecondaryForeground.R)
+	}
+	if got := redAt(canvas, trackX+width-4, trackMid); got != theme.MenuSelectedBackground.R {
+		t.Fatalf("disabled unfilled track red = %#x, want track background %#x", got, theme.MenuSelectedBackground.R)
+	}
+	if got := redAt(canvas, markedSliderX(m, 80), trackMid); got != theme.MenuDimForeground.R {
+		t.Fatalf("disabled thumb red = %#x, want dim neutral %#x", got, theme.MenuDimForeground.R)
+	}
+	if canvasHasColour(canvas, theme.AccentForeground) {
+		t.Fatal("disabled marked slider painted the sage accent")
+	}
 }

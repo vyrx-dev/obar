@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libfreetype-dev \
+            libfontconfig1-dev \
+            libxkbcommon-dev \
+            pkg-config \
+            dbus \
+            fontconfig \
+            fonts-inter \
+            xz-utils
+
+      - name: Cache CaskaydiaCove Nerd Font
+        id: nerd-font-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/fonts/CascadiaCode
+          key: nerd-fonts-caskaydia-cove-v3.5.1
+
+      - name: Install CaskaydiaCove Nerd Font
+        run: |
+          if [ "${{ steps.nerd-font-cache.outputs.cache-hit }}" != "true" ]; then
+            mkdir -p ~/.local/share/fonts/CascadiaCode
+            curl -fsSL https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/CascadiaCode.tar.xz \
+              | tar -xJf - -C ~/.local/share/fonts/CascadiaCode
+          fi
+          fc-cache -f ~/.local/share/fonts/CascadiaCode
+          fc-match "Inter:weight=regular"
+          fc-match "CaskaydiaCove Nerd Font:weight=semibold"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Check formatting
+        run: |
+          unformatted="$(gofmt -l cmd internal)"
+          if [ -n "$unformatted" ]; then
+            echo "The following files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Build
+        run: go build ./...
+
+      - name: Test
+        run: go test -race -count=1 ./...
+
+      - name: Lint
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.16
+
+  website:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate website
+        run: |
+          python3 website/tools/check.py
+          node --check website/assets/site.js

@@ -274,7 +274,7 @@ type Item struct {
 	// name shares one left edge.
 	LeadingDot     color.RGBA
 	LeadingDotSlot bool
-	// ActiveMark draws a single neutral check mark immediately after the row's
+	// ActiveMark draws a single sage check mark immediately after the row's
 	// measured, ellipsized label. The label column reserves the gap and mark
 	// first, so a long name never collides with it or the right-hand actions.
 	ActiveMark bool
@@ -2658,8 +2658,8 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			trackColour := theme.MenuDivider
 			knobColour := theme.MenuSecondaryForeground
 			if header.SwitchOn {
-				trackColour = theme.MenuSelectedBackground
-				knobColour = theme.MenuForeground
+				trackColour = theme.AccentForeground
+				knobColour = theme.AccentOnStrong
 			}
 			canvas.FillCapsule(switchX, switchY, switchWidth, switchHeight, withContent(trackColour))
 			knobDiameter := theme.MenuSwitchKnobSize * scale
@@ -3032,7 +3032,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			}
 			quietGap = 6 * scale
 		}
-		// A neutral active mark reserves its measured glyph advance plus the
+		// A sage active mark reserves its measured glyph advance plus the
 		// themed gap before the label is fitted, so a long name ellipsizes
 		// instead of running under the mark or the trailing actions.
 		markReserve := int32(0)
@@ -3082,7 +3082,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		if item.ActiveMark {
 			markX := textEnd + theme.MenuActiveMarkGap*scale
 			drawActiveMark(canvas, m.faces, markX, labelBaseline, scale,
-				withContent(theme.MenuForeground))
+				withContent(theme.AccentForeground))
 			textEnd += markReserve
 		}
 		secondaryColour := theme.MenuSecondaryForeground
@@ -3396,8 +3396,8 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 }
 
 // drawSlider paints a compact level row: mute glyph in the icon column, a 6 px
-// track and the trailing value. The fill is the primary text colour so the
-// level reads at a glance without a knob or a gradient.
+// track and the trailing value. The fill is the sage accent when interactive
+// and stays muted neutral when disabled, with no knob or gradient.
 // rowPositionLocked maps a surface-local y to a row index and its top edge,
 // including the pinned prefix and the scroll offset.
 func (m *Menu) rowPositionLocked(y int32) (int32, int32, bool) {
@@ -3754,10 +3754,10 @@ func (m *Menu) drawSegmentContent(canvas *render.Canvas, segment Segment, left, 
 
 // drawSegments paints one framed horizontal control: a frosted bar inset like
 // the battery hero box, equal-width cells, one hairline between neighbours, and
-// a lifted active treatment: a translucent neutral wash, a crisp 2 px bottom
-// accent, and the brightest foreground so the selection reads over any blurred
-// wallpaper. Hover and press are foreground-only. A Danger cell keeps the
-// neutral background and only tints its text.
+// a lifted active treatment: a translucent sage-tinted wash with the brightest
+// foreground so the selection reads over any blurred wallpaper. Hover and press
+// are foreground-only. A Danger cell keeps the neutral background and only
+// tints its text.
 func (m *Menu) drawSegments(canvas *render.Canvas, item Item, card rect, top, rowHeight, index, scale int32,
 	state *drawState, withContent func(color.RGBA) color.RGBA) {
 	count := len(item.Segments)
@@ -3833,23 +3833,12 @@ func (m *Menu) drawSegments(canvas *render.Canvas, item Item, card rect, top, ro
 			}
 			canvas.FillRoundRectSegment(innerX, innerY, innerW, innerH, tl, tr, br, bl,
 				left, innerY, cellWidth, innerH, withContent(fill))
-			if segment.Active {
-				accentH := theme.MenuSegmentActiveAccentHeight * scale
-				if accentH > innerH {
-					accentH = innerH
-				}
-				if accentH > 0 {
-					canvas.FillRoundRectSegment(innerX, innerY, innerW, innerH, tl, tr, br, bl,
-						left, innerY+innerH-accentH, cellWidth, accentH,
-						withContent(theme.MenuSegmentActiveAccent))
-				}
-			}
 		}
 		m.drawSegmentContent(canvas, segment, left, right, top, rowHeight, scale, colour, withContent)
 	}
 	// Dividers paint after the fills so neighbouring cells always share one
-	// crisp hairline; the active cell's accent is clipped to its own span and
-	// only loses the 1 px column the divider owns.
+	// crisp 1 px hairline; the active cell's fill is clipped to its own span
+	// and only loses the divider column it owns.
 	for i := 1; i < count; i++ {
 		x, _ := segmentCellSpan(innerX, innerW, i, count)
 		canvas.FillRect(x, innerY, border, innerH, withContent(theme.MenuDivider))
@@ -4120,14 +4109,14 @@ func (m *Menu) drawSplit(canvas *render.Canvas, item Item, card rect, top, index
 		canvas.FillRoundRectCorners(trackX, levelY, trackW, trackHeight,
 			trackRadius, trackRadius, trackRadius, trackRadius,
 			withContent(theme.MenuSelectedBackground))
-		if level > 0 && !column.LevelDisabled {
+		if level > 0 && !column.LevelDisabled && !column.Disabled {
 			fill := int32(math.Round(float64(trackW) * float64(level) / 100))
 			if fill < scale {
 				fill = scale
 			}
 			canvas.FillRoundRectCorners(trackX, levelY, fill, trackHeight,
 				trackRadius, trackRadius, trackRadius, trackRadius,
-				withContent(theme.MenuForeground))
+				withContent(theme.AccentForeground))
 		}
 		if column.Percent != "" {
 			canvas.DrawStringBold(m.faces, x+columnW-percentW, levelBase, column.Percent,
@@ -4178,12 +4167,16 @@ func (m *Menu) drawSlider(canvas *render.Canvas, item Item, card rect, top, rowH
 	canvas.FillRoundRectCorners(card.x+trackX*scale, trackY, trackWidth*scale, trackHeight,
 		radius, radius, radius, radius, withContent(trackColour))
 	if level > 0 {
+		fillColour := theme.AccentForeground
+		if item.Disabled {
+			fillColour = theme.MenuSecondaryForeground
+		}
 		fillWidth := int32(math.Round(float64(trackWidth*scale) * float64(level) / 100))
 		if fillWidth < scale {
 			fillWidth = scale
 		}
 		canvas.FillRoundRectCorners(card.x+trackX*scale, trackY, fillWidth, trackHeight,
-			radius, radius, radius, radius, withContent(theme.MenuForeground))
+			radius, radius, radius, radius, withContent(fillColour))
 	}
 	if item.Trailing != "" {
 		width := int32(m.faces.MeasureStringBold(item.Trailing))
@@ -4241,8 +4234,8 @@ func (m *Menu) drawMarkedSlider(canvas *render.Canvas, item Item, card rect, top
 	canvas.FillRoundRect(trackX, trackY, trackWidth, trackHeight,
 		trackRadius, withContent(theme.MenuSelectedBackground))
 
-	fillColour := theme.MenuForeground
-	thumbColour := theme.MenuForeground
+	fillColour := theme.AccentForeground
+	thumbColour := theme.AccentForeground
 	valueColour := theme.MenuForeground
 	if item.Disabled {
 		fillColour = theme.MenuSecondaryForeground
@@ -5117,7 +5110,7 @@ func (m *Menu) drawInput(canvas *render.Canvas, item Item, card rect, top, rowHe
 	}
 }
 
-// activeMarkGlyph is the single neutral check mark shared by connected,
+// activeMarkGlyph is the single sage check mark shared by connected,
 // selected and default rows. The loaded label/fallback face is preferred;
 // activeMarkWidth and drawActiveMark fall back to a small vector mark when no
 // loaded face has the glyph.

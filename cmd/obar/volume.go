@@ -470,7 +470,7 @@ func volumePickerRows(devices []audio.Device, faces *render.FaceSet, empty, sect
 	if len(devices) == 0 {
 		items = append(items, menu.Item{ID: "picker:empty", Label: empty, Height: 34, Disabled: true})
 	} else {
-		// The current default comes first and carries the shared neutral active
+		// The current default comes first and carries the shared sage active
 		// check mark, like the connected Wi-Fi and Bluetooth rows.
 		for _, device := range devices {
 			if device.Default {

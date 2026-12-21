@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"flag"
 	"fmt"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -307,8 +309,8 @@ func TestCommandGateAllowsOneInFlight(t *testing.T) {
 
 func TestCommandConflict(t *testing.T) {
 	for _, tc := range []struct {
-		menu, bar, wall, notify, wiki, support, osd bool
-		want                                        string
+		menu, bar, wall, notify, wiki, support, osd, switchCmd bool
+		want                                                   string
 	}{
 		{menu: true},
 		{menu: true, bar: true, want: "cannot combine --menu and --bar"},
@@ -332,9 +334,12 @@ func TestCommandConflict(t *testing.T) {
 		{wiki: true, wall: true, want: "cannot combine --wiki and --wall"},
 		{wiki: true, osd: true, want: "cannot combine --wiki and --osd"},
 		{support: true, osd: true, want: "cannot combine --support and --osd"},
+		{switchCmd: true},
+		{switchCmd: true, menu: true, want: "cannot combine --switch and --menu"},
+		{wiki: true, switchCmd: true, want: "cannot combine --wiki and --switch"},
 	} {
-		if got := commandConflict(tc.menu, tc.bar, tc.wall, tc.notify, tc.wiki, tc.support, tc.osd); got != tc.want {
-			t.Errorf("commandConflict(%v,%v,%v,%v,%v,%v,%v) = %q, want %q", tc.menu, tc.bar, tc.wall, tc.notify, tc.wiki, tc.support, tc.osd, got, tc.want)
+		if got := commandConflict(tc.menu, tc.bar, tc.wall, tc.notify, tc.wiki, tc.support, tc.osd, tc.switchCmd); got != tc.want {
+			t.Errorf("commandConflict(%v,%v,%v,%v,%v,%v,%v,%v) = %q, want %q", tc.menu, tc.bar, tc.wall, tc.notify, tc.wiki, tc.support, tc.osd, tc.switchCmd, got, tc.want)
 		}
 	}
 }
@@ -520,16 +525,90 @@ func TestRecordingCommand(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(home, "Scripts"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"Scripts/screenrecord", "custom recorder"} {
-		if err := os.WriteFile(filepath.Join(home, name), []byte("#!/bin/sh\nprintf '%s' \"${0##*/}\" >> \"$HOME/log\"\n"), 0755); err != nil {
-			t.Fatal(err)
-		}
+	legacyScript := filepath.Join(home, "Scripts", "screenrecord")
+	if err := os.WriteFile(legacyScript, []byte("#!/bin/sh\nprintf 'screenrecord' >> \"$HOME/log\"\n"), 0755); err != nil {
+		t.Fatal(err)
 	}
-	for _, command := range []string{"", filepath.Join(home, "custom recorder"), `printf ' with args' >> "$HOME/log"`} {
+	direct := filepath.Join(home, "custom recorder")
+	if err := os.WriteFile(direct, []byte("#!/bin/sh\nprintf '%s' \"${0##*/}\" >> \"$HOME/log\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	originalActive := recordingActive
+	t.Cleanup(func() { recordingActive = originalActive })
+
+	// Inactive live probe must skip OBAR_RECORD_CMD so a toggle script never
+	// accidentally starts recording after the recorder already exited.
+	recordingActive = func() (bool, error) { return false, nil }
+	t.Setenv("OBAR_RECORD_CMD", direct)
+	stopOrRunRecording()
+	if _, err := os.Stat(filepath.Join(home, "log")); !os.IsNotExist(err) {
+		t.Fatalf("inactive live probe ran OBAR_RECORD_CMD: %v", err)
+	}
+
+	recordingActive = func() (bool, error) { return true, nil }
+	for _, command := range []string{direct, `printf ' with args' >> "$HOME/log"`} {
 		t.Setenv("OBAR_RECORD_CMD", command)
-		runRecordingScript()
+		stopOrRunRecording()
 	}
-	if got, err := os.ReadFile(filepath.Join(home, "log")); err != nil || string(got) != "screenrecordcustom recorder with args" {
+	if got, err := os.ReadFile(filepath.Join(home, "log")); err != nil || string(got) != "custom recorder with args" {
 		t.Fatalf("recorder log = %q, err = %v", got, err)
 	}
+
+	originalStop := recordingStop
+	t.Cleanup(func() { recordingStop = originalStop })
+	stopCalls := 0
+	var stopTimeout time.Duration
+	recordingStop = func(ctx context.Context) error {
+		stopCalls++
+		if deadline, ok := ctx.Deadline(); ok {
+			stopTimeout = time.Until(deadline)
+		}
+		return nil
+	}
+	t.Setenv("OBAR_RECORD_CMD", "")
+	stopOrRunRecording()
+	if stopCalls != 1 {
+		t.Fatalf("native stop calls = %d, want 1", stopCalls)
+	}
+	if stopTimeout <= 0 || stopTimeout > 10*time.Second+time.Second {
+		t.Fatalf("native stop timeout = %v, want about 10s", stopTimeout)
+	}
+	if got, err := os.ReadFile(filepath.Join(home, "log")); err != nil || string(got) != "custom recorder with args" {
+		t.Fatalf("empty OBAR_RECORD_CMD changed recorder log to %q, err = %v", got, err)
+	}
+}
+
+func TestRecordingStopInFlightPreventsOverlap(t *testing.T) {
+	originalStop := recordingStop
+	originalActive := recordingActive
+	t.Cleanup(func() {
+		recordingStop = originalStop
+		recordingActive = originalActive
+	})
+	recordingActive = func() (bool, error) { return true, nil }
+	t.Setenv("OBAR_RECORD_CMD", "")
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	recordingStop = func(context.Context) error {
+		calls.Add(1)
+		close(started)
+		<-release
+		return nil
+	}
+
+	done := make(chan struct{})
+	go func() {
+		stopOrRunRecording()
+		close(done)
+	}()
+	<-started
+	stopOrRunRecording()
+	if got := calls.Load(); got != 1 {
+		t.Errorf("native stop calls while one is in flight = %d, want 1", got)
+	}
+	close(release)
+	<-done
 }

@@ -44,7 +44,6 @@
         <details class="config-nav">
           <summary>Configuration</summary>
           <a href="configuration.html"><span>Settings</span></a>
-          <a href="builder.html"><span>Layout builder</span></a>
           <a href="configuration.html#layout-editor"><span>Arrange modules</span></a>
           <a href="configuration.html#gestures"><span>Mouse shortcuts</span></a>
           <a href="configuration.html#live-reload"><span>Reload and reset</span></a>
@@ -68,7 +67,7 @@
   <main class="content" id="main">
     <header class="page-head">
       <h1>Troubleshooting</h1>
-      <p class="lead">Find the symptom below. If a module is missing, first check that it’s enabled in the <a href="configuration.html#layout-editor">layout editor</a>.</p>
+      <p class="lead">Find the symptom below. If a module is missing, first check that it’s enabled in the <a href="configuration.html#layout-editor">layout editor</a> or listed in <code>modules.left</code>, <code>modules.center</code> or <code>modules.right</code> in <code>config.toml</code>.</p>
     </header>
 
     <div class="note">
@@ -198,18 +197,22 @@ niri msg layers</code></pre>
 
     <p>If an item is intentionally passive, it is hidden by default. Restart OBAR with <code>-tray-show-passive</code> to show those items. If two watchers fight over the name, stop the other one; OBAR does not try to take a name that is already owned. A tray item that supplies only an SVG is rasterised in-process, so missing <code>rsvg-convert</code> is not the cause; a missing image still draws a dim placeholder rather than disappearing.</p>
 
-    <h2 id="reset">Reset the layout</h2>
-    <p>Delete the config file and restart the bar. At startup OBAR creates a fresh file with <code>"version": 1</code>, the default fifteen module rows and all twelve settings explicit. A running bar keeps its previous live state when the file is deleted until it restarts.</p>
+    <h2 id="reset">Reset the configuration</h2>
+    <p>Delete the config file and restart the bar. At startup OBAR creates a fresh commented <code>config.toml</code> with the default module columns and all supported settings. A running bar keeps its previous live state when the file is deleted until it restarts.</p>
 
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">rm "${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json"
+      <pre><code class="language-bash">cfg="${XDG_CONFIG_HOME:-$HOME/.config}/obar"
+rm "$cfg/config.toml"
 pkill -x obar
 obar &amp;</code></pre>
     </div>
 
-    <p>To reset without restarting, save <code>{}</code> to <code>layout.json</code>: external edits reload automatically and defaults apply to the live bar. To keep your settings but reset only the module array, remove the <code>modules</code> key; the default rows return on reload or restart. The next OBAR save fills all absent defaults back into the file. Back up the file first if you have hand-written keys you care about.</p>
-    <p>If an external edit does not apply, check the JSON and the log line starting <code>obar: settings reload:</code>. Malformed JSON or an invalid known setting is rejected and the previous live state is kept until the file is corrected; there is no <code>--reload</code> command. A <code>-position</code> flag also keeps overriding <code>barPosition</code> on screen for that session.</p>
+    <aside class="note"><strong>Legacy layout.json still exists?</strong> If <code>$cfg/layout.json</code> is present, removing only <code>config.toml</code> makes OBAR re-import that legacy file into the new <code>config.toml</code> on the next start (the legacy file is kept intact). For factory defaults, remove or move both files: <code>rm "$cfg/config.toml" "$cfg/layout.json"</code>.</aside>
+
+    <p>To reset without restarting, save an empty <code>config.toml</code> or remove specific tables or keys: external edits reload automatically and defaults apply to the live bar. The next OBAR save fills all absent defaults back into the file. Back up the file first if you want to keep your changes.</p>
+    <p>If an external edit does not apply, check the TOML and the log line starting <code>obar: settings reload:</code>. Malformed TOML or an invalid known setting such as <code>border_radius = 20</code> is rejected and the previous live state is kept until the file is corrected; there is no <code>--reload</code> command. A <code>-position</code> flag also keeps overriding <code>bar.position</code> on screen for that session.</p>
+    <p>The companion pill has its own file: delete <code>${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml</code> and restart <code>opill</code> to restore its defaults. <code>opill</code> does not hot-reload config edits in <code>v0.1.0</code>.</p>
 
     <h2 id="diagnostics">Collecting a useful report</h2>
     <p>If none of the above fits, these outputs make a bug report actionable without exposing notification contents or tokens:</p>
@@ -253,7 +256,7 @@ fc-match "CaskaydiaCove Nerd Font"</code></pre>
       <a href="#github">GitHub empty</a>
       <a href="#ai">AI module hidden</a>
       <a href="#tray">Tray icons</a>
-      <a href="#reset">Reset the layout</a>
+      <a href="#reset">Reset the configuration</a>
       <a href="#diagnostics">Collect a report</a>
     </nav>
   </aside>

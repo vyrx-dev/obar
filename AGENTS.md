@@ -2,7 +2,7 @@
 
 OBAR is a lightweight, native Go Wayland status bar (`wl_shm` ARGB8888 + FreeType + `zwlr_layer_shell_v1`). It has zero GTK, Qt, QML, EGL, or web runtime dependencies.
 
-Read [PROGRESS.md](PROGRESS.md) for current status and invariants, [TODO.md](TODO.md) for active roadmap work, and [check-later.md](check-later.md) for deferred release, packaging, and ops items.
+Read [PROGRESS.md](PROGRESS.md) for current status and invariants, [TODO.md](TODO.md) for active `obar` roadmap work, [OPILL_TODO.md](OPILL_TODO.md) for the `opill` companion roadmap and current limitations, and [check-later.md](check-later.md) for deferred release, packaging, and ops items.
 
 ## Priorities
 
@@ -14,7 +14,11 @@ Read [PROGRESS.md](PROGRESS.md) for current status and invariants, [TODO.md](TOD
 
 | Path | Responsibility |
 |---|---|
-| `cmd/obar/` | Entry point, CLI flags, IPC server (`--menu`, `--bar`, `--notify`, `--wall`), event loop, module & card wiring |
+| `cmd/obar/` | Entry point, CLI flags, IPC server (`--menu`, `--bar`, `--notify`, `--wall`, `--osd`, `--switch`), event loop, module & card wiring |
+| `cmd/opill/` | Floating pill / dynamic island companion entry point, flags, and `--switch` handling |
+| `internal/island/` | `opill` island state, rendering, pill config loader (`opill/config.toml`), gestures, and shell transitions |
+| `internal/ipc/` | Shared Unix socket client/server transport with line bounds and one-shot command delivery |
+| `internal/shellswitch/` | Advisory display locks and graceful `obar` ↔ `opill` switching |
 | `internal/wl/` | Wayland client, `wl_shm` buffers, `LayerSurface`, seat/pointer/keyboard routing, `RoundedBlurRects` (`ext_background_effect_v1`) |
 | `internal/wl/proto/` | Committed generated bindings: `layershell` (`zwlr_layer_shell_v1`) and `backgroundeffect` (`ext_background_effect_v1`) |
 | `internal/render/` | ARGB8888 software canvas, FreeType + fontconfig text, supersampled rounded rects/strokes, easing, `Ellipsize` |
@@ -24,11 +28,11 @@ Read [PROGRESS.md](PROGRESS.md) for current status and invariants, [TODO.md](TOD
 | `internal/menu/` | Reusable popup surface, row-list cards, calendar grid, timer card, 3-column layout editor, wallpaper carousel |
 | `internal/osd/` | Lazy `obar-osd` overlay capsule (`240×54`, source icon, `130×6` track at `44 px`, percentage readout, muted gray `OSDForegroundMuted`, red `OSDAmplifiedForeground` above `100%` when unmuted) for brightness and volume, burst coalescing, auto-hide timer |
 | `internal/notify/` | Built-in `org.freedesktop.Notifications` daemon, bounded toast model, lazy per-output `obar-notify` strips |
-| `internal/settings/` | Atomic, size-bounded reader/writer for `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` |
+| `internal/settings/` | Atomic, size-bounded reader/writer for `${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml` with comment-preserving TOML patching, live reload watch, and backward-compatible import from legacy `layout.json` |
 | `internal/niri/` | Niri `$NIRI_SOCKET` workspace event stream and one-shot `FocusWorkspace` |
 | `internal/clock/` | Minute-boundary timer and `systemd-logind` `PrepareForSleep` resume watch |
 | `internal/timer/` | Pure-Go countdown & 25/5 Pomodoro controller (`CLOCK_BOOTTIME` suspend-aware deadlines, zero idle timers) |
-| `internal/system/` | Shared 2 s tick for `/proc/stat` CPU (aggregate + per-core), hwmon temp, memory + swap, 30 s disk + custom `diskPaths`, and `/proc` recording scan |
+| `internal/system/` | Shared 2 s tick for `/proc/stat` CPU (aggregate + per-core), hwmon temp, memory + swap, 30 s disk + custom `disk.paths`, and `/proc` recording scan |
 | `internal/lastupdate/` | Universal distro update tracker (NixOS, Arch family, Ubuntu/Debian family, Fedora DNF4/DNF5, Void, openSUSE) with single inotify fd and 30 min day rollover |
 | `internal/nixupdate/` | NixOS `/etc/nixos/flake.lock` + running revision + generations backend used by `internal/lastupdate` |
 | `internal/network/` | NetworkManager D-Bus primary connection, Wi-Fi scan/connect/forget |
@@ -49,7 +53,7 @@ Read [PROGRESS.md](PROGRESS.md) for current status and invariants, [TODO.md](TOD
 
 ## Core Invariants
 
-- **No config DSL or theme file**: Only `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` exists (`modules` plus `settings.{barPosition,trayMode,surfaceOpacity,mediaCompact,mediaPlayer,wallpaperDir,textModules,notifyPosition,osdPosition,borderRadius,diskPaths,workspaceStyle,timerProgress}`). `wallpaperDir` defaults to `<XDG Pictures>/Wallpapers` (`~/Pictures/Wallpapers`) and scans only that configured directory (overridden by `-wallpaper-dir`). `timerProgress` defaults to true and is seeded on first save or on startup for an existing layout when absent; setting it to false hides the timer line without disabling alarms. Machine-specific overrides use CLI flags; visual tokens belong in `internal/theme/theme.go`.
+- **No config DSL or theme file**: `obar` reads `${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml` with sections `[bar]` (`position`, `surface_opacity`, `border_radius`, `workspace_style`, `tray_mode`), `[overlays]` (`notify_position`, `osd_position`), `[modules]` (`left`, `center`, `right`, `text`, optional `hidden`), `[media]` (`player`, `compact`), `[timer]` (`progress`), `[disk]` (`paths`), and `[wallpaper]` (`dir`). Legacy `layout.json` is automatically imported once into `config.toml` when `config.toml` is missing, with the legacy file kept intact. `opill` reads `${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml` (`[island]` `surface_opacity` / `exclusive_zone` / `output`, `[media]` `player`, `[wallpaper]` `dir`) and requires a restart to apply edits. `wallpaper.dir` defaults to `<XDG Pictures>/Wallpapers` (`~/Pictures/Wallpapers`) and scans only that configured directory (overridden by `-wallpaper-dir`). `timer.progress` defaults to true; setting it to false hides the timer line without disabling alarms. Machine-specific overrides use CLI flags; visual tokens belong in `internal/theme/theme.go`.
 - **Placement**: Only top and bottom are valid bar edges. Keep left, center and right as module sections. Resolve notifications and OSD independently through `theme.OverlayPlacement`. Auto follows the opposite edge on every move. A pinned overlay on the bar edge clears its height and margin.
 - **Backend demand**: Check `cmd/obar/lifecycle.go` before adding a backend. A hidden module may still have an open IPC card. Preserve shared services such as volume OSD when hiding their module.
 - **Theme is the single source of truth**: Never hardcode colors, radii, paddings, or durations in renderers or cards.
@@ -57,8 +61,8 @@ Read [PROGRESS.md](PROGRESS.md) for current status and invariants, [TODO.md](TOD
 - **Event-driven idle contract**: Use D-Bus signals, inotify, `poll(2)`, or compositor events. Never add per-module polling loops or idle timers. Closed cards, hidden OSDs, and empty notification strips must hold zero timers and zero buffers. Unchanged snapshots must skip repaints.
 - **Resilience**: A failing backend shows a placeholder (or hides cleanly) and logs once (`sync.Once`/`sync.Map`). Never crash the bar.
 - **Security & durability bounds**:
-  - IPC socket (`$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock`): 4096 B max line, max 16 concurrent handlers, read/write deadlines.
-  - `layout.json`: 1 MiB read/write cap, temp file + `fsync` + rename + parent-dir sync, serialized via `updateMu` and save sequencers.
+  - IPC sockets (`$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock` and `$XDG_RUNTIME_DIR/opill-$WAYLAND_DISPLAY.sock`): 4096 B max line, max 16 concurrent handlers, read/write deadlines.
+  - `config.toml` (`obar` and `opill`): 1 MiB read/write cap; `obar` saves via surgical comment-preserving TOML patch, temp file + `fsync` + rename + parent-dir sync, serialized via `updateMu` and save sequencers; legacy `layout.json` is read-only fallback/import input and is never removed.
   - Subprocesses: always pass `exec.CommandContext` with timeouts/deadlines (never poll via shell-out), validate external URLs (`https://github.com/...`), pass absolute paths to ImageMagick, and bound concurrent image decodes and caches (tray cache cap: 128).
 - **Licensing policy**: Root `LICENSE` is OBAR's own MIT (`Copyright (c) 2026 vyrx-dev`). Adapted third-party code gets its own verbatim `LICENSES/<project>-<license>.txt` indexed in `NOTICE`; never fold upstream notices into `LICENSE`. Never copy GPL-3.0 code — architectural reference only.
 

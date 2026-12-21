@@ -5,8 +5,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// recordingGlyph is U+F0EC2, the record symbol the owner's Waybar
-// custom/screenrecording-indicator prints while recording.
+// recordingGlyph is U+F0EC2, the record symbol shown while recording.
 const recordingGlyph = "\U000f0ec2"
 
 // DrawRecording draws the red dot to the left of the nix update module and

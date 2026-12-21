@@ -92,7 +92,7 @@ const (
 	// inner frosted-glass panels, the notification center's history cards, the
 	// floating notification popups and the OSD all keep sharp 0 px corners so
 	// they read as hard architectural planes under the bar. An explicit
-	// settings.borderRadius in layout.json overrides every menu radius through
+	// bar.border_radius in config.toml overrides every menu radius through
 	// the *Value getters below.
 	MenuCardRadius  int32 = 0
 	MenuPanelRadius int32 = 0
@@ -127,7 +127,7 @@ const (
 	MenuBorderWidth int32 = 1
 	// Two icon buttons in the current block sit 6 px apart.
 	MenuActionGap int32 = 6
-	// MenuActiveMarkGap separates a row's neutral active check mark from its
+	// MenuActiveMarkGap separates a row's sage active check mark from its
 	// ellipsized label.
 	MenuActiveMarkGap int32 = 6
 	// A card taller than this scrolls instead of filling the screen.
@@ -536,6 +536,14 @@ var (
 	WarningForeground = color.RGBA{R: 0xcc, G: 0xa8, B: 0x6e, A: 0xff}
 	ActiveGreen       = color.RGBA{R: 0x7d, G: 0xa6, B: 0x80, A: 0xff}
 
+	// Monochrome architectural silver accent for interactive controls: silver
+	// signals interaction and selection without clashing with arbitrary desktop
+	// wallpapers, while ActiveGreen, WarningForeground and DangerForeground stay
+	// strictly semantic (charging/connected, warning, danger/recording/boost).
+	AccentForeground = color.RGBA{R: 0xd4, G: 0xd4, B: 0xd4, A: 0xff}
+	AccentSurface    = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1a}
+	AccentOnStrong   = BarBackground
+
 	// The bar surface and every neutral token are pure neutral obsidian / graphite:
 	// R, G and B stay equal so no cool-blue cast leaks into the chrome. The
 	// workspace states below keep the same neutral family while preserving a
@@ -570,6 +578,7 @@ var (
 	NetworkDisconnectedForeground = DangerForeground
 	CPUCriticalForeground         = DangerForeground
 	RecordingForeground           = DangerForeground
+	RecordingDot                  = DangerForeground
 	NixUpdateForeground           = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
 	NixUpdateWarningForeground    = WarningForeground
 	NixUpdateCriticalForeground   = DangerForeground
@@ -595,10 +604,10 @@ var (
 	MenuPanelBackground    = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0b}
 	MenuDivider            = color.RGBA{R: 0x2a, G: 0x2a, B: 0x2a, A: 0xff}
 	MenuSelectedBackground = color.RGBA{R: 0x2b, G: 0x2b, B: 0x2b, A: 0xff}
-	// CalendarTodayFill is today's quiet frosted wash. It is a semantic token
-	// of its own: the calendar keeps this subtle block plus its 2 px neutral
-	// rail even though popup rows no longer fill on hover.
-	CalendarTodayFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x10}
+	// CalendarTodayFill is today's quiet sage-tinted cell wash. It is a
+	// semantic token of its own: the calendar keeps this subtle block with no
+	// bottom rail even though popup rows no longer fill on hover.
+	CalendarTodayFill = AccentSurface
 	// MenuMeterTrack is the recessed track behind a read-only meter. It stays
 	// the same dark graphite as a selected row so the fill, not the trough,
 	// carries the metric.
@@ -650,14 +659,10 @@ var (
 	// transparent.
 	MenuBoxFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0b}
 	// Segmented controls keep their selected cell readable over both the opaque
-	// card and a bright blurred wallpaper. They deliberately do not reuse the
-	// opaque row tokens: a neutral frosted-white lift plus a crisp 2 px bottom
-	// accent marks the active cell, matching the notification cards' frosted
-	// glass. Hover is foreground-only, never a fill. The accent is neutral too:
-	// green belongs to live operational status only, never to a selection.
-	MenuSegmentActiveFill               = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x16}
-	MenuSegmentActiveAccent             = MenuForeground
-	MenuSegmentActiveAccentHeight int32 = 2
+	// card and a bright blurred wallpaper. The active cell is a clean sage-tinted
+	// fill with no bottom rail, matching Calendar today, and the dividers remain
+	// crisp neutral hairlines. Hover is foreground-only, never a fill.
+	MenuSegmentActiveFill = AccentSurface
 	// StatusActiveGreen is the quiet sage-green dot on the active AI account.
 	StatusActiveGreen = ActiveGreen
 	MenuScrollThumb   = color.RGBA{R: 0x59, G: 0x59, B: 0x59, A: 0xff}
@@ -687,9 +692,10 @@ var (
 	// hole in the right chain.
 	TrayPlaceholderForeground = color.RGBA{R: 0x59, G: 0x59, B: 0x59, A: 0xff}
 
-	// Only the background follows surface opacity. Mute uses muted gray (0.4
-	// alpha) and takes precedence over the red danger tone for amplified audio
-	// above 100 %.
+	// Only the background follows surface opacity. The progress fill is sage
+	// accent in normal use while the icon and percentage stay neutral; mute
+	// uses muted gray (0.4 alpha) for both and takes precedence over the red
+	// danger tone for amplified audio above 100 %.
 	OSDCapsuleBackground   = color.RGBA{R: 0x14, G: 0x14, B: 0x14, A: 0xff}
 	OSDTrackBackground     = color.RGBA{R: 0x2b, G: 0x2b, B: 0x2b, A: 0xff}
 	OSDForeground          = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}

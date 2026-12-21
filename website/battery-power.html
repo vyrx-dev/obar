@@ -44,7 +44,6 @@
         <details class="config-nav">
           <summary>Configuration</summary>
           <a href="configuration.html"><span>Settings</span></a>
-          <a href="builder.html"><span>Layout builder</span></a>
           <a href="configuration.html#layout-editor"><span>Arrange modules</span></a>
           <a href="configuration.html#gestures"><span>Mouse shortcuts</span></a>
           <a href="configuration.html#live-reload"><span>Reload and reset</span></a>
@@ -91,7 +90,7 @@
 
     <h2 id="popover">The power popover</h2>
     <p>Left-click the battery module to see charge and controls. Select the leaf for power saver, scale for balanced, or gauge for performance. If other profiles are available, select their labeled rows.</p>
-    <p>Writable hardware offers 60%, 80% and 100% charge limits. UPower may offer a limit and full charge instead. Read-only hardware shows status, and unsupported hardware hides the control.</p>
+    <p>Writable hardware offers 60%, 80% and 100% charge limits. UPower may offer a limit and full charge instead. Read-only hardware shows status, and unsupported hardware hides the control. The selected power-mode or charge-limit segment uses a quiet sage-tinted fill with no bottom rail.</p>
 
     <h2 id="profiles">Power profiles</h2>
     <p>Profiles come from <code>power-profiles-daemon</code>. Only profiles available on your machine are shown. Select one to switch it.</p>
@@ -102,7 +101,7 @@
 powerprofilesctl list</code></pre>
     </div>
 
-    <p>OBAR does not store the profile in <code>layout.json</code>; it asks the daemon each time the card opens. A profile switch posts a native OBAR notification, and repeated switches replace the existing toast in place instead of stacking another. Without the daemon, the profile section is absent and the rest of the battery card still works.</p>
+    <p>OBAR does not store the profile in <code>config.toml</code>; it asks the daemon each time the card opens. A profile switch posts a native OBAR notification, and repeated switches replace the existing toast in place instead of stacking another. Without the daemon, the profile section is absent and the rest of the battery card still works.</p>
 
     <h2 id="threshold">Battery charge threshold</h2>
     <p>A charge limit is a hardware or firmware feature: it stops charging at a chosen percentage to reduce time spent at 100%. OBAR exposes it only when it can actually change it. A writable sysfs attribute is used first; UPower is the fallback.</p>

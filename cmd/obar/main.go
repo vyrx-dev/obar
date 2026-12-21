@@ -8,7 +8,6 @@ import (
 	"image"
 	"log"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
@@ -41,6 +40,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/powerprofile"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/settings"
+	"github.com/vyrx-dev/obar/internal/shellswitch"
 	"github.com/vyrx-dev/obar/internal/system"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/timer"
@@ -50,11 +50,22 @@ import (
 )
 
 // version is overridden at release build time via -ldflags "-X main.version=...".
-var version = "0.8.4"
+var version = "0.1.0"
 
-// recordingScriptFailureOnce keeps a missing or unexecutable screenrecord
-// script from logging one line per click.
-var recordingScriptFailureOnce sync.Once
+// recordingFailureOnce keeps a missing or failing recording command or stop
+// call from logging one line per click.
+var recordingFailureOnce sync.Once
+
+// recordingStopInFlight prevents rapid clicks on the recording dot from
+// stacking concurrent stop loops.
+var recordingStopInFlight atomic.Bool
+
+// recordingStop and recordingActive are seams for tests; production probes
+// live /proc state and uses the native stop helper.
+var (
+	recordingStop   = system.StopRecording
+	recordingActive = system.IsRecording
+)
 
 // errNoMediaPlayer is the clean `--menu media` failure when nothing is shown.
 var errNoMediaPlayer = errors.New("no player")
@@ -79,37 +90,32 @@ func notifyNamedIcon(name string, size int32) (*image.NRGBA, bool) {
 	return icon, icon != nil
 }
 
-// runRecordingScript runs a user-supplied toggle command or the original
-// screenrecord script. The recording probe observes the result independently.
-func runRecordingScript() {
-	var cmd *exec.Cmd
-	if command := strings.TrimSpace(os.Getenv("OBAR_RECORD_CMD")); command != "" {
-		if path, err := exec.LookPath(command); err == nil {
-			cmd = exec.Command(path)
-		} else {
-			cmd = exec.Command("sh", "-c", command)
-		}
-	} else {
-		home, err := os.UserHomeDir()
-		if err != nil {
+// stopOrRunRecording revalidates live recorder presence and then stops active
+// owned recorders natively unless the user supplied OBAR_RECORD_CMD, in which
+// case that command runs instead. The recording probe observes the result
+// independently.
+func stopOrRunRecording() {
+	if !recordingStopInFlight.CompareAndSwap(false, true) {
+		return
+	}
+	defer recordingStopInFlight.Store(false)
+
+	active, err := recordingActive()
+	if err != nil {
+		recordingFailureOnce.Do(func() {
 			log.Printf("obar: screen recording: %v", err)
-			return
-		}
-		cmd = exec.Command(filepath.Join(home, "Scripts", "screenrecord"))
-	}
-	err := cmd.Run()
-	if err == nil {
+		})
 		return
 	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		// The script reports its own failures with notify-send. It also ends
-		// with a pkill aimed at Waybar, which exits 1 on this host.
+	if !active {
 		return
 	}
-	recordingScriptFailureOnce.Do(func() {
-		log.Printf("obar: screen recording: %v", err)
-	})
+
+	if err := system.StopOrRunRecording(context.Background(), recordingStop); err != nil {
+		recordingFailureOnce.Do(func() {
+			log.Printf("obar: screen recording: %v", err)
+		})
+	}
 }
 
 // A missing sink shows a placeholder. Only unmuted text mode displays
@@ -248,7 +254,7 @@ func wifiConnectionMeta(current network.WiFiNetwork) string {
 }
 
 // wifiConnectedRow is one unboxed 46 px active-network row: the signal glyph,
-// the ellipsized SSID with its neutral active check mark, a quiet band/IP/signal line,
+// the ellipsized SSID with its sage active check mark, a quiet band/IP/signal line,
 // and the disconnect and forget buttons. The row body is informational (no ID,
 // no hover band), so a click on the name never disconnects the network; the
 // icon buttons still report their own actions.
@@ -929,7 +935,9 @@ func main() {
 	trayShowPassive := flag.Bool("tray-show-passive", false, "show tray items whose StatusNotifierItem status is Passive")
 	githubEnabled := flag.Bool("github", true, "show the read-only GitHub notifications module when gh is available")
 	var wallpaperDirFlags wallpaperDirs
-	flag.Var(&wallpaperDirFlags, "wallpaper-dir", "directory to scan for wallpapers (repeatable; overrides settings.wallpaperDir)")
+	flag.Var(&wallpaperDirFlags, "wallpaper-dir", "directory to scan for wallpapers (repeatable; overrides wallpaper.dir in config.toml)")
+	var switchCommand shellswitch.Flag
+	flag.Var(&switchCommand, "switch", "seamlessly switch between obar and opill: toggle (default), obar, or opill")
 	wall := registerWallpaperFlags(flag.CommandLine)
 	menuCommand := registerMenuFlags(flag.CommandLine)
 	barCommand := registerBarFlags(flag.CommandLine)
@@ -950,9 +958,21 @@ func main() {
 		fmt.Println("obar", version)
 		return
 	}
-	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set, notifyCommand.set, *openDocumentation, *openSupportPage, osdSet); conflict != "" {
+	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set, notifyCommand.set, *openDocumentation, *openSupportPage, osdSet, switchCommand.SetFlag); conflict != "" {
 		fmt.Fprintf(os.Stderr, "obar: %s\n", conflict)
 		os.Exit(2)
+	}
+	if switchCommand.SetFlag {
+		target, err := switchCommand.ResolveTarget(flag.Args())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "obar: switch: %v\n", err)
+			os.Exit(2)
+		}
+		if _, err := shellswitch.Switch(shellswitch.ShellObar, target); err != nil {
+			fmt.Fprintf(os.Stderr, "obar: switch: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if *openDocumentation || *openSupportPage {
 		if len(flag.Args()) > 0 {
@@ -1028,7 +1048,8 @@ func main() {
 			fmt.Fprintf(os.Stderr, "obar: wallpaper: %v\n", err)
 			os.Exit(1)
 		}
-		os.Exit(runWallpaperCommand(path, verb, arg, os.Stdout, os.Stderr))
+		fallbackPath, _ := opillCommandSocketPath()
+		os.Exit(runWallpaperCommandWithFallback(path, fallbackPath, verb, arg, os.Stdout, os.Stderr))
 	}
 	if osdSet {
 		percent, err := osdCommandFromArgs(append([]string{*osdCommand}, flag.Args()...))
@@ -1041,7 +1062,8 @@ func main() {
 			fmt.Fprintf(os.Stderr, "obar: osd: %v\n", err)
 			os.Exit(1)
 		}
-		os.Exit(runOSDCommand(path, percent, os.Stdout, os.Stderr))
+		fallbackPath, _ := opillCommandSocketPath()
+		os.Exit(runOSDCommandWithFallback(path, fallbackPath, percent, os.Stdout, os.Stderr))
 	}
 	if *margin < 0 {
 		log.Fatalf("obar: -margin must not be negative, got %d", *margin)
@@ -1054,6 +1076,18 @@ func main() {
 	default:
 		log.Fatalf("obar: -position must be top or bottom, got %q", *position)
 	}
+
+	switchHandle, lockErr := shellswitch.Register(shellswitch.ShellObar)
+	if errors.Is(lockErr, shellswitch.ErrAlreadyRunning) {
+		fmt.Fprintf(os.Stderr, "obar: another instance is already running\n")
+		os.Exit(1)
+	}
+	if lockErr != nil {
+		log.Printf("obar: session lock: %v", lockErr)
+	} else {
+		defer switchHandle.Close()
+	}
+
 	// Register the directory watch before the startup read so an edit that
 	// lands between Load and the event loop is never missed. The watcher only
 	// posts a wakeup; every read and runtime change stays on the main loop.
@@ -1136,7 +1170,7 @@ func main() {
 	defer osdGroup.Close()
 
 	// Resolve the effective layout before any optional backend starts. A
-	// module disabled in layout.json must not create its client, open a bus
+	// module disabled in config.toml must not create its client, open a bus
 	// connection or run a startup probe.
 	layoutModules := settings.DefaultModules()
 	barLayout := bar.LayoutFromModules(layoutModules)
@@ -2490,7 +2524,7 @@ func main() {
 				return
 			}
 			previous := wallpaper.LoadState(wallpaperStatePath).Path
-			go applyWallpaper(wallpaperManager, generation, outputs, path, previous, wallpaperApplies)
+			go applyWallpaper(wallpaperManager, wallpaperStatePath, generation, outputs, path, previous, wallpaperApplies)
 		}
 		onVisible := func(needs []menu.WallpaperNeed) {
 			for _, need := range needs {
@@ -3340,7 +3374,7 @@ func main() {
 		}
 		if mediaCurrentPage == mediaPlayersPage {
 			// A position or art result must not replace the open picker.
-			mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players()))
+			mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players(), mediaPreferred))
 			return
 		}
 		track, ok := mediaClient.NowPlaying()
@@ -3375,7 +3409,7 @@ func main() {
 		mediaCurrentPage = page
 		mediaMenu.ResetScroll()
 		if page == mediaPlayersPage {
-			mediaMenu.SetPage(menu.Header{}, mediaPlayerRows(mediaClient.Players()), theme.MediaMenuWidth)
+			mediaMenu.SetPage(menu.Header{}, mediaPlayerRows(mediaClient.Players(), mediaPreferred), theme.MediaMenuWidth)
 			return
 		}
 		track, ok := mediaClient.NowPlaying()
@@ -3393,22 +3427,23 @@ func main() {
 		mediaMenu.SetPage(header, items, theme.MediaMenuWidth)
 	}
 	handleMediaSelect := func(item menu.Item) {
-		switch {
-		case item.ID == mediaPlayersID:
+		switch item.ID {
+		case mediaPlayersID:
 			select {
 			case mediaPages <- mediaPlayersPage:
 			default:
 			}
 			return
-		case item.ID == mediaBackID:
+		case mediaBackID:
 			select {
 			case mediaPages <- mediaMainPage:
 			default:
 			}
 			return
-		case strings.HasPrefix(item.ID, mediaPlayerIDPrefix):
+		}
+		if key, ok := mediaPlayerSelectionKey(item.ID); ok {
 			select {
-			case mediaPlayerChoices <- strings.TrimPrefix(item.ID, mediaPlayerIDPrefix):
+			case mediaPlayerChoices <- key:
 			default:
 			}
 			return
@@ -4829,6 +4864,9 @@ func main() {
 	onFirstFrame := func() {
 		firstFrameOnce.Do(func() {
 			fmt.Printf("first-frame-us=%d\n", time.Since(startedAt).Microseconds())
+			// A replacement launched by shellswitch waits on this readiness
+			// acknowledgement before the switch mutex is released.
+			shellswitch.NotifyReady()
 			// Brightness starts only after the first frame, so a cold start
 			// never waits on the sysfs scan.
 			select {
@@ -5741,7 +5779,7 @@ func main() {
 			}
 			if mediaMenu != nil {
 				if mediaCurrentPage == mediaPlayersPage {
-					mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players()))
+					mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players(), mediaPreferred))
 				} else {
 					refreshMediaMenu()
 				}
@@ -5756,7 +5794,7 @@ func main() {
 				showMediaPage(mediaMainPage)
 			}
 			if mediaMenu != nil && mediaMenu.IsOpen() && mediaCurrentPage == mediaPlayersPage {
-				mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players()))
+				mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players(), mediaPreferred))
 			}
 		case <-trayUpdates:
 			if demand.enabled[bar.ModuleTray] {
@@ -6022,8 +6060,9 @@ func main() {
 				continue
 			}
 			// The wallpaper changed even if the picker was closed while the
-			// children were starting, so the remembered path follows it.
-			saveWallpaperState(wallpaperStatePath, result.path, log.Printf)
+			// children were starting; ApplyAndSave already recorded the state
+			// under the shared mutation lock, so only mirror any write warning.
+			logWallpaperStateFailure(result.stateErr, log.Printf)
 			wallpaperNotifyID, _ = notifyWallpaperChange(localNotify, wallpaperNotifyID, result.path, result.changed, nil)
 			if result.generation == wallpaperGeneration && wallpaperMenu != nil && wallpaperMenu.IsOpen() {
 				closeWallpaperMenu()
@@ -6513,7 +6552,7 @@ func main() {
 				case targetRecording:
 					if event.button == wl.BtnLeft {
 						closeMenus()
-						go runRecordingScript()
+						go stopOrRunRecording()
 					}
 				case targetMemory:
 					if event.button == wl.BtnLeft {

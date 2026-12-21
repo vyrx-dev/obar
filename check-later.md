@@ -36,13 +36,13 @@ Deferred release, packaging, tooling, and optional items with verified technical
 
 ---
 
-## 3. Website Refresh & Showcase Video
+## 3. Website & Documentation Redesign + Showcase Media
 
-**Status:** Deferred until the core repository is signed off for public launch.
+**Status:** Held until `opill` island implementation and the final `obar` + `opill` TOML configuration architecture (`docs/decisions/0017-config-architecture.md`) are finalized.
 
 **Scope:**
-- Update `website/` content (settings docs for `settings.wallpaperDir`, installation instructions for GitHub Releases / `.deb` / `.rpm` / Arch / Nix flake, and updated feature walkthrough) and validate with `python3 website/tools/check.py`.
-- Record a concise, high-clarity showcase video demonstrating the bar, interactive cards, layout editor, wallpaper picker, notifications, and OSD; keep the encoded file small (or host outside git history / GitHub Release assets) so `.git` stays lean.
+- Full design brief, Pond (`https://www.butterfly.so/pond`) inspiration, removal checklist (web Layout Editor + Menu Previews), skill command (`npx skills add Leonxlnx/taste-skill`), and local reference screenshots (`docs/research/references/`, gitignored) are documented in [docs/research/website-redesign.md](docs/research/website-redesign.md).
+- Keep `python3 website/tools/check.py` green after the redesign, and keep any showcase media small (or hosted as GitHub Release assets) so `.git` stays lean.
 
 ---
 

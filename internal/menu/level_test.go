@@ -232,3 +232,37 @@ func TestMiddleEllipsisKeepsBothEnds(t *testing.T) {
 		t.Fatalf("middle ellipsis = %q", got)
 	}
 }
+
+// TestSliderFillUsesSageAccentAndDisabledStaysNeutral pins the interactive app
+// volume slider: the filled bar uses the sage accent, the track and trailing
+// value stay neutral, and a disabled slider keeps muted neutral colors.
+func TestSliderFillUsesSageAccentAndDisabledStaysNeutral(t *testing.T) {
+	m := slideTestMenu(t, theme.BarTop, theme.VolumeMenuWidth, 200)
+	m.iconColumn = theme.VolumeIconColumn
+	item := sliderTestRows()[0]
+	m.items = []Item{item}
+	m.height = 200
+	m.surfaceH = 200
+	m.publishDrawStateLocked()
+	canvas := drawSlideTest(m, m.surfaceW, m.surfaceH)
+
+	card := m.cardRectLocked()
+	top := card.y + m.contentTopLocked()
+	_, trackX, trackWidth := sliderTrackX(m.cardWidth, m.trailingWidth(item), m.iconColumn)
+	trackY := top + (theme.VolumeLevelRowHeight-theme.MenuSliderTrackHeight)/2 + theme.MenuSliderTrackHeight/2
+	fillX := card.x + trackX + 4
+	endX := card.x + trackX + trackWidth - 4
+	if got := canvasPixel(canvas, fillX, trackY); got != theme.AccentForeground {
+		t.Fatalf("slider fill = %+v, want AccentForeground %+v", got, theme.AccentForeground)
+	}
+	if got := canvasPixel(canvas, endX, trackY); got != theme.MenuSelectedBackground {
+		t.Fatalf("slider track = %+v, want neutral track %+v", got, theme.MenuSelectedBackground)
+	}
+
+	m.items[0].Disabled = true
+	m.publishDrawStateLocked()
+	canvas = drawSlideTest(m, m.surfaceW, m.surfaceH)
+	if got := canvasPixel(canvas, fillX, trackY); got != theme.MenuSecondaryForeground {
+		t.Fatalf("disabled slider fill = %+v, want muted neutral %+v", got, theme.MenuSecondaryForeground)
+	}
+}

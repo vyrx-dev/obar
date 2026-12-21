@@ -427,7 +427,7 @@ func (b *Bar) Visible() bool { return !b.hidden.Load() }
 // empties the input region, lowers the exclusive zone to -1 and destroys the
 // drag previews, so a hidden bar reserves no space and takes no pointer input;
 // showing restores the bar's 28 px zone and repaints. The hidden state is
-// session-only and lives on the bar, not in layout.json.
+// session-only and lives on the bar, not in config.toml.
 func (b *Bar) SetVisible(visible bool) {
 	if b.Visible() == visible {
 		return

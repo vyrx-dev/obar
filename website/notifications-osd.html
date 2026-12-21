@@ -44,7 +44,6 @@
         <details class="config-nav">
           <summary>Configuration</summary>
           <a href="configuration.html"><span>Settings</span></a>
-          <a href="builder.html"><span>Layout builder</span></a>
           <a href="configuration.html#layout-editor"><span>Arrange modules</span></a>
           <a href="configuration.html#gestures"><span>Mouse shortcuts</span></a>
           <a href="configuration.html#live-reload"><span>Reload and reset</span></a>
@@ -73,6 +72,7 @@
 
     <h2 id="daemon">The notification daemon</h2>
     <p>OBAR implements the freedesktop notification server in-process. There is no separate daemon to install or supervise, and no <code>notify-send</code> dependency. Any client (a browser, a script, a CLI) talks to the same session bus name.</p>
+    <p>The companion pill (<code>opill</code>) in <code>v0.1.0</code> does not own <code>org.freedesktop.Notifications</code> yet. Run <code>obar</code> or a standalone notification daemon if you need desktop notifications alongside the pill.</p>
 
     <div class="note">
       <span class="note-label">One owner at a time</span>
@@ -146,7 +146,7 @@
       </table>
     </div>
 
-    <p>Volume can reach <code>200%</code>. Above <code>100%</code>, the meter stays full and turns red. The percentage shows the actual level. Muting always takes precedence.</p>
+    <p>Volume can reach <code>200%</code>. At normal levels the progress bar uses the sage accent while the icon and percentage stay neutral. Above <code>100%</code>, the meter stays full and both the bar and percentage turn red. The percentage shows the actual level. Muting always takes precedence and uses muted gray for both.</p>
     <h3 id="external-brightness">External monitor brightness</h3>
     <p>Laptop backlight changes appear automatically. External monitors controlled by <code>ddcutil</code> usually bypass the kernel backlight interface. Run <code>obar --osd brightness 75</code> to display 75% without changing the monitor.</p>
     <p>Use this shell command in your brightness-up shortcut. Change <code>+ 10</code> to <code>- 10</code> for brightness down. The shortcut reads the new value only after a successful change.</p>
@@ -160,7 +160,7 @@
     <p>For multiple monitors, pass the same <code>--display</code> number to both <code>ddcutil</code> commands. The OSD follows focus. Obar never polls the monitor.</p>
 
     <h2 id="placement">Placement</h2>
-    <p>By default, both appear opposite the bar. To keep the volume indicator at the top while notifications follow the bar, set <code>osdPosition</code> to <code>"top"</code> and leave <code>notifyPosition</code> on <code>"auto"</code>. <a href="configuration.html#placement">Preview and copy the settings</a>.</p>
+    <p>By default, both appear opposite the bar. To keep the volume indicator at the top while notifications follow the bar, set <code>overlays.osd_position = "top"</code> and leave <code>overlays.notify_position = "auto"</code>. <a href="configuration.html#placement">Preview and copy the TOML settings</a>.</p>
 
     <h2 id="ipc">IPC commands</h2>
     <p>The running bar answers on <code>$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock</code>. <code>--notify</code> is one of four mutually exclusive command families.</p>

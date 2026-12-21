@@ -382,3 +382,33 @@ func TestSpinningHeaderPaintsOnlyTheButton(t *testing.T) {
 		t.Fatalf("%d pixels outside the button changed between the idle and spinning header", changedOutside)
 	}
 }
+
+// TestHeaderSwitchUsesSageAccentWhenOn: an enabled header switch paints a
+// solid sage track with a dark obsidian knob; the off state keeps the neutral
+// divider track and secondary knob.
+func TestHeaderSwitchUsesSageAccentWhenOn(t *testing.T) {
+	m := headerTestMenu(t)
+	canvas := drawSlideTest(m, 240, 320)
+	card := m.cardRectLocked()
+	top := card.y + m.contentTopLocked()
+	switchX := card.x + card.w - theme.MenuTextIndent - theme.MenuSwitchWidth
+	switchY := top + (theme.MenuTitleHeight-theme.MenuSwitchHeight)/2
+	if got := canvasPixel(canvas, switchX+2, switchY+theme.MenuSwitchHeight/2); got != theme.AccentForeground {
+		t.Fatalf("on switch track = %+v, want AccentForeground %+v", got, theme.AccentForeground)
+	}
+	knobX := switchX + theme.MenuSwitchWidth - theme.MenuSwitchKnobInset - theme.MenuSwitchKnobSize/2
+	if got := canvasPixel(canvas, knobX, switchY+theme.MenuSwitchHeight/2); got != theme.AccentOnStrong {
+		t.Fatalf("on switch knob = %+v, want AccentOnStrong %+v", got, theme.AccentOnStrong)
+	}
+
+	m.header.SwitchOn = false
+	m.publishDrawStateLocked()
+	canvas = drawSlideTest(m, 240, 320)
+	if got := canvasPixel(canvas, switchX+2, switchY+theme.MenuSwitchHeight/2); got != theme.MenuDivider {
+		t.Fatalf("off switch track = %+v, want MenuDivider %+v", got, theme.MenuDivider)
+	}
+	offKnobX := switchX + theme.MenuSwitchKnobInset + theme.MenuSwitchKnobSize/2
+	if got := canvasPixel(canvas, offKnobX, switchY+theme.MenuSwitchHeight/2); got != theme.MenuSecondaryForeground {
+		t.Fatalf("off switch knob = %+v, want MenuSecondaryForeground %+v", got, theme.MenuSecondaryForeground)
+	}
+}

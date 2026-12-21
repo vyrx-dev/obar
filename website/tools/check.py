@@ -322,7 +322,7 @@ def check_js() -> None:
     if not node:
         warn("node not found; skipped JavaScript syntax check")
         return
-    for name in ("site.js", "builder.js"):
+    for name in ("site.js",):
         path = ROOT / "assets" / name
         if not path.exists():
             fail(f"assets/{name} is missing")
@@ -342,7 +342,6 @@ def check_required_files() -> None:
         "installation.html",
         "configuration.html",
         "commands.html",
-        "builder.html",
         "modules.html",
         "blur.html",
         "notifications-osd.html",
@@ -375,7 +374,6 @@ def main() -> int:
     check_links(pages)
     check_icons(pages)
     check_css("style.css")
-    check_css("builder.css")
     check_js()
 
     for message in warnings:

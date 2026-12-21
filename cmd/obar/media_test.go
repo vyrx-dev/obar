@@ -160,32 +160,80 @@ func TestMediaCardWithoutPlayerSaysSo(t *testing.T) {
 
 func TestMediaPlayerRows(t *testing.T) {
 	players := []mpris.Player{
-		{Key: "brave", Identity: "Brave", Playing: true, Selected: true},
-		{Key: "mpd", Identity: "mpd", Paused: true},
+		{Key: "brave", BusName: "org.mpris.MediaPlayer2.brave.instance1", Identity: "Brave", Playing: true, Selected: true},
+		{Key: "mpd", BusName: "org.mpris.MediaPlayer2.mpd", Identity: "mpd", Paused: true},
 	}
-	rows := mediaPlayerRows(players)
-	if len(rows) != 3 {
-		t.Fatalf("rows = %d, want the back row and two players: %+v", len(rows), rows)
+	rows := mediaPlayerRows(players, "brave")
+	if len(rows) != 4 {
+		t.Fatalf("rows = %d, want the back row, Automatic and two players: %+v", len(rows), rows)
 	}
 	if rows[0].ID != mediaBackID || !rows[0].KeepOpen || rows[0].Label != "" ||
 		rows[0].Icon != mediaBackIcon || !rows[0].LargeIcon {
 		t.Fatalf("back row = %+v", rows[0])
 	}
-	if rows[1].ID != mediaPlayerIDPrefix+"brave" || rows[1].Label != "Brave" ||
-		rows[1].Trailing != "playing" || !rows[1].KeepOpen || !rows[1].ActiveMark ||
+	if rows[1].ID != mediaAutomaticID || rows[1].Label != "Automatic" ||
+		!rows[1].KeepOpen || rows[1].ActiveMark || rows[1].Disabled ||
 		rows[1].Box || rows[1].BoxStart || rows[1].BoxEnd ||
-		rows[1].Check || rows[1].ToggleOn {
-		t.Fatalf("brave row = %+v", rows[1])
+		rows[1].Check || rows[1].ToggleOn || rows[1].Trailing != "" {
+		t.Fatalf("automatic row = %+v", rows[1])
 	}
-	if rows[2].ID != mediaPlayerIDPrefix+"mpd" || rows[2].Trailing != "paused" ||
-		rows[2].ActiveMark || rows[2].Box || rows[2].BoxStart || rows[2].BoxEnd || rows[2].Check {
-		t.Fatalf("mpd row = %+v", rows[2])
+	if rows[2].ID != mediaPlayerIDPrefix+"brave" || rows[2].Label != "Brave" ||
+		rows[2].Trailing != "playing" || !rows[2].KeepOpen || !rows[2].ActiveMark ||
+		rows[2].Box || rows[2].BoxStart || rows[2].BoxEnd ||
+		rows[2].Check || rows[2].ToggleOn {
+		t.Fatalf("brave row = %+v", rows[2])
+	}
+	if rows[3].ID != mediaPlayerIDPrefix+"mpd" || rows[3].Trailing != "paused" ||
+		rows[3].ActiveMark || rows[3].Box || rows[3].BoxStart || rows[3].BoxEnd || rows[3].Check {
+		t.Fatalf("mpd row = %+v", rows[3])
 	}
 
-	empty := mediaPlayerRows(nil)
+	byBusName := mediaPlayerRows(players, "org.mpris.MediaPlayer2.mpd")
+	if byBusName[1].ActiveMark || byBusName[2].ActiveMark || !byBusName[3].ActiveMark {
+		t.Fatalf("bus-name pin = %+v, want only mpd marked", byBusName)
+	}
+
+	automatic := mediaPlayerRows(players, "")
+	if len(automatic) != 4 || !automatic[1].ActiveMark || automatic[1].ID != mediaAutomaticID {
+		t.Fatalf("automatic picker = %+v, want Automatic marked when no player is pinned", automatic)
+	}
+	if automatic[2].ActiveMark || automatic[3].ActiveMark {
+		t.Fatalf("automatic picker = %+v, want only Automatic marked (no duplicate player check)", automatic)
+	}
+
+	disconnected := mediaPlayerRows(players, "spotify")
+	if len(disconnected) != 4 || disconnected[1].ActiveMark || disconnected[2].ActiveMark || disconnected[3].ActiveMark {
+		t.Fatalf("disconnected pin = %+v, want no fallback player falsely checked", disconnected)
+	}
+
+	empty := mediaPlayerRows(nil, "")
 	last := empty[len(empty)-1]
-	if last.Label != "no players" || !last.Disabled || last.ID != "media:players:none" {
+	if len(empty) != 2 || last.Label != "no players" || !last.Disabled || last.ID != "media:players:none" {
 		t.Fatalf("empty picker = %+v", empty)
+	}
+	for _, row := range empty {
+		if row.ID == mediaAutomaticID {
+			t.Fatalf("empty picker without pin kept the Automatic row: %+v", empty)
+		}
+	}
+
+	emptyPinned := mediaPlayerRows(nil, "spotify")
+	if len(emptyPinned) != 3 ||
+		emptyPinned[1].ID != mediaAutomaticID || emptyPinned[1].ActiveMark || emptyPinned[1].Disabled ||
+		emptyPinned[2].ID != "media:players:none" || !emptyPinned[2].Disabled {
+		t.Fatalf("empty pinned picker = %+v, want Automatic kept to clear saved pin", emptyPinned)
+	}
+}
+
+func TestMediaPlayerSelectionKey(t *testing.T) {
+	if key, ok := mediaPlayerSelectionKey(mediaAutomaticID); !ok || key != "" {
+		t.Fatalf("automatic key = %q, %v; want empty selection", key, ok)
+	}
+	if key, ok := mediaPlayerSelectionKey(mediaPlayerIDPrefix + "mpd"); !ok || key != "mpd" {
+		t.Fatalf("player key = %q, %v; want mpd", key, ok)
+	}
+	if key, ok := mediaPlayerSelectionKey(mediaBackID); ok || key != "" {
+		t.Fatalf("back key = %q, %v; want ignored", key, ok)
 	}
 }
 

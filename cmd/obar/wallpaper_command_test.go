@@ -62,8 +62,8 @@ func TestRunWallpaperChangeAppliesEveryOutputAndSavesState(t *testing.T) {
 	if got := wallpaper.LoadState(statePath).Path; got != want {
 		t.Fatalf("saved state = %q, want %q", got, want)
 	}
-	if _, err := os.Stat(filepath.Join(configHome, "obar", "layout.json")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("a wallpaper change wrote layout.json: %v", err)
+	if _, err := os.Stat(filepath.Join(configHome, "obar", "config.toml")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a wallpaper change wrote config.toml: %v", err)
 	}
 }
 

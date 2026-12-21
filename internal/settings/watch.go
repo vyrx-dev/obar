@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,12 +16,10 @@ import (
 // watchDebounce coalesces a burst of directory events into one reload signal.
 const watchDebounce = 60 * time.Millisecond
 
-// Watch observes the config directory containing layout.json and reports
+// Watch observes the config directory containing config.toml and reports
 // completed replaces or writes to that one basename. A missing config
 // directory is created first so the inotify watch can be installed before the
-// caller performs its startup load and seed. The returned channel is buffered
-// to one wakeup and never blocks the watcher; close is idempotent and waits
-// for the watcher goroutine to exit.
+// caller performs its startup load and seed.
 func Watch() (<-chan struct{}, func(), error) {
 	path, err := Path()
 	if err != nil {
@@ -68,7 +65,7 @@ func Watch() (<-chan struct{}, func(), error) {
 			if err != nil || n <= 0 {
 				return
 			}
-			if inotifyLayoutEvent(buffer[:n], descriptor, base) {
+			if inotifyConfigEvent(buffer[:n], descriptor, base) {
 				_ = file.SetReadDeadline(time.Now().Add(watchDebounce))
 			}
 		}
@@ -84,9 +81,7 @@ func Watch() (<-chan struct{}, func(), error) {
 	return updates, closeWatch, nil
 }
 
-// inotifyLayoutEvent reports whether one read buffer contains a completed write
-// or rename of the watched basename, or an inotify queue overflow.
-func inotifyLayoutEvent(buffer []byte, descriptor int, base string) bool {
+func inotifyConfigEvent(buffer []byte, descriptor int, base string) bool {
 	const header = unix.SizeofInotifyEvent
 	for offset := 0; offset+header <= len(buffer); {
 		wd := int(int32(binary.NativeEndian.Uint32(buffer[offset : offset+4])))
@@ -116,12 +111,9 @@ func inotifyLayoutEvent(buffer []byte, descriptor int, base string) bool {
 	return false
 }
 
-// LoadReload reads the current settings file for a live reload. Unlike Load, a
-// missing or malformed file is an error so the caller keeps its last good
-// values. Known settings and module rows are validated strictly; unknown keys
-// are tolerated and omitted known keys use their defaults. Configuration writes
-// are serialized through the same updateMu as saves so a read never observes a
-// half-finished in-place update from this process.
+// LoadReload reads config.toml for a live reload. A missing or malformed file
+// is an error so the caller keeps its last good values. Known settings and
+// module lists are validated strictly; unknown keys and sections are tolerated.
 func LoadReload() (Values, error) {
 	updateMu.Lock()
 	defer updateMu.Unlock()
@@ -130,178 +122,185 @@ func LoadReload() (Values, error) {
 	if err != nil {
 		return Values{TimerProgress: true}, err
 	}
-	document, err := read(path)
+	raw, err := readRawFile(path)
 	if err != nil {
 		return Values{TimerProgress: true}, err
 	}
-	if err := validateReloadDocument(document); err != nil {
+	doc, err := parseTOMLMap(raw)
+	if err != nil {
 		return Values{TimerProgress: true}, err
 	}
-	return valuesFromDocument(document), nil
+	if err := validateReloadTOML(doc); err != nil {
+		return Values{TimerProgress: true}, err
+	}
+	return valuesFromTOML(doc), nil
 }
 
-func validateReloadDocument(document map[string]any) error {
-	if document == nil {
-		return fmt.Errorf("settings: layout must be a JSON object")
-	}
-	for key, raw := range document {
-		switch key {
-		case "settings":
-			settings, ok := raw.(map[string]any)
-			if !ok {
-				return fmt.Errorf("settings: settings is not an object")
+func validateReloadTOML(doc map[string]any) error {
+	if raw, ok := doc["bar"]; ok {
+		tbl, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("settings: [bar] must be a table")
+		}
+		for key, val := range tbl {
+			switch key {
+			case "position":
+				if err := validateReloadChoice("bar.position", val, BarPositionTop, BarPositionBottom); err != nil {
+					return err
+				}
+			case "surface_opacity":
+				if err := validateReloadChoice("bar.surface_opacity", val, SurfaceOpacityOpaque, SurfaceOpacityDimmed); err != nil {
+					return err
+				}
+			case "workspace_style":
+				if err := validateReloadChoice("bar.workspace_style", val, WorkspaceStyleNumbers, WorkspaceStylePills); err != nil {
+					return err
+				}
+			case "tray_mode":
+				if err := validateReloadChoice("bar.tray_mode", val, TrayModeNormal, TrayModeDrawer); err != nil {
+					return err
+				}
+			case "border_radius":
+				v, ok := val.(int64)
+				if !ok {
+					return fmt.Errorf("settings: bar.border_radius must be an integer")
+				}
+				if v < 0 || v > int64(BorderRadiusMax) {
+					return fmt.Errorf("settings: bar.border_radius is out of range 0..%d", BorderRadiusMax)
+				}
 			}
-			if err := validateReloadSettings(settings); err != nil {
+		}
+	}
+
+	if raw, ok := doc["overlays"]; ok {
+		tbl, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("settings: [overlays] must be a table")
+		}
+		for _, key := range []string{"notify_position", "osd_position"} {
+			if val, present := tbl[key]; present {
+				if err := validateReloadChoice("overlays."+key, val, OverlayPositionAuto, OverlayPositionTop, OverlayPositionBottom); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	if raw, ok := doc["modules"]; ok {
+		tbl, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("settings: [modules] must be a table")
+		}
+		for _, col := range []string{"left", "center", "right"} {
+			if val, present := tbl[col]; present {
+				list, err := validateReloadStrings("modules."+col, val)
+				if err != nil {
+					return err
+				}
+				for idx, id := range list {
+					if !ValidModule(migrateModuleID(id)) {
+						return fmt.Errorf("settings: modules.%s[%d] %q is unknown", col, idx, id)
+					}
+				}
+			}
+		}
+		if val, present := tbl["text"]; present {
+			if _, err := validateReloadStrings("modules.text", val); err != nil {
 				return err
 			}
-		case "modules":
-			list, ok := raw.([]any)
-			if !ok {
-				return fmt.Errorf("settings: modules is not an array")
-			}
-			if err := validateReloadModules(list); err != nil {
+		}
+		if val, present := tbl["hidden"]; present {
+			if _, err := validateReloadStrings("modules.hidden", val); err != nil {
 				return err
 			}
 		}
 	}
-	return nil
-}
 
-func validateReloadSettings(settings map[string]any) error {
-	document := map[string]any{"settings": settings}
-	for key, raw := range settings {
-		switch key {
-		case "mediaPlayer", "wallpaperDir":
-			if _, ok := raw.(string); !ok {
-				return fmt.Errorf("settings: settings.%s is not a string", key)
+	if raw, ok := doc["media"]; ok {
+		tbl, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("settings: [media] must be a table")
+		}
+		if val, present := tbl["player"]; present {
+			if _, ok := val.(string); !ok {
+				return fmt.Errorf("settings: media.player must be a string")
 			}
-		case "textModules":
-			if _, err := validateReloadStringArray(key, raw); err != nil {
-				return err
+		}
+		if val, present := tbl["compact"]; present {
+			if _, ok := val.(bool); !ok {
+				return fmt.Errorf("settings: media.compact must be a boolean")
 			}
-		case "barPosition":
-			if err := validateReloadEnum(key, raw, barPositionSetting(document)); err != nil {
-				return err
+		}
+	}
+
+	if raw, ok := doc["timer"]; ok {
+		tbl, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("settings: [timer] must be a table")
+		}
+		if val, present := tbl["progress"]; present {
+			if _, ok := val.(bool); !ok {
+				return fmt.Errorf("settings: timer.progress must be a boolean")
 			}
-		case "trayMode":
-			if err := validateReloadEnum(key, raw, trayModeSetting(document)); err != nil {
-				return err
-			}
-		case "surfaceOpacity":
-			if err := validateReloadEnum(key, raw, surfaceOpacitySetting(document)); err != nil {
-				return err
-			}
-		case "workspaceStyle":
-			if err := validateReloadEnum(key, raw, workspaceStyleSetting(document)); err != nil {
-				return err
-			}
-		case "notifyPosition", "osdPosition":
-			if err := validateReloadEnum(key, raw, overlayPositionSetting(document, key)); err != nil {
-				return err
-			}
-		case "mediaCompact", "timerProgress":
-			if _, ok := raw.(bool); !ok {
-				return fmt.Errorf("settings: settings.%s is not a boolean", key)
-			}
-		case "borderRadius":
-			if err := validateReloadBorderRadius(raw); err != nil {
-				return err
-			}
-		case "diskPaths":
-			list, err := validateReloadStringArray(key, raw)
+		}
+	}
+
+	if raw, ok := doc["disk"]; ok {
+		tbl, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("settings: [disk] must be a table")
+		}
+		if val, present := tbl["paths"]; present {
+			list, err := validateReloadStrings("disk.paths", val)
 			if err != nil {
 				return err
 			}
 			if len(list) > MaxDiskPaths {
-				return fmt.Errorf("settings: settings.diskPaths has more than %d entries", MaxDiskPaths)
+				return fmt.Errorf("settings: disk.paths has more than %d entries", MaxDiskPaths)
 			}
 		}
 	}
+
+	if raw, ok := doc["wallpaper"]; ok {
+		tbl, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("settings: [wallpaper] must be a table")
+		}
+		if val, present := tbl["dir"]; present {
+			if _, ok := val.(string); !ok {
+				return fmt.Errorf("settings: wallpaper.dir must be a string")
+			}
+		}
+	}
+
 	return nil
 }
 
-func validateReloadEnum(key string, raw any, allowed string) error {
-	value, ok := raw.(string)
+func validateReloadChoice(field string, raw any, allowed ...string) error {
+	s, ok := raw.(string)
 	if !ok {
-		return fmt.Errorf("settings: settings.%s is not a string", key)
+		return fmt.Errorf("settings: %s must be a string", field)
 	}
-	if allowed == "" || value != allowed {
-		return fmt.Errorf("settings: settings.%s has an invalid value", key)
+	for _, option := range allowed {
+		if s == option {
+			return nil
+		}
 	}
-	return nil
+	return fmt.Errorf("settings: %s has invalid value %q", field, s)
 }
 
-func validateReloadStringArray(key string, raw any) ([]any, error) {
+func validateReloadStrings(field string, raw any) ([]string, error) {
 	list, ok := raw.([]any)
 	if !ok {
-		return nil, fmt.Errorf("settings: settings.%s is not an array", key)
+		return nil, fmt.Errorf("settings: %s must be an array", field)
 	}
-	for index, entry := range list {
-		if _, ok := entry.(string); !ok {
-			return nil, fmt.Errorf("settings: settings.%s[%d] is not a string", key, index)
-		}
-	}
-	return list, nil
-}
-
-func validateReloadBorderRadius(raw any) error {
-	value, ok := raw.(float64)
-	if !ok {
-		return fmt.Errorf("settings: settings.borderRadius is not a number")
-	}
-	if math.IsNaN(value) || math.IsInf(value, 0) || math.Trunc(value) != value {
-		return fmt.Errorf("settings: settings.borderRadius is not an integer")
-	}
-	if value < 0 || value > float64(BorderRadiusMax) {
-		return fmt.Errorf("settings: settings.borderRadius is out of range 0..%d", BorderRadiusMax)
-	}
-	return nil
-}
-
-func validateReloadModules(list []any) error {
-	for index, entry := range list {
-		row, ok := entry.(map[string]any)
+	out := make([]string, 0, len(list))
+	for idx, item := range list {
+		s, ok := item.(string)
 		if !ok {
-			return fmt.Errorf("settings: modules[%d] is not an object", index)
+			return nil, fmt.Errorf("settings: %s[%d] must be a string", field, idx)
 		}
-		rawID, present := row["id"]
-		if !present {
-			return fmt.Errorf("settings: modules[%d].id is missing", index)
-		}
-		id, ok := rawID.(string)
-		if !ok || id == "" {
-			return fmt.Errorf("settings: modules[%d].id is not a non-empty string", index)
-		}
-		if !ValidModule(migrateModuleID(id)) {
-			return fmt.Errorf("settings: modules[%d].id is unknown", index)
-		}
-		for key, raw := range row {
-			switch key {
-			case "enabled":
-				if _, ok := raw.(bool); !ok {
-					return fmt.Errorf("settings: modules[%d].enabled is not a boolean", index)
-				}
-			case "section":
-				section, ok := raw.(string)
-				if !ok {
-					return fmt.Errorf("settings: modules[%d].section is not a string", index)
-				}
-				if !validSection(Section(section)) {
-					return fmt.Errorf("settings: modules[%d].section has an invalid value", index)
-				}
-			case "order":
-				order, ok := raw.(float64)
-				if !ok {
-					return fmt.Errorf("settings: modules[%d].order is not a number", index)
-				}
-				if math.IsNaN(order) || math.IsInf(order, 0) || math.Trunc(order) != order {
-					return fmt.Errorf("settings: modules[%d].order is not an integer", index)
-				}
-				if order < 0 || order > math.MaxInt32 {
-					return fmt.Errorf("settings: modules[%d].order is out of range", index)
-				}
-			}
-		}
+		out = append(out, s)
 	}
-	return nil
+	return out, nil
 }

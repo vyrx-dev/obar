@@ -44,7 +44,6 @@
         <details class="config-nav">
           <summary>Configuration</summary>
           <a href="configuration.html"><span>Settings</span></a>
-          <a href="builder.html"><span>Layout builder</span></a>
           <a href="configuration.html#layout-editor"><span>Arrange modules</span></a>
           <a href="configuration.html#gestures"><span>Mouse shortcuts</span></a>
           <a href="configuration.html#live-reload"><span>Reload and reset</span></a>
@@ -75,12 +74,9 @@
     <p>Double-click an empty part of the bar. The base surface alpha switches between <code>1.0</code> and <code>0.85</code> (stored as <code>217</code> out of <code>255</code>). The same choice can be written directly:</p>
 
     <div class="code">
-      <div class="code-head"><span>json · layout.json</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-json">{
-  "settings": {
-    "surfaceOpacity": "dim"
-  }
-}</code></pre>
+      <div class="code-head"><span>toml · config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-ini">[bar]
+surface_opacity = "dim"</code></pre>
     </div>
 
     <p>The alpha applies only to the base fill of the bar, menu cards, the OSD capsule, and notification toasts. Text, icons, borders, dividers and inner panels remain fully opaque. That distinction matters: fading the whole surface would make the clock harder to read and the 1 px hairlines disappear. OBAR lowers the plane, not the ink.</p>
@@ -183,7 +179,7 @@ layerrule = ignorealpha 0.1, ^obar-notify$</code></pre>
     </div>
 
     <h2 id="opacity-warning">Do not set compositor opacity</h2>
-    <p>A rule that fades the whole layer, for example <code>opacity 0.85</code> on <code>obar</code>, fades the text, icons, borders and frosted panels along with the background. It also ignores OBAR's per-shape regions and can reintroduce the corner halo the empty-region handling exists to avoid. Use <code>settings.surfaceOpacity</code> or the double-click gesture for the surface, and let the compositor blur the background behind it.</p>
+    <p>A rule that fades the whole layer, for example <code>opacity 0.85</code> on <code>obar</code>, fades the text, icons, borders and frosted panels along with the background. It also ignores OBAR's per-shape regions and can reintroduce the corner halo the empty-region handling exists to avoid. Use <code>bar.surface_opacity</code> or the double-click gesture for the surface, and let the compositor blur the background behind it.</p>
 
     <div class="note warn">
       <span class="note-label">Seeing a halo or a blurry menu?</span>
@@ -194,7 +190,7 @@ layerrule = ignorealpha 0.1, ^obar-notify$</code></pre>
     <ol class="steps">
       <li>
         <h3>Switch to translucent mode</h3>
-        <p>Double-click empty bar space, or set <code>settings.surfaceOpacity</code> to <code>"dim"</code>. The base surface becomes 0.85; text stays opaque.</p>
+        <p>Double-click empty bar space, or set <code>bar.surface_opacity</code> to <code>"dim"</code>. The base surface becomes 0.85; text stays opaque.</p>
       </li>
       <li>
         <h3>Add exact layer rules</h3>

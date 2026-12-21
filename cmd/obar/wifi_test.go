@@ -77,7 +77,7 @@ func TestWiFiCardConnectedRowAndAvailable(t *testing.T) {
 		t.Fatalf("connected row shape = %+v", active)
 	}
 	if !active.ActiveMark {
-		t.Fatal("connected row is missing the neutral active mark")
+		t.Fatal("connected row is missing the sage active mark")
 	}
 	if active.Detail != "5 GHz · 192.168.1.8 · 75%" || !active.DetailQuiet {
 		t.Fatalf("connected row detail = %+v", active)

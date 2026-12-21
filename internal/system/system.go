@@ -12,6 +12,7 @@ package system
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -19,9 +20,11 @@ import (
 	"math"
 	"math/bits"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -33,11 +36,6 @@ const (
 	procRootPath  = "/proc"
 	diskMountPath = "/"
 
-	// The owner's screenrecording-indicator script looks for this process
-	// with pgrep, so both a script launch and a direct run are detected.
-	recordingProcess    = "gpu-screen-recorder"
-	recordingCommPrefix = "gpu-screen-rec"
-
 	tickInterval = 2 * time.Second
 	diskInterval = 30 * time.Second
 	// Waybar's CPU module takes a second sample 100 ms after its baseline so the
@@ -45,6 +43,17 @@ const (
 	// recurring one.
 	cpuWarmup = 100 * time.Millisecond
 )
+
+// recordingProcesses lists the Linux Wayland screen recorders the bar detects
+// and can stop. Linux truncates /proc/<pid>/comm to 15 bytes (TASK_COMM_LEN-1).
+var recordingProcesses = []struct {
+	name []byte
+	comm []byte
+}{
+	{name: []byte("gpu-screen-recorder"), comm: []byte("gpu-screen-reco")},
+	{name: []byte("wf-recorder"), comm: []byte("wf-recorder")},
+	{name: []byte("wl-screenrec"), comm: []byte("wl-screenrec")},
+}
 
 // Sampling chooses which system metrics the shared worker actually reads.
 // Heartbeat asks for the shared 2 s tick and Updates signal without probing any
@@ -429,17 +438,53 @@ func (c *Client) refreshRecording() {
 	c.setRecording(active)
 }
 
-// recordingRunning checks the last match first. Recheck both files because
-// the process may have exited or its PID may now belong to another program.
+// recordingRunning checks the last match first. Recheck process identity,
+// ownership, and liveness because the process may have exited or its PID may
+// now belong to another program.
 func (c *Client) recordingRunning(root string, selfPID int) (bool, error) {
+	return c.recordingRunningForUID(root, selfPID, os.Getuid())
+}
+
+// IsRecording performs a live /proc scan for any supported screen recorder
+// owned by the current user, independent of the 2 s worker snapshot.
+func IsRecording() (bool, error) {
+	return isRecording(procRootPath, os.Getpid(), os.Getuid())
+}
+
+func isRecording(root string, selfPID, selfUID int) (bool, error) {
+	buffer := make([]byte, 4096)
+	self := strconv.Itoa(selfPID)
+	directory, err := os.Open(root)
+	if err != nil {
+		return false, err
+	}
+	defer directory.Close()
+	for {
+		names, err := directory.Readdirnames(64)
+		for _, name := range names {
+			if name != self && isPID(name) &&
+				procIsRecorder(root, name, buffer) &&
+				procOwnedAndAlive(root, name, selfUID, buffer) {
+				return true, nil
+			}
+		}
+		if err == io.EOF {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+}
+
+func (c *Client) recordingRunningForUID(root string, selfPID, selfUID int) (bool, error) {
 	if c.procBuffer == nil {
 		c.procBuffer = make([]byte, 4096)
 	}
 	self := strconv.Itoa(selfPID)
 	matches := func(pid string) bool {
-		// Reading argv is expensive. Only fetch it for a plausible comm.
-		return bytes.Contains(readProcFile(root+"/"+pid+"/comm", c.procBuffer), []byte(recordingCommPrefix)) &&
-			cmdlineHasRecorder(readProcFile(root+"/"+pid+"/cmdline", c.procBuffer))
+		return procIsRecorder(root, pid, c.procBuffer) &&
+			procOwnedAndAlive(root, pid, selfUID, c.procBuffer)
 	}
 	if pid := c.recorderPID; pid != "" && pid != self && matches(pid) {
 		return true, nil
@@ -468,6 +513,327 @@ func (c *Client) recordingRunning(root string, selfPID int) (bool, error) {
 	}
 }
 
+// procIsRecorder checks comm first because reading argv is more expensive; a
+// cmdline read only happens for an exact match on the truncated Linux comm.
+func procIsRecorder(root, pid string, buffer []byte) bool {
+	comm := bytes.TrimSuffix(readProcFile(root+"/"+pid+"/comm", buffer), []byte{'\n'})
+	for _, recorder := range recordingProcesses {
+		if bytes.Equal(comm, recorder.comm) {
+			return cmdlineMatchesExact(readProcFile(root+"/"+pid+"/cmdline", buffer), recorder.name)
+		}
+	}
+	return false
+}
+
+// cmdlineMatchesExact verifies argv[0]'s executable basename matches name
+// exactly, so unrelated tools like wf-recorder-gui or wrapper shells never match.
+func cmdlineMatchesExact(cmdline, name []byte) bool {
+	if len(cmdline) == 0 {
+		return false
+	}
+	argv0 := cmdline
+	if nul := bytes.IndexByte(cmdline, 0); nul >= 0 {
+		argv0 = cmdline[:nul]
+	}
+	if len(argv0) == 0 {
+		return false
+	}
+	if slash := bytes.LastIndexByte(argv0, '/'); slash >= 0 {
+		argv0 = argv0[slash+1:]
+	}
+	return bytes.Equal(argv0, name)
+}
+
+// procOwnedAndAlive verifies real UID matches selfUID and the process is not a
+// zombie or dead.
+func procOwnedAndAlive(root, pid string, selfUID int, buffer []byte) bool {
+	status := readProcFile(root+"/"+pid+"/status", buffer)
+	uid, ok := procUID(status)
+	if !ok || uid != selfUID {
+		return false
+	}
+	state, ok := procState(status)
+	return ok && state != 'Z' && state != 'X' && state != 'x'
+}
+
+// recordingTarget pins a specific recorder process instance across SIGINT,
+// exit polling, and SIGKILL escalation.
+type recordingTarget interface {
+	Signal(sig unix.Signal) error
+	Exited() bool
+	Close()
+}
+
+type targetOpener func(procRoot string, pid, selfUID int, buffer []byte) (recordingTarget, error)
+
+// RunRecordCommand executes a custom OBAR_RECORD_CMD override in its own
+// process group with bounded cleanup on cancellation.
+func RunRecordCommand(ctx context.Context, command string) error {
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return nil
+	}
+	var cmd *exec.Cmd
+	if path, err := exec.LookPath(command); err == nil {
+		cmd = exec.CommandContext(ctx, path)
+	} else {
+		cmd = exec.CommandContext(ctx, "sh", "-c", command)
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = time.Second
+	return cmd.Run()
+}
+
+// StopOrRunRecording runs OBAR_RECORD_CMD when set (with a 30 s cap) or
+// otherwise stops active owned recorders natively (with a 10 s cap). An
+// optional stopFn overrides StopRecording for tests.
+func StopOrRunRecording(ctx context.Context, stopFn func(context.Context) error) error {
+	if command := strings.TrimSpace(os.Getenv("OBAR_RECORD_CMD")); command != "" {
+		runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		return RunRecordCommand(runCtx, command)
+	}
+	if stopFn == nil {
+		stopFn = StopRecording
+	}
+	runCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return stopFn(runCtx)
+}
+
+// StopRecording asks every running screen recorder owned by the current user
+// to stop gracefully with SIGINT, escalating to SIGKILL after a grace period.
+func StopRecording(ctx context.Context) error {
+	return stopRecording(ctx, procRootPath, os.Getpid(), os.Getuid(), openLiveRecorderTarget, 100*time.Millisecond, 5*time.Second)
+}
+
+// stopRecording is the testable core of StopRecording. Targets are pinned via
+// pidfd at discovery time so a reused PID or newly started recorder can never
+// receive stale signals.
+func stopRecording(ctx context.Context, procRoot string, selfPID, selfUID int, openTarget targetOpener, pollInterval, gracePeriod time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if pollInterval <= 0 {
+		pollInterval = 100 * time.Millisecond
+	}
+	if gracePeriod < 0 {
+		gracePeriod = 0
+	}
+	targets, err := openRecorderTargets(ctx, procRoot, selfPID, selfUID, openTarget)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		for _, target := range targets {
+			target.Close()
+		}
+	}()
+	if len(targets) == 0 {
+		return nil
+	}
+
+	var signalErr error
+	recordSignalErr := func(err error) {
+		if err != nil && !errors.Is(err, unix.ESRCH) && signalErr == nil {
+			signalErr = err
+		}
+	}
+	for _, target := range targets {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		recordSignalErr(target.Signal(unix.SIGINT))
+	}
+
+	remaining := append([]recordingTarget(nil), targets...)
+	timer := time.NewTimer(gracePeriod)
+	defer timer.Stop()
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+	for {
+		remaining = filterRemainingTargets(remaining)
+		if len(remaining) == 0 {
+			return signalErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			for _, target := range remaining {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if target.Exited() {
+					continue
+				}
+				recordSignalErr(target.Signal(unix.SIGKILL))
+			}
+			return signalErr
+		case <-ticker.C:
+		}
+	}
+}
+
+func openRecorderTargets(ctx context.Context, procRoot string, selfPID, selfUID int, openTarget targetOpener) ([]recordingTarget, error) {
+	directory, err := os.Open(procRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer directory.Close()
+	self := strconv.Itoa(selfPID)
+	buffer := make([]byte, 4096)
+	var targets []recordingTarget
+	closeAll := func() {
+		for _, target := range targets {
+			target.Close()
+		}
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			closeAll()
+			return nil, err
+		}
+		names, err := directory.Readdirnames(64)
+		for _, name := range names {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				closeAll()
+				return nil, ctxErr
+			}
+			if name == self || !isPID(name) {
+				continue
+			}
+			if !procIsRecorder(procRoot, name, buffer) || !procOwnedAndAlive(procRoot, name, selfUID, buffer) {
+				continue
+			}
+			pid, convErr := strconv.Atoi(name)
+			if convErr != nil {
+				continue
+			}
+			target, openErr := openTarget(procRoot, pid, selfUID, buffer)
+			if openErr != nil {
+				closeAll()
+				return nil, openErr
+			}
+			if target != nil {
+				targets = append(targets, target)
+			}
+		}
+		if err == io.EOF {
+			return targets, nil
+		}
+		if err != nil {
+			closeAll()
+			return nil, err
+		}
+	}
+}
+
+func filterRemainingTargets(targets []recordingTarget) []recordingTarget {
+	alive := targets[:0]
+	for _, target := range targets {
+		if !target.Exited() {
+			alive = append(alive, target)
+		}
+	}
+	return alive
+}
+
+// openLiveRecorderTarget pins a live recorder via Linux pidfd (5.3+) and
+// re-verifies identity and ownership after opening the handle so PID reuse
+// between scan and signal is impossible. If pidfd_open is unavailable or fails
+// for a reason other than ESRCH (process exited), it fails closed rather than
+// falling back to a racy PID kill.
+func openLiveRecorderTarget(procRoot string, pid, selfUID int, buffer []byte) (recordingTarget, error) {
+	return openPidfdRecorderTarget(procRoot, pid, selfUID, unix.PidfdOpen, buffer)
+}
+
+func openPidfdRecorderTarget(procRoot string, pid, selfUID int, pidfdOpen func(int, int) (int, error), buffer []byte) (recordingTarget, error) {
+	pidText := strconv.Itoa(pid)
+	fd, err := pidfdOpen(pid, 0)
+	if err != nil {
+		if errors.Is(err, unix.ESRCH) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("pidfd_open(%d): %w", pid, err)
+	}
+	// Re-verify AFTER opening the pidfd: because fd pins the exact struct pid
+	// instance in the kernel, a post-open match guarantees fd points to our
+	// recorder for its entire lifetime.
+	if !procIsRecorder(procRoot, pidText, buffer) || !procOwnedAndAlive(procRoot, pidText, selfUID, buffer) {
+		_ = unix.Close(fd)
+		return nil, nil
+	}
+	return &pidfdTarget{fd: fd}, nil
+}
+
+type pidfdTarget struct {
+	fd int
+}
+
+func (t *pidfdTarget) Signal(sig unix.Signal) error {
+	return unix.PidfdSendSignal(t.fd, sig, nil, 0)
+}
+
+func (t *pidfdTarget) Exited() bool {
+	fds := []unix.PollFd{{Fd: int32(t.fd), Events: unix.POLLIN}}
+	n, err := unix.Poll(fds, 0)
+	if err != nil {
+		return errors.Is(err, unix.EBADF)
+	}
+	return n > 0 && (fds[0].Revents&(unix.POLLIN|unix.POLLHUP|unix.POLLERR|unix.POLLNVAL)) != 0
+}
+
+func (t *pidfdTarget) Close() {
+	if t.fd >= 0 {
+		_ = unix.Close(t.fd)
+		t.fd = -1
+	}
+}
+
+// procUID returns the real UID from the first Uid: line of /proc/<pid>/status.
+func procUID(status []byte) (int, bool) {
+	for _, line := range bytes.Split(status, []byte{'\n'}) {
+		if !bytes.HasPrefix(line, []byte("Uid:")) {
+			continue
+		}
+		fields := strings.Fields(string(line))
+		if len(fields) < 2 {
+			return 0, false
+		}
+		uid, err := strconv.Atoi(fields[1])
+		if err != nil {
+			return 0, false
+		}
+		return uid, true
+	}
+	return 0, false
+}
+
+// procState returns the single-letter process state from /proc/<pid>/status.
+func procState(status []byte) (byte, bool) {
+	for _, line := range bytes.Split(status, []byte{'\n'}) {
+		if !bytes.HasPrefix(line, []byte("State:")) {
+			continue
+		}
+		fields := strings.Fields(string(line))
+		if len(fields) < 2 || len(fields[1]) == 0 {
+			return 0, false
+		}
+		return fields[1][0], true
+	}
+	return 0, false
+}
+
 func isPID(name string) bool {
 	for i := 0; i < len(name); i++ {
 		if name[i] < '0' || name[i] > '9' {
@@ -491,13 +857,6 @@ func readProcFile(path string, buffer []byte) []byte {
 		return nil
 	}
 	return buffer[:n]
-}
-
-// cmdlineHasRecorder matches any argument, mirroring pgrep -f: a wrapper such
-// as "bash -c 'gpu-screen-recorder ...'" counts as much as the binary itself.
-func cmdlineHasRecorder(cmdline []byte) bool {
-	// The needle contains no NUL, so a match cannot span arguments.
-	return bytes.Contains(cmdline, []byte(recordingProcess))
 }
 
 func (c *Client) setCPU(percentage int, ok bool) {

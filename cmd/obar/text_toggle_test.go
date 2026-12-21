@@ -1,9 +1,9 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/vyrx-dev/obar/internal/settings"
@@ -109,11 +109,11 @@ func TestTextModulesPersistAlongsideMediaPlayer(t *testing.T) {
 func TestTextSettingsFileKeepsUnknownKeys(t *testing.T) {
 	directory := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", directory)
-	path := filepath.Join(directory, "obar", "layout.json")
+	path := filepath.Join(directory, "obar", "config.toml")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	original := `{"version": 1, "settings": {"aiProvider": "opencode-go"}, "future": true}`
+	original := "# user note\nfuture = true\n\n[bar]\nai_provider = \"opencode-go\"\n"
 	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
 		t.Fatalf("write original: %v", err)
 	}
@@ -122,17 +122,12 @@ func TestTextSettingsFileKeepsUnknownKeys(t *testing.T) {
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("read layout: %v", err)
+		t.Fatalf("read config: %v", err)
 	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("layout json: %v", err)
-	}
-	if document["future"] != true {
-		t.Fatalf("future key = %#v, want it preserved", document["future"])
-	}
-	settingsMap, _ := document["settings"].(map[string]any)
-	if settingsMap["aiProvider"] != "opencode-go" {
-		t.Fatalf("settings = %#v, want aiProvider preserved", settingsMap)
+	text := string(data)
+	for _, want := range []string{"# user note", "future = true", `ai_provider = "opencode-go"`, `text = ["cpu"]`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("config.toml missing %q:\n%s", want, text)
+		}
 	}
 }

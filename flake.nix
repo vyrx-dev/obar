@@ -9,10 +9,10 @@
       pkgs = import nixpkgs { inherit system; };
       obar = (pkgs.buildGoModule.override { go = pkgs.go_1_27; }) (finalAttrs: {
         pname = "obar";
-        version = "0.8.4";
+        version = "0.1.0";
         src = ./.;
-        vendorHash = "sha256-AW71pe0Ajl2b/A8DyOVuUZwD+s72Zh2Ho9YFShkDZPw=";
-        subPackages = [ "cmd/obar" ];
+        vendorHash = "sha256-keQczICBSB4olUSf7bPUcGWdDBfe9ZFeBEBc6Zin61M=";
+        subPackages = [ "cmd/obar" "cmd/opill" ];
         nativeBuildInputs = with pkgs; [ pkg-config ];
         buildInputs = with pkgs; [
           freetype
@@ -23,7 +23,7 @@
         env.CGO_ENABLED = 1;
         ldflags = [ "-s" "-w" "-X" "main.version=${finalAttrs.version}" ];
         meta = {
-          description = "Lightweight native Wayland status bar";
+          description = "Lightweight native Wayland status bar and Dynamic Island companion";
           homepage = "https://github.com/vyrx-dev/obar";
           license = pkgs.lib.licenses.mit;
           mainProgram = "obar";
