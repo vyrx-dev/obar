@@ -3,20 +3,33 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Commands · Obar</title>
-<meta name="description" content="Obar and opill flags, IPC commands for cards, notifications, wallpapers, media and OSD, shell switching and compositor bindings.">
+<title>Commands · obar</title>
+<meta name="description" content="obar and opill flags, IPC commands for cards, notifications, wallpapers, media, OSD and shell switching, developer benchmarking flags and compositor bindings.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
-<script>(function(){document.documentElement.classList.add("js");try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
+<script>
+(function () {
+  var root = document.documentElement;
+  root.classList.add("js");
+
+  try {
+    var theme = localStorage.getItem("obar-wiki-theme");
+
+    if (theme === "light" || theme === "dark") {
+      root.setAttribute("data-theme", theme);
+    }
+  } catch (error) {}
+})();
+</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
+    <a class="brand" href="index.html" aria-label="obar home">obar</a>
     <div class="topbar-actions">
-      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to dark mode">
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode" title="Switch to light mode">
         <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
         <svg class="i moon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
       </button>
@@ -40,14 +53,18 @@
         <p class="side-label">Start</p>
         <a href="index.html"><span>Overview</span></a>
         <a href="installation.html"><span>Installation</span></a>
-        <p class="side-label">Use</p>
+        <p class="side-label">Customize</p>
         <a href="configuration.html"><span>Configuration</span></a>
         <a href="modules.html"><span>Modules</span></a>
         <a href="commands.html" aria-current="page"><span>Commands</span></a>
+        <p class="side-label">Features</p>
+        <a href="blur.html"><span>Blur &amp; transparency</span></a>
         <a href="notifications-osd.html"><span>Notifications &amp; OSD</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span></a>
         <p class="side-label">Help</p>
         <a href="troubleshooting.html"><span>Troubleshooting</span></a>
         <p class="side-label">Develop</p>
+        <a href="extending.html"><span>Extending obar</span></a>
         <a href="contributing.html"><span>Contributing</span></a>
       </nav>
     </div>
@@ -68,11 +85,11 @@
         <thead><tr><th>Flag</th><th>Default</th><th>Description</th></tr></thead>
         <tbody>
           <tr><td><code>-version</code></td><td><code>false</code></td><td>Print the version and exit.</td></tr>
-          <tr><td><code>--wiki</code></td><td><code>false</code></td><td>Open the Obar documentation in your default browser and exit.</td></tr>
+          <tr><td><code>--wiki</code></td><td><code>false</code></td><td>Open the obar documentation in your default browser and exit.</td></tr>
           <tr><td><code>--support</code></td><td><code>false</code></td><td>Open the Ko-fi support page in your default browser and exit.</td></tr>
           <tr><td><code>--switch [toggle|obar|opill]</code></td><td><code>toggle</code></td><td>Switch between <code>obar</code> and <code>opill</code> and exit. Bare <code>--switch</code> toggles.</td></tr>
           <tr><td><code>-position</code></td><td><code>bottom</code></td><td>Override <code>bar.position</code> for this session with <code>top</code> or <code>bottom</code>.</td></tr>
-          <tr><td><code>-margin</code></td><td><code>0</code></td><td>Gap in logical pixels between Obar and its screen edge, for coexisting with another bar. Separate from the exclusive zone.</td></tr>
+          <tr><td><code>-margin</code></td><td><code>0</code></td><td>Gap in logical pixels between obar and its screen edge, for coexisting with another bar. Separate from the exclusive zone.</td></tr>
           <tr><td><code>-tray-show-passive</code></td><td><code>false</code></td><td>Show tray items whose StatusNotifierItem status is <code>Passive</code>.</td></tr>
           <tr><td><code>-github</code></td><td><code>true</code></td><td>Use <code>-github=false</code> to hide the GitHub module.</td></tr>
           <tr><td><code>-wallpaper-dir</code></td><td><code>wallpaper.dir</code></td><td>Directory to scan for wallpapers. Repeatable; overrides configuration and the XDG default for this session.</td></tr>
@@ -92,22 +109,26 @@
           <tr><td><code>-output NAME</code></td><td>focused or primary</td><td>Override <code>island.output</code> with a connector name such as <code>eDP-1</code>.</td></tr>
           <tr><td><code>--version</code></td><td><code>false</code></td><td>Print the version and exit.</td></tr>
           <tr><td><code>--help</code></td><td><code>false</code></td><td>Print flags, commands and compositor binding examples, then exit.</td></tr>
+          <tr><td><code>-bench-morph</code></td><td><code>0</code></td><td>Developer benchmark: drive synthetic morph cycles for this duration; <code>0</code> runs the interactive daemon.</td></tr>
+          <tr><td><code>-bench-hz</code></td><td><code>60</code></td><td>Developer benchmark: pacing rate in Hz for <code>-bench-morph</code>, from 30 to 360.</td></tr>
         </tbody>
       </table>
     </div>
 
     <h2 id="ipc">Commands for a running shell</h2>
-    <p>These are one-shot IPC requests. <code>obar</code> listens on <code>$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock</code> and <code>opill</code> listens on <code>$XDG_RUNTIME_DIR/opill-$WAYLAND_DISPLAY.sock</code>. Opening a card works even when its module is hidden, and closing the card releases backends used only by that card. The browser shortcuts <code>--wiki</code> and <code>--support</code> work without a running bar.</p>
+    <p>These are one-shot IPC requests. <code>obar</code> listens on <code>$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock</code> and <code>opill</code> listens on <code>$XDG_RUNTIME_DIR/opill-$WAYLAND_DISPLAY.sock</code>. Each socket enforces a 4096-byte line cap, at most 16 concurrent handlers and read/write deadlines. Opening a card works even when its module is hidden, and closing the card releases backends used only by that card. The browser shortcuts <code>--wiki</code> and <code>--support</code> work without a running bar.</p>
+    <p>Only <code>--osd brightness</code> exists; there is no <code>--osd volume</code> command. <code>--menu</code>, <code>--bar</code>, <code>--notify</code>, <code>--wiki</code> and <code>--support</code> belong to <code>obar</code>. <code>--pill</code>, <code>--media</code> and <code>--recording stop</code> belong to <code>opill</code>. Shell switching, the shared wallpaper change verbs (<code>next</code>, <code>prev</code>, <code>random</code>, <code>set &lt;index&gt;</code>) and <code>--osd brightness</code> work with either shell.</p>
 
+    <div id="obar-ipc">
     <h3 id="shell-switch">Switch between obar and opill</h3>
-    <p>Both binaries share one switch command. It stops the active shell gracefully, starts the requested shell, waits for it to acknowledge readiness, and exits; bare <code>--switch</code> or <code>toggle</code> switches to the other shell. Advisory locks prevent two shells from racing for the same display.</p>
+    <p>Both binaries share one switch command. It stops the active shell gracefully, starts the requested shell, waits for it to acknowledge readiness and exits; bare <code>--switch</code> or <code>toggle</code> switches to the other shell. Advisory locks prevent two shells from racing for the same display, and switching to the only running target is an idempotent no-op.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">obar --switch opill
 opill --switch obar
 obar --switch toggle</code></pre>
     </div>
-    <p>Switching preserves shared wallpaper and OSD actions. Bind <code>obar --wall next|prev|random|set &lt;index&gt;</code> or <code>obar --osd brightness &lt;0..100&gt;</code> once; while <code>opill</code> is running those commands route to the pill socket. The reverse fallback works for <code>opill --wall</code> and <code>opill --osd brightness</code> while <code>obar</code> is running.</p>
+    <p>Switching preserves shared wallpaper and OSD actions. Bind <code>obar --wall next|prev|random|set &lt;index&gt;</code> or <code>obar --osd brightness &lt;0..100&gt;</code> once; while <code>opill</code> is running those commands route to the pill socket. The reverse fallback works for <code>opill --wall</code> and <code>opill --osd brightness</code> while <code>obar</code> is running. Fallback happens only when the primary shell is unavailable before delivery; a command is never replayed after delivery.</p>
 
     <h3 id="open-menu">Open a bar menu</h3>
     <p>Run <code>obar --menu</code> to list card names, or pass one name to open it on the focused output. Clicking a tray icon opens that item's own menu.</p>
@@ -121,75 +142,156 @@ obar --menu timer</code></pre>
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Card names</th><th>Aliases</th></tr></thead>
+        <thead><tr><th>Card</th><th>Aliases</th></tr></thead>
         <tbody>
-          <tr><td><code>ai</code>; <code>battery</code>; <code>bluetooth</code>; <code>cpu</code>; <code>disk</code>; <code>github</code></td><td><code>power</code> for battery</td></tr>
-          <tr><td><code>calendar</code>; <code>timer</code>; <code>notifications</code></td><td><code>clock</code> for calendar; <code>history</code> for notifications</td></tr>
-          <tr><td><code>wifi</code>; <code>media</code>; <code>volume</code></td><td><code>audio</code> for volume</td></tr>
-          <tr><td><code>memory</code>; <code>updates</code></td><td><code>ram</code> for memory; <code>last-update</code> or <code>nix</code> for updates</td></tr>
-          <tr><td><code>layout</code>; <code>wallpaper</code></td><td>None</td></tr>
+          <tr><td><code>ai</code></td><td></td></tr>
+          <tr><td><code>battery</code></td><td><code>power</code></td></tr>
+          <tr><td><code>bluetooth</code></td><td></td></tr>
+          <tr><td><code>calendar</code></td><td><code>clock</code></td></tr>
+          <tr><td><code>cpu</code></td><td></td></tr>
+          <tr><td><code>disk</code></td><td></td></tr>
+          <tr><td><code>github</code></td><td></td></tr>
+          <tr><td><code>layout</code></td><td></td></tr>
+          <tr><td><code>media</code></td><td></td></tr>
+          <tr><td><code>memory</code></td><td><code>ram</code></td></tr>
+          <tr><td><code>notifications</code></td><td><code>history</code></td></tr>
+          <tr><td><code>timer</code></td><td></td></tr>
+          <tr><td><code>updates</code></td><td><code>last-update</code>, <code>nix</code></td></tr>
+          <tr><td><code>volume</code></td><td><code>audio</code></td></tr>
+          <tr><td><code>wallpaper</code></td><td></td></tr>
+          <tr><td><code>wifi</code></td><td></td></tr>
         </tbody>
       </table>
     </div>
+    <p><code>workspaces</code>, <code>recording</code> and <code>tray</code> do not have standalone cards; tray actions operate on individual items. A hidden module can still have its card open through IPC, and backend demand is determined by enabled modules plus open cards.</p>
 
-    <h3 id="obar-ipc">Bar, notifications, OSD and wallpaper</h3>
+    <h3 id="bar-controls">Bar controls</h3>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">obar --bar toggle
-obar --notify dnd on
-obar --notify history
-obar --osd brightness 75
-obar --wall next
-obar --wall set 3</code></pre>
+obar --bar show
+obar --bar hide</code></pre>
     </div>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Command</th><th>Effect</th></tr></thead>
         <tbody>
           <tr><td><code>obar --bar [toggle|show|hide]</code></td><td>Show, hide or toggle the bar on every output. Bare <code>--bar</code> toggles. Session-only; the choice is not persisted.</td></tr>
-          <tr><td><code>obar --notify dismiss-all</code></td><td>Close the current toasts.</td></tr>
-          <tr><td><code>obar --notify restore</code></td><td>Restore the newest retained history entry to the toast strip. Each invocation restores one notification.</td></tr>
-          <tr><td><code>obar --notify history</code></td><td>Open the Notification Center.</td></tr>
-          <tr><td><code>obar --notify dnd [toggle|on|off]</code></td><td>Toggle or set Do Not Disturb. Bare <code>dnd</code> prints <code>on</code> or <code>off</code>.</td></tr>
-          <tr><td><code>obar --osd brightness 75</code></td><td>Show a brightness percentage from 0 to 100 on the focused output. See <a href="notifications-osd.html#external-brightness">external monitor brightness</a>.</td></tr>
-          <tr><td><code>obar --wall [open|next|prev|random|set &lt;index&gt;]</code></td><td>Open the picker or change the wallpaper directly. Bare <code>--wall</code> opens the picker.</td></tr>
         </tbody>
       </table>
     </div>
 
+    <h3 id="notifications">Notifications</h3>
+    <p>The running bar also owns <code>org.freedesktop.Notifications</code>; these commands control its toast strip, retained history and Do Not Disturb state.</p>
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">obar --notify
+obar --notify dismiss-all
+obar --notify restore
+obar --notify history
+obar --notify dnd
+obar --notify dnd toggle
+obar --notify dnd on
+obar --notify dnd off</code></pre>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Command</th><th>Effect</th></tr></thead>
+        <tbody>
+          <tr><td><code>obar --notify</code></td><td>Print the local command list.</td></tr>
+          <tr><td><code>obar --notify dismiss-all</code></td><td>Close every active toast.</td></tr>
+          <tr><td><code>obar --notify restore</code></td><td>Restore the newest retained history entry to the toast strip. Each invocation restores one notification.</td></tr>
+          <tr><td><code>obar --notify history</code></td><td>Open the Notification Center on the focused output.</td></tr>
+          <tr><td><code>obar --notify dnd [toggle|on|off]</code></td><td>Toggle or set Do Not Disturb; bare <code>dnd</code> prints <code>on</code> or <code>off</code>.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>See <a href="notifications-osd.html">Notifications &amp; OSD</a> for toast limits, history retention, native replacement toasts and the OSD.</p>
+
+    <h3 id="wallpaper">Wallpaper</h3>
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">obar --wall
+obar --wall open
+obar --wall next
+obar --wall prev
+obar --wall random
+obar --wall set 3</code></pre>
+    </div>
+    <p><code>obar --wall [open|next|prev|random|set &lt;index&gt;]</code> opens the picker or changes the wallpaper directly; bare <code>--wall</code> opens the picker. The change verbs shared with <code>opill --wall</code> are <code>next</code>, <code>prev</code>, <code>random</code> and <code>set &lt;index&gt;</code>. Changes apply across outputs and survive shell switching. Only <code>obar</code> has the <code>open</code> picker command.</p>
+
+    <h3 id="osd">OSD</h3>
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">obar --osd brightness 75
+opill --osd brightness 70</code></pre>
+    </div>
+    <p><code>--osd brightness &lt;0..100&gt;</code> accepts an integer from 0 through 100 and does not change monitor brightness. With <code>obar</code>, it displays the supplied reading on the focused output: Niri's focused output, then the last output the pointer entered, then the sole output when only one output exists. With several outputs and neither a focused nor a last-entered output, obar draws no OSD. With <code>opill</code>, it displays on the pill's single selected startup output. It is the only OSD command; there is no <code>--osd volume</code>. The volume OSD is raised by scrolling the volume module, scrolling the expanded pill media panel or scrolling a visible volume OSD. See <a href="notifications-osd.html#external-brightness">external monitor brightness</a>.</p>
+    </div>
+
     <h3 id="opill">Companion pill commands</h3>
-    <p>These commands control a running pill over its IPC socket. <code>--wall</code> and <code>--osd</code> also fall back to a running <code>obar</code>, and the same commands from <code>obar</code> fall back to a running <code>opill</code>.</p>
+    <p>These commands control a running pill over its IPC socket. <code>opill --wall next|prev|random|set &lt;index&gt;</code> and <code>opill --osd brightness &lt;0..100&gt;</code> are shared with <code>obar</code> and fall back only when the primary shell is unavailable before delivery. <code>--pill</code>, <code>--media</code> and <code>--recording stop</code> are pill-only.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">opill --pill toggle
+opill --pill expand
+opill --pill collapse
+opill --media play-pause
 opill --media next
+opill --media prev
+opill --media seek +10
+opill --media seek -10
+opill --media seek 50%
 opill --wall random
 opill --osd brightness 70
 opill --recording stop</code></pre>
     </div>
+
+    <h4 id="media">Media and seek</h4>
+    <p><code>opill --media seek</code> accepts either a signed base-10 integer number of seconds with an explicit <code>+</code> or <code>-</code> sign and no trailing <code>s</code>, such as <code>+10</code> or <code>-10</code>, or an unsigned integer percentage from <code>0%</code> through <code>100%</code> with a mandatory <code>%</code> suffix, such as <code>50%</code>. A bare number, a fractional value, a signed percentage or a value above 100% is rejected. Negative operands work without a <code>--</code> separator. <code>playpause</code> is accepted as an alias for <code>play-pause</code>.</p>
+
     <div class="table-wrap" id="opill-ipc">
       <table>
         <thead><tr><th>Command</th><th>Effect</th></tr></thead>
         <tbody>
-          <tr><td><code>opill --pill [toggle|expand|collapse]</code></td><td>Toggle, expand or collapse the pill. Expand and collapse are idempotent and preserve any higher-priority active OSD.</td></tr>
+          <tr><td><code>opill --pill [toggle|expand|collapse]</code></td><td>Toggle, expand or collapse the pill. Bare <code>--pill</code> toggles. Expand and collapse are idempotent and preserve any higher-priority active OSD.</td></tr>
           <tr><td><code>opill --media &lt;play-pause|next|prev&gt;</code></td><td>Send transport control to the selected MPRIS player. <code>playpause</code> is accepted as an alias. Reports a clear error when no player is active.</td></tr>
+          <tr><td><code>opill --media seek &lt;±seconds|percent&gt;</code></td><td>Seek relative to the current position by signed whole seconds or jump to an absolute percentage from 0% to 100% when the player allows it.</td></tr>
           <tr><td><code>opill --wall &lt;next|prev|random|set &lt;index&gt;&gt;</code></td><td>Change the shared wallpaper across outputs without opening thumbnail caches.</td></tr>
-          <tr><td><code>opill --osd brightness &lt;0..100&gt;</code></td><td>Show the brightness OSD on the running pill, matching <code>obar --osd brightness</code>. It displays the level without changing monitor brightness.</td></tr>
+          <tr><td><code>opill --osd brightness &lt;0..100&gt;</code></td><td>Show the brightness OSD on the pill's single selected startup output, matching <code>obar --osd brightness</code>. It displays the level without changing monitor brightness.</td></tr>
           <tr><td><code>opill --recording stop</code></td><td>Stop an active screen recording through the native stop path or <code>OBAR_RECORD_CMD</code>. Only acts when a recording is active and is single-flight.</td></tr>
         </tbody>
       </table>
     </div>
     <p>Set <code>OBAR_RECORD_CMD</code> to override the recording module's click action and <code>opill --recording stop</code> with a custom command. Without it, both use the native stop helper for <code>gpu-screen-recorder</code>, <code>wf-recorder</code> and <code>wl-screenrec</code>.</p>
 
+    <h3 id="developer-benchmarks">Developer benchmarking</h3>
+    <p>These two <code>opill</code> flags drive synthetic morph cycles in a standalone benchmark run. They are real runtime flags, not shipped features, and cannot be combined with one-shot commands.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Flag</th><th>Default</th><th>Behaviour</th></tr></thead>
+        <tbody>
+          <tr><td><code>-bench-morph DURATION</code></td><td><code>0</code></td><td>Run synthetic morph cycles for a Go duration such as <code>10s</code>; <code>0</code> runs the interactive daemon. Negative values are rejected.</td></tr>
+          <tr><td><code>-bench-hz N</code></td><td><code>60</code></td><td>Pacing rate in Hz for <code>-bench-morph</code>, from 30 through 360. Supplying a non-default value without <code>-bench-morph</code> prints usage and exits.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">opill -bench-morph 10s -bench-hz 144</code></pre>
+    </div>
+
     <h2 id="bindings">Compositor keybindings</h2>
-    <p>Bind one-shot commands directly in your compositor. This Niri example expands to switching the pill, changing the wallpaper, controlling media and showing a brightness level.</p>
+    <p>Bind one-shot commands directly in your compositor. This Niri example switches the pill, changes the wallpaper, controls media, seeks, shows a brightness level and toggles the bar.</p>
     <div class="code">
       <div class="code-head"><span>kdl · ~/.config/niri/config.kdl</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-kdl">binds {
     Mod+Shift+Space { spawn "opill" "--pill" "toggle"; }
     Mod+Shift+W     { spawn "obar" "--wall" "random"; }
     XF86AudioPlay   { spawn "opill" "--media" "play-pause"; }
+    Mod+Shift+Right { spawn "opill" "--media" "seek" "+10"; }
     Mod+Shift+B     { spawn "obar" "--osd" "brightness" "70"; }
+    Mod+Shift+H     { spawn "obar" "--bar" "toggle"; }
 }</code></pre>
     </div>
     <p>The same commands on Hyprland:</p>
@@ -198,7 +300,9 @@ opill --recording stop</code></pre>
       <pre><code class="language-ini">bind = SUPER SHIFT, Space, exec, opill --pill toggle
 bind = SUPER SHIFT, W, exec, obar --wall random
 bindl = , XF86AudioPlay, exec, opill --media play-pause
-bind = SUPER SHIFT, B, exec, obar --osd brightness 70</code></pre>
+bind = SUPER SHIFT, Right, exec, opill --media seek +10
+bind = SUPER SHIFT, B, exec, obar --osd brightness 70
+bind = SUPER SHIFT, H, exec, obar --bar toggle</code></pre>
     </div>
 
     <nav class="pager" aria-label="Previous and next">
@@ -206,9 +310,9 @@ bind = SUPER SHIFT, B, exec, obar --osd brightness 70</code></pre>
         <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
         <span class="pager-title">Modules</span>
       </a>
-      <a class="next" href="notifications-osd.html">
+      <a class="next" href="blur.html">
         <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
-        <span class="pager-title">Notifications &amp; OSD</span>
+        <span class="pager-title">Blur &amp; transparency</span>
       </a>
     </nav>
   </main>
@@ -221,8 +325,12 @@ bind = SUPER SHIFT, B, exec, obar --osd brightness 70</code></pre>
       <a href="#ipc">Commands for a running shell</a>
       <a class="sub" href="#shell-switch">Switch shells</a>
       <a class="sub" href="#open-menu">Open a bar menu</a>
-      <a class="sub" href="#obar-ipc">Bar, notifications, OSD and wallpaper</a>
+      <a class="sub" href="#bar-controls">Bar controls</a>
+      <a class="sub" href="#notifications">Notifications</a>
+      <a class="sub" href="#wallpaper">Wallpaper</a>
+      <a class="sub" href="#osd">OSD</a>
       <a class="sub" href="#opill">Companion pill commands</a>
+      <a class="sub" href="#developer-benchmarks">Developer benchmarking</a>
       <a href="#bindings">Compositor keybindings</a>
     </nav>
   </aside>

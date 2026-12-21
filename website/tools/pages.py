@@ -1,4 +1,4 @@
-"""Shared page order and compatibility route tables for the website tools."""
+"""Shared page order, required anchors and asset tables for the website tools."""
 
 from __future__ import annotations
 
@@ -6,60 +6,103 @@ from __future__ import annotations
 CANONICAL_PAGES = [
     ("index.html", "Overview", "Start"),
     ("installation.html", "Installation", "Start"),
-    ("configuration.html", "Configuration", "Use"),
-    ("modules.html", "Modules", "Use"),
-    ("commands.html", "Commands", "Use"),
-    ("notifications-osd.html", "Notifications & OSD", "Use"),
+
+    ("configuration.html", "Configuration", "Customize"),
+    ("modules.html", "Modules", "Customize"),
+    ("commands.html", "Commands", "Customize"),
+
+    ("blur.html", "Blur & transparency", "Features"),
+    ("notifications-osd.html", "Notifications & OSD", "Features"),
+    ("battery-power.html", "Battery & power", "Features"),
+
     ("troubleshooting.html", "Troubleshooting", "Help"),
+
+    ("extending.html", "Extending obar", "Develop"),
     ("contributing.html", "Contributing", "Develop"),
 ]
 
-# The documentation pager begins with Installation and ends with Contributing.
-DOC_PAGES = [page for page in CANONICAL_PAGES if page[0] != "index.html"]
+# The documentation pager follows the ten documentation pages in sidebar order.
+DOC_PAGES = [
+    page for page in CANONICAL_PAGES
+    if page[0] != "index.html"
+]
 
-# Minimal compatibility routes kept outside navigation, pager and Markdown.
-COMPAT_PAGES = {
-    "blur.html": {
-        "target": "configuration.html#translucency",
-        "fragments": {
-            "dim-mode": "configuration.html#translucency",
-            "regions": "configuration.html#translucency",
-            "namespaces": "configuration.html#namespaces",
-            "niri": "configuration.html#niri",
-            "hyprland": "configuration.html#hyprland",
-            "opacity-warning": "configuration.html#translucency",
-            "checklist": "configuration.html#translucency",
-        },
-    },
-    "battery-power.html": {
-        "target": "modules.html#module-battery",
-        "fragments": {
-            "monitoring": "modules.html#module-battery",
-            "popover": "modules.html#module-battery",
-            "profiles": "modules.html#battery-profiles",
-            "threshold": "modules.html#battery-threshold",
-            "sysfs": "modules.html#battery-threshold",
-            "upower": "modules.html#battery-threshold",
-            "udev": "modules.html#battery-udev",
-            "persistence": "modules.html#battery-udev",
-            "degradation": "modules.html#battery-degradation",
-            "verify": "modules.html#battery-verify",
-        },
-    },
-    "extending.html": {
-        "target": "contributing.html#extending",
-        "fragments": {
-            "why": "contributing.html#extending",
-            "anatomy": "contributing.html#extending-anatomy",
-            "renderer": "contributing.html#extending-renderer",
-            "schema": "contributing.html#extending-schema",
-            "bar": "contributing.html#extending-bar",
-            "input": "contributing.html#extending-input",
-            "backend": "contributing.html#extending-backend",
-            "tests": "contributing.html#extending-tests",
-            "checklist": "contributing.html#extending-checklist",
-        },
-    },
+# Redirect routes were folded back into canonical pages.
+COMPAT_PAGES = {}
+
+# Restored and retained deep-link fragments that must resolve on every page.
+REQUIRED_FRAGMENTS = {
+    "index.html": [
+        "hero-title", "demo", "resources", "planned",
+        "supporters", "supporters-title",
+    ],
+    "installation.html": [
+        "requirements", "go", "nix", "releases", "launching",
+        "niri", "other-compositors", "first-steps", "services",
+    ],
+    "configuration.html": [
+        "file", "reference", "view-settings", "theming", "module-settings",
+        "media-settings", "layout-editor", "layout-figure", "module-rows",
+        "gestures", "placement", "placement-diagram", "translucency",
+        "dim-mode", "translucency-diagram", "namespaces", "niri", "hyprland",
+        "live-reload", "example", "top-level", "opill-config", "flags", "ipc",
+    ],
+    "modules.html": [
+        "anatomy", "anatomy-figure", "reference",
+        "module-workspaces", "module-media", "module-recording", "module-tray",
+        "module-updates", "module-nix", "module-cpu", "module-memory",
+        "module-disk", "module-ai", "module-github", "module-bluetooth",
+        "module-wifi", "module-volume", "volume-figure", "module-battery",
+        "battery-figure", "module-clock", "module-wallpaper",
+        "battery-profiles", "battery-threshold", "battery-udev",
+        "battery-degradation", "battery-verify",
+    ],
+    "commands.html": [
+        "flags", "opill-flags", "ipc", "shell-switch", "open-menu",
+        "obar-ipc", "opill", "opill-ipc", "media", "developer-benchmarks",
+        "bindings",
+    ],
+    "blur.html": [
+        "dim-mode", "regions", "namespaces", "niri", "hyprland",
+        "opacity-warning", "checklist", "translucency-diagram",
+    ],
+    "notifications-osd.html": [
+        "daemon", "toast-behavior", "toast-figure", "center", "native",
+        "osd", "osd-figure", "external-brightness", "placement", "ipc",
+    ],
+    "battery-power.html": [
+        "battery-popover-figure", "monitoring", "popover", "profiles", "threshold",
+        "sysfs", "upower", "udev", "persistence", "degradation", "verify",
+    ],
+    "troubleshooting.html": [
+        "missing-modules", "fonts", "workspaces", "notify-conflict",
+        "blur-halo", "charge-limit", "github", "ai", "tray", "outputs",
+        "reset", "report",
+    ],
+    "extending.html": [
+        "why", "anatomy", "renderer", "schema", "bar", "input", "backend",
+        "tests", "checklist",
+    ],
+    "contributing.html": [
+        "documentation", "architecture", "lifecycle-diagram", "packages",
+        "extending", "extending-anatomy", "extending-renderer",
+        "extending-schema", "extending-bar", "extending-input",
+        "extending-backend", "extending-tests", "extending-checklist",
+        "invariants", "build", "skills", "verification", "benchmarks", "testing",
+        "licensing", "workflow",
+    ],
+}
+
+# Byte-for-byte identity for the original walkthrough media restored from
+# 14803d7~1. Shallow deployment checkouts may omit old git objects, so the
+# checker verifies these hashes directly.
+DEMO_ASSETS = {
+    "assets/obar.mp4":
+        "2554312d0cac3fc3b5f7f54b93ca09e0ed981df71067d132c13075224729eed2",
+    "assets/obar.vtt":
+        "56f153072cb3ebbea49c8dde60805e476a9df48af631afdb3368c86391a0495b",
+    "assets/poster.webp":
+        "a8f1f0be66bc08964300377648f25c85239e4a145507d7ea24e26eb07d7bec0a",
 }
 
 # Sorted expected screenshots in website/assets/screenshots.

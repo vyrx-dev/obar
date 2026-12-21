@@ -3,48 +3,263 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Blur and transparency moved · Obar</title>
-<meta name="description" content="The Blur and transparency guide moved into the Configuration page.">
-<link rel="canonical" href="https://vyrx-dev.github.io/obar/configuration.html#translucency">
+<title>Blur &amp; transparency · obar</title>
+<meta name="description" content="How obar's opaque and dim surface modes, ext_background_effect_v1 per-shape blur regions and exact layer namespaces work, with verified Niri rules and locally untested Hyprland examples.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
-<script>(function(){document.documentElement.classList.add("js");try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
 <script>
 (function () {
-  var map = {
-    "dim-mode": "configuration.html#translucency",
-    "regions": "configuration.html#translucency",
-    "namespaces": "configuration.html#namespaces",
-    "niri": "configuration.html#niri",
-    "hyprland": "configuration.html#hyprland",
-    "opacity-warning": "configuration.html#translucency",
-    "checklist": "configuration.html#translucency"
-  };
-  var key = decodeURIComponent(window.location.hash.replace(/^#/, ""));
-  window.location.replace(map[key] || "configuration.html#translucency");
+  var root = document.documentElement;
+  root.classList.add("js");
+
+  try {
+    var theme = localStorage.getItem("obar-wiki-theme");
+
+    if (theme === "light" || theme === "dark") {
+      root.setAttribute("data-theme", theme);
+    }
+  } catch (error) {}
 })();
 </script>
-<noscript><meta http-equiv="refresh" content="0; url=configuration.html#translucency"></noscript>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
+    <a class="brand" href="index.html" aria-label="obar home">obar</a>
     <div class="topbar-actions">
-      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to dark mode">
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode" title="Switch to light mode">
         <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
         <svg class="i moon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
+      </button>
+      <button class="icon-btn menu-toggle" type="button" data-drawer-toggle aria-expanded="false" aria-controls="wiki-sidebar" aria-label="Open documentation menu">
+        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#menu"/></svg>
       </button>
     </div>
   </div>
 </header>
 
-<main class="content compat-page" id="main">
-  <h1>Blur and transparency moved</h1>
-  <p>Translucent mode, per-shape blur regions, layer namespaces and compositor rules now live under <a href="configuration.html#translucency">Configuration: What gets blurred</a>.</p>
-</main>
+<div class="shell">
+  <aside class="sidebar" id="wiki-sidebar">
+    <div class="side-inner">
+      <div class="side-head">
+        <span class="mono">documentation</span>
+        <button class="icon-btn" type="button" data-drawer-close aria-label="Close documentation menu">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg>
+        </button>
+      </div>
+      <nav class="side-nav" aria-label="Documentation">
+        <p class="side-label">Start</p>
+        <a href="index.html"><span>Overview</span></a>
+        <a href="installation.html"><span>Installation</span></a>
+        <p class="side-label">Customize</p>
+        <a href="configuration.html"><span>Configuration</span></a>
+        <a href="modules.html"><span>Modules</span></a>
+        <a href="commands.html"><span>Commands</span></a>
+        <p class="side-label">Features</p>
+        <a href="blur.html" aria-current="page"><span>Blur &amp; transparency</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span></a>
+        <p class="side-label">Help</p>
+        <a href="troubleshooting.html"><span>Troubleshooting</span></a>
+        <p class="side-label">Develop</p>
+        <a href="extending.html"><span>Extending obar</span></a>
+        <a href="contributing.html"><span>Contributing</span></a>
+      </nav>
+    </div>
+  </aside>
+  <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
+
+  <main class="content" id="main">
+    <header class="page-head">
+      <h1>Blur &amp; transparency</h1>
+      <p class="lead">Double-click empty bar space to switch between opaque and translucent surfaces. obar lowers the base plane and leaves text sharp; your compositor controls blur behind it.</p>
+      <p class="md-link"><a href="docs.md">View as Markdown</a></p>
+    </header>
+
+    <h2 id="dim-mode">Translucent mode</h2>
+    <p>Double-click an empty part of the bar. The base surface alpha switches between <code>1.0</code> and <code>0.85</code> (stored as <code>217</code> out of <code>255</code>). The same choice can be written directly; <code>bar.surface_opacity = "opaque"</code> is the default.</p>
+    <div class="code">
+      <div class="code-head"><span>toml · config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-toml">[bar]
+surface_opacity = "dim"</code></pre>
+    </div>
+    <p>Dim mode lowers only the base fill of the bar, menu cards, the OSD capsule and notification toasts to 217/255. Text, icons, borders, dividers and inner panels stay opaque, so the clock remains readable and the hairlines do not disappear. obar lowers the plane, not the ink.</p>
+
+    <figure class="diagram" id="translucency-diagram">
+      <div class="diagram-wide">
+        <svg viewBox="0 0 720 230" role="img" aria-labelledby="blur-title blur-desc">
+          <title id="blur-title">What gets blurred in translucent mode</title>
+          <desc id="blur-desc">Three flat layers with a slight horizontal offset: wallpaper, a rounded compositor blur region, and a crisp native foreground whose text stays sharp.</desc>
+          <g class="sketch">
+            <path d="M24 54 C80 53.6 180 54.4 236 54 C237.4 54 238 55 238 56.3 L237.6 176.5 C237.6 177.7 236.8 178.4 235.5 178.4 L25.5 178 C24.2 178 24 177.2 24 176 L24.3 56 C24.3 54.8 25 54 25.7 54"/>
+            <path d="M34 146 C72 124 100 128 128 112 C152 98 176 90 228 84" class="soft"/>
+            <path d="M34 162 C84 144 132 148 176 132 C198 124 218 124 228 120" class="soft"/>
+            <circle cx="84" cy="86" r="14"/>
+          </g>
+          <g class="blur-region">
+            <path d="M218 44 C278 43.5 388 44.5 438 44 C440.2 44 441 45 441 47.3 L440.6 160.5 C440.6 162.3 439.6 163.3 437.8 163.3 L220.2 163 C218.4 163 218 162 218 160 L218.4 46.5 C218.4 44.8 219.2 44 220.4 44"/>
+          </g>
+          <path class="sketch sage-stroke" d="M322 30 C318 36 315 42 313 50"/>
+          <path class="sage-stroke" d="M307 45 L313 51 L319 44" fill="none"/>
+          <text class="diagram-label" x="326" y="26">Compositor blur region</text>
+          <g class="sketch">
+            <path d="M424 34 C502 33.5 620 34.4 650 34 C651.6 34 652 35 652 36.4 L651.6 162.5 C651.6 163.8 650.7 164.4 649.5 164.4 L425.5 164 C424.2 164 424 163.2 424 162 L424.3 36 C424.3 34.8 425 34 425.8 34"/>
+          </g>
+          <g class="foreground-mark">
+            <path d="M440 50 C470 49.7 592 50.3 636 50 C637 50 638 51 638 52 L637.7 72 C637.7 73 636.8 73.4 636 73.4 L440.3 73 C439.3 73 439 72.3 439 71 L439.3 52 C439.3 51 439.8 50 440.5 50" />
+            <circle cx="459" cy="61.5" r="3.4"/>
+            <path d="M477 61.5 L498 61.5"/>
+            <path d="M610 61.5 L626 61.5"/>
+          </g>
+          <text class="diagram-label" x="538" y="126" text-anchor="middle">Text stays sharp.</text>
+          <text class="diagram-label" x="130" y="202" text-anchor="middle">Wallpaper</text>
+          <text class="diagram-label" x="330" y="202" text-anchor="middle">Blur region</text>
+          <text class="diagram-label" x="538" y="202" text-anchor="middle">Native foreground</text>
+        </svg>
+      </div>
+      <div class="diagram-narrow">
+        <svg viewBox="0 0 280 440" role="img" aria-labelledby="blur-narrow-title blur-narrow-desc">
+          <title id="blur-narrow-title">What gets blurred in translucent mode</title>
+          <desc id="blur-narrow-desc">Three flat layers stacked vertically: wallpaper, a rounded compositor blur region, and a crisp native foreground whose text stays sharp.</desc>
+          <g class="sketch">
+            <path d="M20 32 C66 31.7 150 32.3 194 32 C195.2 32 196 33 196 34.2 L195.6 122.5 C195.6 123.5 194.8 124.2 193.6 124.2 L21.4 124 C20.2 124 20 123.2 20 122 L20.3 34 C20.3 33 20.8 32 21.5 32"/>
+            <path d="M30 104 C62 88 84 92 108 82 C130 72 154 68 190 66" class="soft"/>
+            <circle cx="68" cy="54" r="10"/>
+          </g>
+          <g class="blur-region">
+            <path d="M36 154 C94 153.6 188 154.4 232 154 C234 154 235 155 235 156.8 L234.6 242.5 C234.6 244 233.6 245 232 245 L38 244.8 C36.4 244.8 36 244 36 242.4 L36.4 156.5 C36.4 155 37 154 38 154"/>
+          </g>
+          <path class="sketch sage-stroke" d="M134 142 C134 146 132 149 129 152"/>
+          <path class="sage-stroke" d="M123 148 L129 154 L136 149" fill="none"/>
+          <text class="diagram-label" x="140" y="136" text-anchor="middle">Compositor blur region</text>
+          <g class="sketch">
+            <path d="M54 276 C116 275.6 198 276.4 242 276 C243.5 276 244 277 244 278.4 L243.6 366.5 C243.6 367.8 242.7 368.5 241.5 368.5 L55.5 368 C54.2 368 54 367.2 54 366 L54.3 278 C54.3 276.8 55 276 55.8 276"/>
+          </g>
+          <g class="foreground-mark">
+            <path d="M70 294 C100 293.7 218 294.3 228 294 C229 294 230 295 230 296 L229.7 316 C229.7 317 228.8 317.4 228 317.4 L70.3 317 C69.3 317 69 316.3 69 315 L69.3 296 C69.3 295 69.8 294 70.5 294"/>
+            <circle cx="89" cy="305.5" r="3.2"/>
+            <path d="M107 305.5 L128 305.5"/>
+            <path d="M206 305.5 L218 305.5"/>
+          </g>
+          <text class="diagram-label" x="150" y="350" text-anchor="middle">Text stays sharp.</text>
+          <text class="diagram-label" x="140" y="398" text-anchor="middle">Wallpaper, blur, foreground</text>
+        </svg>
+      </div>
+      <p class="diagram-alternative">The compositor blurs the wallpaper inside a rounded region behind the bar and cards. obar draws its native foreground afterwards, so text, icons and strokes stay sharp.</p>
+      <figcaption>Why lowering a whole window with compositor opacity softens text, while obar lowers only the base surface.</figcaption>
+    </figure>
+
+    <h2 id="regions">Per-shape blur regions</h2>
+    <p>obar binds <code>ext_background_effect_v1</code> when the compositor advertises it and submits per-shape blur regions derived from the same geometry it paints, including inward rounding so HiDPI edges and animations never leak into transparent corners. Compositor support determines whether the backdrop is actually blurred; compositors without layer blur still render the 217/255 translucent surface, and only the blur behind it depends on compositor support.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Surface</th><th>Region</th></tr></thead>
+        <tbody>
+          <tr><td><code>obar</code></td><td>The full bar strip while dimmed; an explicit empty region while opaque.</td></tr>
+          <tr><td><code>obar-menu</code></td><td>The animated card or prompt plate, clipped to the card rect and its per-corner radii.</td></tr>
+          <tr><td><code>obar-osd</code></td><td>The capsule shape, not its bounding box.</td></tr>
+          <tr><td><code>obar-notify</code></td><td>One rounded region per toast, clipped square at the sliding right edge so empty strip padding is never frosted.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>In opaque mode or while hidden, obar submits an explicit empty region, never a null region, so a compositor with no opacity effect pays nothing and draws no corner halo.</p>
+
+    <h2 id="namespaces">Layer namespaces</h2>
+    <p>Layer namespaces are the contract between the client and compositor rules. Blur only these four visible namespaces:</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Namespace</th><th>Role</th><th>Blur?</th></tr></thead>
+        <tbody>
+          <tr><td><code>obar</code></td><td>Bar strip on the top layer.</td><td>Yes</td></tr>
+          <tr><td><code>obar-menu</code></td><td>Popup cards, prompts and pickers.</td><td>Yes</td></tr>
+          <tr><td><code>obar-osd</code></td><td>Brightness and volume capsule.</td><td>Yes</td></tr>
+          <tr><td><code>obar-notify</code></td><td>Notification strip, one rounded region per toast.</td><td>Yes</td></tr>
+          <tr><td><code>obar-menu-catcher</code></td><td>Transparent full-screen outside-click catcher.</td><td>Never</td></tr>
+          <tr><td><code>obar-drag-preview</code></td><td>Temporary drag ghost strip.</td><td>Never</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>A broad expression such as <code>^obar</code> matches both <code>obar-menu-catcher</code> and <code>obar-drag-preview</code>. Anchor each pattern with <code>$</code> or list the four exact names.</p>
+
+    <h2 id="niri">Niri</h2>
+    <p>Verified against Niri 26.04 and later. Match each full namespace exactly and enable background blur with <code>xray</code>.</p>
+    <div class="code">
+      <div class="code-head"><span>kdl · ~/.config/niri/config.kdl</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-kdl">layer-rule {
+    match namespace="^obar$"
+    match namespace="^obar-menu$"
+    match namespace="^obar-osd$"
+    match namespace="^obar-notify$"
+    background-effect {
+        blur true
+        xray true
+    }
+}</code></pre>
+    </div>
+    <p>Restart or reload Niri after editing the config, then double-click the bar to enter translucent mode. The bar strip, open cards and visible toasts should pick up the wallpaper behind them.</p>
+
+    <h2 id="hyprland">Hyprland</h2>
+    <p>Documented for compositors with layer blur rules. This snippet is not locally tested by the project; adjust it to your Hyprland version if the syntax has moved.</p>
+    <div class="code">
+      <div class="code-head"><span>ini · hyprland.conf</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-ini">layerrule = blur, ^obar$
+layerrule = xray 1, ^obar$
+layerrule = ignorealpha 0.1, ^obar$
+
+layerrule = blur, ^obar-menu$
+layerrule = xray 1, ^obar-menu$
+layerrule = ignorealpha 0.1, ^obar-menu$
+
+layerrule = blur, ^obar-osd$
+layerrule = xray 1, ^obar-osd$
+layerrule = ignorealpha 0.1, ^obar-osd$
+
+layerrule = blur, ^obar-notify$
+layerrule = xray 1, ^obar-notify$
+layerrule = ignorealpha 0.1, ^obar-notify$</code></pre>
+    </div>
+
+    <h2 id="opacity-warning">Do not set compositor opacity</h2>
+    <div class="callout warn">
+      <p><strong>Do not fade the layer with compositor opacity.</strong> A rule such as <code>opacity 0.85</code> on <code>obar</code> fades text, icons, borders and inner panels along with the background and ignores obar's per-shape regions. Use <code>bar.surface_opacity</code> or the double-click gesture instead.</p>
+    </div>
+    <p>While opaque, obar submits an empty blur region, so a halo that remains while opaque means a catch-all compositor rule is blurring the surface anyway. The diagnostic commands are in <a href="troubleshooting.html#blur-halo">Troubleshooting</a>.</p>
+
+    <h2 id="checklist">Checklist</h2>
+    <ol>
+      <li><strong>Switch to translucent mode:</strong> double-click empty bar space or set <code>bar.surface_opacity = "dim"</code>. The base surface becomes 0.85; text stays opaque.</li>
+      <li><strong>Add exact layer rules:</strong> blur <code>obar</code>, <code>obar-menu</code>, <code>obar-osd</code> and <code>obar-notify</code>. Never blur the catcher or drag preview.</li>
+      <li><strong>Leave compositor opacity alone:</strong> obar controls its own base alpha and submits matching rounded regions.</li>
+      <li><strong>Return to opaque whenever you like:</strong> another double-click returns to 1.0 and submits an empty region, so the compositor pays no blur cost and draws no corner halo.</li>
+    </ol>
+
+    <nav class="pager" aria-label="Previous and next">
+      <a class="prev" href="commands.html">
+        <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
+        <span class="pager-title">Commands</span>
+      </a>
+      <a class="next" href="notifications-osd.html">
+        <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
+        <span class="pager-title">Notifications &amp; OSD</span>
+      </a>
+    </nav>
+  </main>
+
+  <aside class="toc" aria-label="On this page">
+    <p class="toc-label">On this page</p>
+    <nav>
+      <a href="#dim-mode">Translucent mode</a>
+      <a href="#regions">Per-shape blur regions</a>
+      <a href="#namespaces">Layer namespaces</a>
+      <a href="#niri">Niri</a>
+      <a href="#hyprland">Hyprland</a>
+      <a href="#opacity-warning">Compositor opacity</a>
+      <a href="#checklist">Checklist</a>
+    </nav>
+  </aside>
+</div>
 
 <footer class="site-footer">
   <div class="footer-inner">

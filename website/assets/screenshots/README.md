@@ -26,23 +26,36 @@ nix develop --command ./scripts/render-website.sh /tmp/obar-caps-b
 diff -r /tmp/obar-caps-a /tmp/obar-caps-b
 ```
 
-Files:
+Files and current placement:
 
 - `bar.png`, `bar-left.png`, `bar-center.png`, `bar-right.png`: full 712 px bar
-  anatomy and detail crops for narrow layouts.
-- `hero-battery.png`, `hero-battery-mobile.png`: overview hero with the Battery
-  menu open at 78%, Balanced and an 80% charge limit, plus the narrow crop.
-- `menu-battery.png`, `menu-layout.png`, `menu-media.png`, `menu-volume.png`,
-  `menu-wifi.png`: native 1:1 menu captures with `border_radius = 14` and dim
-  surfaces.
+  anatomy and the three 288 px stacked detail crops for narrow layouts on
+  `modules.html`.
+- `menu-media.png`, `menu-wifi.png`, `menu-volume.png`: native menu captures on
+  `modules.html` beside their module explanations. Volume carries Output,
+  Input and Applications annotations.
+- `hero-battery.png`, `hero-battery-mobile.png`: Battery menu context at 78%,
+  Balanced and an 80% charge limit on `modules.html`, with the 288 px narrow
+  crop replacing the 712 px wide capture below 712 px.
+- `menu-layout.png`: annotated three-column layout editor on
+  `configuration.html`.
+- `pill-media.png`, `pill-expanded.png`: earlier compact and expanded pill
+  captures on `configuration.html`, inside the labelled disclosure. Both were
+  generated from `98a9df3`, before PR #152 introduced the current compact
+  media presentation and expanded seeking controls; they must not be presented
+  as the latest pill design.
 - `notification-strip.png`: two settled fictional notifications pinned under
-  the top bar.
-- `osd-states.png`: five 240x54 native OSD states under the top bar. The first
-  capsule sits at its real pinned position; the remaining four are an editorial
-  comparison, not simultaneous overlays.
-- `pill-media.png`, `pill-expanded.png`: `opill` compact playing media and
-  enabled expanded media controls on the same wallpaper without a bar rail.
+  the top bar on `notifications-osd.html`.
+- `osd-states.png`: five 240x54 native OSD states under the top bar on
+  `notifications-osd.html`. The first capsule sits at its real pinned position;
+  the remaining four are an editorial comparison of states, not simultaneous
+  overlays. Only one OSD appears at a time.
+- `menu-battery.png`: annotated Battery control reference on
+  `battery-power.html`.
 
 Display every capture at 1:1 CSS pixels with explicit logical `width` and
-`height` attributes matching the manifest. Never scale a desktop menu down;
-use a keyboard-focusable horizontal scroll region on narrow screens.
+`height` attributes matching the manifest, wrapped in a keyboard-focusable
+`.figure-scroll` region so only the capture scrolls locally on narrow screens.
+Never scale a desktop menu down, and never add shadows, device frames or
+ornamental backgrounds. All screenshots lazy-load; the Overview uses the
+restored walkthrough video and poster instead of PNG captures.

@@ -3,20 +3,33 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Modules · Obar</title>
-<meta name="description" content="All fifteen Obar bar modules and the wallpaper picker: sources, dependencies, interactions, controls and configuration.">
+<title>Modules · obar</title>
+<meta name="description" content="All fifteen obar bar modules and the built-in wallpaper picker: what each displays, interactions, controls, backend requirements and fallbacks.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
-<script>(function(){document.documentElement.classList.add("js");try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
+<script>
+(function () {
+  var root = document.documentElement;
+  root.classList.add("js");
+
+  try {
+    var theme = localStorage.getItem("obar-wiki-theme");
+
+    if (theme === "light" || theme === "dark") {
+      root.setAttribute("data-theme", theme);
+    }
+  } catch (error) {}
+})();
+</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
+    <a class="brand" href="index.html" aria-label="obar home">obar</a>
     <div class="topbar-actions">
-      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to dark mode">
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode" title="Switch to light mode">
         <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
         <svg class="i moon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
       </button>
@@ -40,14 +53,18 @@
         <p class="side-label">Start</p>
         <a href="index.html"><span>Overview</span></a>
         <a href="installation.html"><span>Installation</span></a>
-        <p class="side-label">Use</p>
+        <p class="side-label">Customize</p>
         <a href="configuration.html"><span>Configuration</span></a>
         <a href="modules.html" aria-current="page"><span>Modules</span></a>
         <a href="commands.html"><span>Commands</span></a>
+        <p class="side-label">Features</p>
+        <a href="blur.html"><span>Blur &amp; transparency</span></a>
         <a href="notifications-osd.html"><span>Notifications &amp; OSD</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span></a>
         <p class="side-label">Help</p>
         <a href="troubleshooting.html"><span>Troubleshooting</span></a>
         <p class="side-label">Develop</p>
+        <a href="extending.html"><span>Extending obar</span></a>
         <a href="contributing.html"><span>Contributing</span></a>
       </nav>
     </div>
@@ -57,17 +74,17 @@
   <main class="content" id="main">
     <header class="page-head">
       <h1>Modules</h1>
-      <p class="lead">Obar ships fifteen bar modules and a built-in wallpaper picker. Each module appears only when its feature is enabled and its backend is available; a missing service hides the module or shows a placeholder instead of crashing the bar.</p>
+      <p class="lead">obar ships fifteen bar modules and a built-in wallpaper picker. Each module appears only when its feature is enabled and its backend is available; a missing service hides the module or shows a placeholder instead of crashing the bar.</p>
       <p class="md-link"><a href="docs.md">View as Markdown</a></p>
     </header>
 
     <h2 id="anatomy">Bar anatomy</h2>
     <p>The bar is organised into three sections: left-aligned modules, an optional centered group and a right-aligned chain. Click a module to open its card, middle-click supported modules to switch between icons and text labels, and right-click empty space to open the <a href="configuration.html#layout-editor">layout editor</a>.</p>
 
-    <figure class="pond pond-below" id="anatomy-figure">
+    <figure class="pond pond-below" id="anatomy-figure" data-width="288">
       <div class="pond-anchors" style="--shot-w: 712px">
         <div class="figure-scroll bar-wide" tabindex="0" role="region" aria-label="Native bar anatomy capture, scroll horizontally if needed">
-          <img src="assets/screenshots/bar.png" width="712" height="64" loading="lazy" decoding="async" alt="Obar top bar with four workspaces on the left, the playing track Night Drive in the center, and Bluetooth, Wi-Fi, volume, battery and clock on the right, over a blurred alpine wallpaper.">
+          <img src="assets/screenshots/bar.png" width="712" height="64" loading="lazy" decoding="async" alt="obar top bar with four workspaces on the left, the playing track Night Drive in the center, and Bluetooth, Wi-Fi, volume, battery and clock on the right, over a blurred alpine wallpaper.">
         </div>
         <div class="bar-details">
           <div class="figure-scroll" tabindex="0" role="region" aria-label="Native left bar detail, scroll horizontally if needed">
@@ -80,6 +97,7 @@
             <img src="assets/screenshots/bar-right.png" width="288" height="64" loading="lazy" decoding="async" alt="Right side of the bar showing Bluetooth, Wi-Fi, volume, battery and the clock at 10:24.">
           </div>
         </div>
+        <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
         <dl class="pond-columns">
           <div style="--x: 4.49%; --note-w: 185px; --note-shift: 0%"><dt>Workspaces</dt><dd>Click to focus or scroll to step through the row.</dd></div>
           <div style="--x: 50%; --note-w: 190px; --note-shift: -50%"><dt>Media</dt><dd>Click for player controls; right-click to play or pause.</dd></div>
@@ -109,167 +127,102 @@
       <li><a href="#module-wallpaper"><code>wallpaper</code></a> (picker)</li>
     </ul>
 
+    <h2 id="group-workspaces-media">Workspaces and media</h2>
+
     <article class="module-doc" id="module-workspaces">
       <h3><code>workspaces</code> <span class="slot">left by default</span></h3>
-      <dl class="facts">
-        <div><dt>source</dt><dd>Niri <code>$NIRI_SOCKET</code> JSON event stream</dd></div>
-        <div><dt>requires</dt><dd>Niri with <code>$NIRI_SOCKET</code> in the session environment</dd></div>
-        <div><dt>states</dt><dd>focused, active elsewhere, urgent, inactive</dd></div>
-        <div><dt>actions</dt><dd>left-click focus, scroll to step, middle-click style</dd></div>
-      </dl>
-      <p>Left-click an inactive workspace to focus it, or scroll over the row to step through workspaces on that output. Middle-click switches between numbered and pill styles; the choice persists as <code>bar.workspace_style</code> in <code>config.toml</code>. In pill style a bright capsule marks the focused workspace, a quieter capsule marks the active workspace on another monitor, and a red dot signals urgency. Without <code>$NIRI_SOCKET</code> the row is absent and the rest of the bar is unchanged.</p>
+      <p>Workspaces read Niri's JSON event stream from <code>$NIRI_SOCKET</code>, so workspace integration currently requires Niri. Left-click an inactive workspace to focus it, or scroll over the row to step through workspaces on that output. In pill style a bright capsule marks the focused workspace, a quieter capsule marks the active workspace on another monitor, and a red dot signals urgency. Middle-click the row to switch between numbered and pill styles; the choice persists as <code>bar.workspace_style</code> in <code>config.toml</code>. Without <code>$NIRI_SOCKET</code> the row is absent and the rest of the bar is unchanged.</p>
     </article>
 
     <article class="module-doc" id="module-media">
       <h3><code>media</code> <span class="slot">center by default</span></h3>
-      <dl class="facts">
-        <div><dt>source</dt><dd>MPRIS over the session D-Bus</dd></div>
-        <div><dt>requires</dt><dd>Session bus and an MPRIS player publishing artist or title</dd></div>
-        <div><dt>label</dt><dd>headphones plus title, capped at 32 runes</dd></div>
-        <div><dt>actions</dt><dd>left card, right play or pause, middle compact label</dd></div>
-      </dl>
-      <p>Left-click opens the card to seek, change tracks, play or pause, or pin a player. A check marks the saved selection; choosing Automatic clears the pin, and a disconnected pin falls back to the active player until it returns. Right-click the bar label toggles play or pause. Middle-click hides the title and keeps the headphones icon, persisted as <code>media.compact</code>.</p>
-      <p>Cover art accepts local <code>file://</code> and <code>data:</code> URLs only, capped at 2 MB and 16 megapixels; remote art falls back to a neutral placeholder. The label hides when no eligible player is present, and the card says <code>no media</code>.</p>
-      <figure class="shot">
+      <p>Media reads MPRIS over the session bus and shows the headphones glyph plus the track title, capped at 32 runes. Left-click opens the card to seek, change tracks, play or pause, or pin a player; right-click the bar label toggles play or pause, and middle-click hides the title while keeping the headphones icon, persisted as <code>media.compact</code>. A check marks the saved player selection; choosing Automatic clears the pin, and a disconnected pin falls back to the active player until it returns.</p>
+      <p>Cover art accepts local <code>file://</code> and <code>data:</code> URLs only, capped at 2 MB and 16 megapixels; remote art falls back to a neutral placeholder. A player must publish artist or title to appear. The label hides when no eligible player is present, and the card says <code>no media</code>.</p>
+      <figure class="shot" id="media-figure" data-width="492">
         <div class="figure-scroll" tabindex="0" role="region" aria-label="Native media menu capture, scroll horizontally if needed">
           <img src="assets/screenshots/menu-media.png" width="492" height="244" loading="lazy" decoding="async" alt="Native media menu showing Night Drive by Violet Arc with cover art, progress bar and transport controls.">
         </div>
+        <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
         <figcaption>Native media menu at 1:1 scale, border_radius = 14, with dim surfaces.</figcaption>
       </figure>
     </article>
 
+    <h2 id="group-recording-tray">Recording and tray</h2>
+
     <article class="module-doc" id="module-recording">
       <h3><code>recording</code> <span class="slot">right by default</span></h3>
-      <dl class="facts">
-        <div><dt>source</dt><dd><code>/proc</code> scan for <code>gpu-screen-recorder</code>, <code>wf-recorder</code> and <code>wl-screenrec</code></dd></div>
-        <div><dt>state</dt><dd>red dot while recording, hidden otherwise</dd></div>
-        <div><dt>action</dt><dd>left-click stops matching owned recorders or runs <code>OBAR_RECORD_CMD</code></dd></div>
-        <div><dt>cadence</dt><dd>shared two-second system tick; no dedicated timer</dd></div>
-      </dl>
-      <p>The dot appears only while a supported recorder owned by your user is running. By default clicking it sends <code>SIGINT</code> to every matching owned recorder, waits up to 5 seconds for each to finalize, then escalates to <code>SIGKILL</code> only for those still running. Set <code>OBAR_RECORD_CMD</code> to run a custom command instead. The module never starts a recorder by itself.</p>
+      <p>Recording shows a red dot only while a supported recorder owned by your user is running: <code>gpu-screen-recorder</code>, <code>wf-recorder</code> or <code>wl-screenrec</code>. Detection scans <code>/proc</code> on the shared two-second system tick when the module is demanded. Left-click sends <code>SIGINT</code> to every matching owned recorder, waits up to 5 seconds for each to finalize, then escalates to <code>SIGKILL</code> only for those still running. Set <code>OBAR_RECORD_CMD</code> to run a custom command instead; the module never starts a recorder by itself.</p>
     </article>
 
     <article class="module-doc" id="module-tray">
       <h3><code>tray</code> <span class="slot">right by default</span></h3>
-      <dl class="facts">
-        <div><dt>source</dt><dd>StatusNotifierItem and <code>com.canonical.dbusmenu</code></dd></div>
-        <div><dt>requires</dt><dd>Session bus and StatusNotifierItem applications</dd></div>
-        <div><dt>modes</dt><dd><code>normal</code> icon row or <code>drawer</code></dd></div>
-        <div><dt>actions</dt><dd>left activate, right context menu, middle toggle mode</dd></div>
-      </dl>
-      <p>Obar registers with an existing StatusNotifierWatcher, or acquires the watcher name itself and acts as host. Left-click activates an icon or opens its menu when the item sets <code>ItemIsMenu</code>; right-click opens the context menu. Middle-click toggles between the normal icon row and a hover drawer, persisted as <code>bar.tray_mode</code>. Passive items stay hidden unless launched with <code>-tray-show-passive</code>; a missing icon draws a dim placeholder instead of a hole in the chain.</p>
+      <p>Tray uses StatusNotifierItem and <code>com.canonical.dbusmenu</code> over the session bus. obar registers with an existing StatusNotifierWatcher, or acquires the watcher name itself and acts as host. Left-click activates an icon or opens its menu when the item sets <code>ItemIsMenu</code>; right-click opens the context menu, and middle-click toggles between the normal icon row and a hover drawer saved as <code>bar.tray_mode</code>. Passive items stay hidden unless launched with <code>-tray-show-passive</code>; a missing icon draws a dim placeholder instead of a hole in the chain.</p>
     </article>
+
+    <h2 id="group-system-usage">System and usage</h2>
 
     <article class="module-doc" id="module-updates">
       <h3><span id="module-nix"></span><code>updates</code> <span class="slot">right by default, labelled last update</span></h3>
-      <dl class="facts">
-        <div><dt>source</dt><dd>auto-detected distribution upgrade log, or NixOS revision and generations</dd></div>
-        <div><dt>thresholds</dt><dd>ok below 7 days, warning 7 to 13 days, critical 14 days or more</dd></div>
-        <div><dt>text mode</dt><dd>yes, for example <code>update 8d</code></dd></div>
-        <div><dt>aliases</dt><dd>CLI menu names <code>last-update</code> and <code>nix</code>; legacy config ID <code>nix</code> migrates to <code>updates</code></dd></div>
-      </dl>
-      <p>The module shows whole days since the last real package upgrade and draws a Nerd Font distribution logo with a family and generic fallback chain. Repository synchronisation never counts as an upgrade. Detection reads <code>/etc/os-release</code> and one family source: NixOS generations and <code>flake.lock</code>; Arch family <code>pacman.log</code>; Ubuntu and Debian family APT <code>history.log</code>; Fedora family DNF4/DNF5 history; Void <code>xbps</code> logs; openSUSE <code>zypp/history</code>. On NixOS it shows the age of the running nixpkgs revision with <code>flake.lock</code> fallback, and the card labels the date source as <code>nixpkgs revision</code>, <code>locked nixpkgs</code> or <code>flake.lock modified</code>, plus kept numbered generation dates. <code>rebuild pending</code> means the locked canonical nixpkgs revision differs from the running revision, not necessarily that it is newer.</p>
-      <p>One inotify descriptor covers the family sources and the day count rolls over without disk reads; if inotify is unavailable, a 30-minute tick still refreshes. Unknown or unreadable sources show <code>--</code> in the critical tone.</p>
+      <p>Updates shows whole days since the last real package upgrade and labels itself last update; in text mode it draws values such as <code>update 8d</code>. It auto-detects the distribution upgrade log and draws a Nerd Font distribution logo with a family and generic fallback chain: NixOS generations and <code>flake.lock</code>; Arch family <code>pacman.log</code>; Ubuntu and Debian family APT <code>history.log</code>; Fedora family DNF4/DNF5 history; Void <code>xbps</code> logs; and openSUSE <code>zypp/history</code>. Repository synchronisation never counts as an upgrade.</p>
+      <p>On NixOS it shows the age of the running nixpkgs revision with <code>flake.lock</code> fallback, and the card labels the date source as <code>nixpkgs revision</code>, <code>locked nixpkgs</code> or <code>flake.lock modified</code>, plus kept numbered generation dates. <code>rebuild pending</code> means the locked canonical nixpkgs revision differs from the running revision, not necessarily that it is newer. The CLI aliases are <code>last-update</code> and <code>nix</code>, and legacy config ID <code>nix</code> migrates to <code>updates</code>.</p>
+      <p>Thresholds are ok below 7 days, warning at 7 to 13 days and critical at 14 days or more. One inotify descriptor covers the family sources and the day count rolls over without disk reads; if inotify is unavailable, a 30-minute tick still refreshes. Unknown or unreadable sources show <code>--</code> in the critical tone.</p>
     </article>
 
     <article class="module-doc" id="module-cpu">
       <h3><code>cpu</code> <span class="slot">right by default</span></h3>
-      <dl class="facts">
-        <div><dt>source</dt><dd><code>/proc/stat</code> on the shared two-second tick</dd></div>
-        <div><dt>threshold</dt><dd>danger at 92% or above</dd></div>
-        <div><dt>card</dt><dd>total meter, per-core strip, load, temperature, top five processes</dd></div>
-        <div><dt>actions</dt><dd>left card, middle text mode</dd></div>
-      </dl>
-      <p>CPU, memory and recording refresh every 2 seconds; disk refreshes every 30 seconds. Hiding a module stops its probes unless that module's card is open. At 92% or above the label stays the same while the glyph and value take the danger tone. Left-click opens the read-only CPU card (<code>obar --menu cpu</code>): a total usage meter, a compact per-core vertical bar strip with up to 32 columns and max-bucketing beyond that, the 1/5/15-minute load averages, the sysfs hwmon package temperature when present, and the top five processes. Missing metrics show <code>--</code> or <code>cpu --</code>.</p>
+      <p>CPU refreshes from <code>/proc/stat</code> on the shared two-second tick while the module is enabled or its card is open; hiding the module and closing its card stops those probes. Left-click opens the read-only CPU card (<code>obar --menu cpu</code>): a total usage meter, a compact per-core vertical bar strip with up to 32 columns and max-bucketing beyond that, the 1/5/15-minute load averages, sysfs hwmon package temperature when present, and the top five processes. At 92% or above the label stays the same while the glyph and value take the danger tone. Middle-click switches to text mode; missing metrics show <code>--</code> or <code>cpu --</code>.</p>
     </article>
 
     <article class="module-doc" id="module-memory">
       <h3><code>memory</code> <span class="slot">right by default</span></h3>
-      <dl class="facts">
-        <div><dt>source</dt><dd><code>MemTotal - MemAvailable</code> from <code>/proc/meminfo</code></dd></div>
-        <div><dt>format</dt><dd>one decimal GiB</dd></div>
-        <div><dt>card</dt><dd>RAM and configured swap meters, top five processes</dd></div>
-        <div><dt>actions</dt><dd>left card, middle text mode</dd></div>
-      </dl>
-      <p>Used memory is derived from <code>/proc/meminfo</code> on the shared tick and rounded to one decimal GiB. The bar has no colour threshold. Left-click opens the read-only Memory card (<code>obar --menu memory</code> or <code>ram</code>): a RAM meter, a swap bar whenever swap is configured, and the top five memory processes. Unreadable memory shows <code>--</code> or <code>mem --</code>, and the card says <code>memory unavailable</code>.</p>
+      <p>Memory uses <code>MemTotal - MemAvailable</code> from <code>/proc/meminfo</code> on the shared tick and shows one decimal GiB; the bar has no colour threshold. Left-click opens the read-only Memory card (<code>obar --menu memory</code> or <code>ram</code>): a RAM meter, a swap bar whenever swap is configured, and the top five memory processes. Middle-click switches to text mode. Unreadable memory shows <code>--</code> or <code>mem --</code>, and the card says <code>memory unavailable</code>.</p>
     </article>
 
     <article class="module-doc" id="module-disk">
       <h3><code>disk</code> <span class="slot">right by default</span></h3>
-      <dl class="facts">
-        <div><dt>source</dt><dd>root filesystem <code>/</code> usage</dd></div>
-        <div><dt>cadence</dt><dd>sampled every 30 seconds on the shared tick</dd></div>
-        <div><dt>card</dt><dd>segmented root meter, folder slices, mount meters</dd></div>
-        <div><dt>actions</dt><dd>left card, middle text mode</dd></div>
-      </dl>
-      <p>The root percentage refreshes every 30 seconds, not every 2. Left-click opens the read-only Disk card (<code>obar --menu disk</code>). A header reads <code>used / total</code> with available space on the right above a segmented <code>/</code> meter: one calm tone per root-pool folder, a neutral other-used slice and a dark remaining track, with an amber or red override when space runs low. Sizes use binary units from <code>K</code> to <code>T</code> with one decimal below 100. <code>available</code> is the space writable by unprivileged users (statfs <code>Bavail</code>), not raw unused blocks.</p>
-      <p><code>disk.paths</code> is the single folder list, seeded with <code>~/Downloads</code>, <code>~/Desktop</code>, <code>~/Music</code>, <code>~/Pictures</code> and <code>~/Videos</code>. Up to six entries are scanned, sorted largest first; a folder on another filesystem still gets a row without joining the root pool. Btrfs subvolumes of one pool are grouped by backing device, and nested paths are counted once. Set <code>disk.paths = []</code> to hide the folder section and skip the scan.</p>
+      <p>Disk samples the root filesystem <code>/</code> every 30 seconds on the shared tick, not every 2 seconds. Left-click opens the read-only Disk card (<code>obar --menu disk</code>). A header reads <code>used / total</code> with available space on the right above a segmented <code>/</code> meter: one calm tone per root-pool folder, a neutral other-used slice and a dark remaining track, with an amber or red override when space runs low. Sizes use binary units from <code>K</code> to <code>T</code> with one decimal below 100. <code>available</code> is the space writable by unprivileged users (statfs <code>Bavail</code>), not raw unused blocks.</p>
+      <p><code>disk.paths</code> is the single folder list, seeded with <code>~/Downloads</code>, <code>~/Desktop</code>, <code>~/Music</code>, <code>~/Pictures</code> and <code>~/Videos</code> and accepting up to six configured paths. Entries are sorted largest first; a folder on another filesystem still gets a row without joining the root pool. Btrfs subvolumes of one pool are grouped by backing device, nested paths are counted once, and <code>disk.paths = []</code> hides the folder section and skips the scan.</p>
     </article>
 
     <article class="module-doc" id="module-ai">
       <h3><code>ai</code> <span class="slot">right by default</span></h3>
-      <dl class="facts">
-        <div><dt>source</dt><dd><code>ai-usagebar usage --json</code>, schema v1</dd></div>
-        <div><dt>requires</dt><dd><code>ai-usagebar</code> on <code>PATH</code> with configured accounts</dd></div>
-        <div><dt>thresholds</dt><dd>warning 75% or above, critical 92% or above</dd></div>
-        <div><dt>refresh</dt><dd>startup, card open past 60 s, 5-minute tick, resume, footer refresh</dd></div>
-      </dl>
-      <p>The bar shows the automatic account's shortest positive window as a percentage, falling back to the first metric. The glyph, not the number, takes the tone of the account's long-horizon metric, so a monthly limit at 92% reads as critical even when the five-hour window is low. Text mode draws the label without the glyph. Obar never reads credentials or calls providers; <code>ai-usagebar</code> handles accounts and network requests, with one read in flight. Missing CLI shows <code>ai --</code> and a card message; failed reads keep stale numbers.</p>
+      <p>AI usage is a read-only client for <code>ai-usagebar usage --json</code>, schema v1, and requires <code>ai-usagebar</code> on <code>PATH</code> with configured accounts. The bar shows the automatic account's shortest positive window as a percentage, falling back to the first metric. The glyph, not the number, takes the tone of the account's long-horizon metric, so a monthly limit at 92% reads as critical even when the five-hour window is low. Thresholds are warning at 75% or above and critical at 92% or above; text mode draws the label without the glyph.</p>
+      <p>AI usage refreshes when the module starts or first gains demand, on a five-minute tick, after system resume, when you open the card, and from the footer refresh control, with one read in flight. Card-open and resume reads share a 60-second floor measured from the last successful read; keeping the card open does not independently trigger a 60-second refresh, and a failed attempt waits for the five-minute tick. obar never reads credentials or calls providers; <code>ai-usagebar</code> handles accounts and network requests. Missing CLI shows <code>ai --</code> and a card message; failed reads keep stale numbers.</p>
     </article>
 
     <article class="module-doc" id="module-github">
       <h3><code>github</code> <span class="slot">right by default</span></h3>
-      <dl class="facts">
-        <div><dt>source</dt><dd>authenticated <code>gh api</code></dd></div>
-        <div><dt>requires</dt><dd><code>gh</code> on <code>PATH</code>, signed in with notification access</dd></div>
-        <div><dt>cadence</dt><dd>one <code>gh api</code> at a time: notifications 30 s, activity 15 s</dd></div>
-        <div><dt>views</dt><dd>Notifications, PRs &amp; Issues, Social</dd></div>
-      </dl>
-      <p>The module shows the unread notification count. Zero dims the glyph and number without hiding the slot; a missing CLI, failed <code>gh auth status</code> or <code>-github=false</code> hides the module. A rate-limit response backs off instead of retrying in a loop. Obar runs one <code>gh api</code> command at a time and never reads, passes or logs the token.</p>
-      <p>The card has three independent tabs. <strong>Notifications</strong> lists threads with per-thread mark-read checks and a mark-all-read control. <strong>PRs &amp; Issues</strong> lists pull requests and issues; <strong>Social</strong> lists stars and followers. PR and issue rows share one GraphQL activity query with a 15-second timeout. Marking notifications read sends PUT or PATCH requests to GitHub so the threads are marked read on the account. On the work or social tab, the header checkmark clears only that visible feed locally until new events or newer PR or issue updates arrive; clearing one tab never touches another. Clicking a notification row opens one client-validated <code>https://github.com/...</code> URL through <code>xdg-open</code> with a ten-second timeout.</p>
+      <p>GitHub uses authenticated <code>gh api</code> and requires <code>gh</code> on <code>PATH</code> signed in with notification access. It runs one <code>gh api</code> command at a time: notifications poll at a minimum interval of 120 seconds (adopting a longer GitHub <code>X-Poll-Interval</code> when advertised), and Activity refreshes every 30 minutes. Each subprocess is bounded by a 30-second timeout for notifications and 15 seconds for profile and activity reads. obar never reads, passes or logs the token. The module shows the unread notification count. Zero dims the glyph and number without hiding the slot; a missing CLI, failed <code>gh auth status</code> or <code>-github=false</code> hides the module. A rate-limit response backs off instead of retrying in a loop.</p>
+      <p>The card has three independent tabs: Notifications, PRs &amp; Issues, and Social. Notifications lists threads with per-thread mark-read checks and a mark-all-read control; mark-all-read sends a PUT request, while per-thread mark-read sends PATCH requests so threads are marked read on the account. PRs &amp; Issues and Social clear only their visible feed locally until new events or newer updates arrive, and clearing one tab never touches another. Activity groups pull requests and issues and then stars and followers using one GraphQL query with a 15-second timeout. Clicking a notification row opens one client-validated <code>https://github.com/...</code> URL through <code>xdg-open</code> with a ten-second timeout.</p>
     </article>
+
+    <h2 id="group-connectivity-audio">Connectivity and audio</h2>
 
     <article class="module-doc" id="module-bluetooth">
       <h3><code>bluetooth</code> <span class="slot">right by default</span></h3>
-      <dl class="facts">
-        <div><dt>source</dt><dd>BlueZ over the system D-Bus</dd></div>
-        <div><dt>requires</dt><dd><code>bluetoothd</code> and a Bluetooth adapter</dd></div>
-        <div><dt>scan</dt><dd>refresh up to 15 s; skips connected audio or a 30 s cooldown</dd></div>
-        <div><dt>actions</dt><dd>left card, middle text mode</dd></div>
-      </dl>
-      <p>Left-click opens the card to switch Bluetooth on or off, pair a device or manage saved devices. A check marks each connected device, and an unnamed devices row expands nearby devices that report no name. Obar handles its own card-scoped pairing prompts and leaves the system's default pairing agent in place. Keep the card open while pairing. The glyph hides without BlueZ or an adapter, logs one line, and returns on <code>NameOwnerChanged</code> when BlueZ comes back.</p>
+      <p>Bluetooth reads BlueZ over the system D-Bus and requires <code>bluetoothd</code> and an adapter. Left-click opens the card to switch Bluetooth on or off, pair a device or manage saved devices; middle-click switches to text mode. A check marks each connected device, and an unnamed devices row expands nearby devices that report no name. obar handles its own card-scoped pairing prompts and leaves the system's default pairing agent in place; keep the card open while pairing. Scanning refreshes up to every 15 seconds, skipping a refresh when connected audio is active or during a 30-second cooldown. Without BlueZ or an adapter the glyph hides, logs one line, and returns on <code>NameOwnerChanged</code> when BlueZ comes back.</p>
     </article>
 
     <article class="module-doc" id="module-wifi">
       <h3><code>wifi</code> <span class="slot">right by default</span></h3>
-      <dl class="facts">
-        <div><dt>source</dt><dd>NetworkManager over D-Bus</dd></div>
-        <div><dt>requires</dt><dd>NetworkManager and <code>libxkbcommon</code> for the password prompt</dd></div>
-        <div><dt>prompt</dt><dd>inline WPA, WPA2 and WPA3 password prompt</dd></div>
-        <div><dt>actions</dt><dd>left card, middle text mode</dd></div>
-      </dl>
-      <p>Wireless strength uses five glyph steps: full at 60% and above, then 50, 40 and 15. A portal or limited connection uses the restricted glyph; disconnected or radio-off uses the off glyph. Ethernet always keeps a text label, <code>eth &lt;ifname&gt;</code>. Unsaved WEP and enterprise networks are not configured from the card.</p>
+      <p>Wi-Fi reads NetworkManager over D-Bus and requires NetworkManager plus <code>libxkbcommon</code> for its inline WPA, WPA2 and WPA3 password prompt. Wireless strength uses five glyph steps: full at 60% and above, then 50, 40 and 15. A portal or limited connection uses the restricted glyph; disconnected or radio-off uses the off glyph. Ethernet always keeps a text label, <code>eth &lt;ifname&gt;</code>. Unsaved WEP and enterprise networks are not configured from the card.</p>
       <p>Left-click opens the network card. The header carries the radio switch and a rescan button with a spinner while a scan runs. A connected network gets a pinned row with a silver check after the name, a quiet band, IP and signal line, and disconnect and forget actions. Available networks show a saved badge and signal strength; open and saved networks activate directly. Opening the card never changes radio state.</p>
-      <figure class="shot">
+      <figure class="shot" id="wifi-figure" data-width="492">
         <div class="figure-scroll" tabindex="0" role="region" aria-label="Native Wi-Fi menu capture, scroll horizontally if needed">
           <img src="assets/screenshots/menu-wifi.png" width="492" height="334" loading="lazy" decoding="async" alt="Native Wi-Fi menu card showing the connected network Maple-5G and four available networks.">
         </div>
+        <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
         <figcaption>Native Wi-Fi menu at 1:1 scale, border_radius = 14, with dim surfaces.</figcaption>
       </figure>
     </article>
 
     <article class="module-doc" id="module-volume">
       <h3><code>volume</code> <span class="slot">right by default</span></h3>
-      <dl class="facts">
-        <div><dt>source</dt><dd>PipeWire and WirePlumber through <code>wpctl</code> and <code>pactl</code></dd></div>
-        <div><dt>states</dt><dd>0 to 32, 33 to 65, 66 to 100, mute</dd></div>
-        <div><dt>shared</dt><dd>backend shared with the OSD and device-switch toasts; the OSD works with the module hidden</dd></div>
-        <div><dt>actions</dt><dd>left card, right mute, scroll to step level</dd></div>
-      </dl>
-      <p>The default glyph follows four equal steps including a dedicated mute glyph. Text mode shows <code>vol 42%</code>. Scrolling over the module steps the output level and raises the volume OSD; right-click toggles mute. The card is one output box and one input box side by side, each with a level, mute control, device name and picker page, over a full-width application box listing active playback streams with per-app level and mute. The current default device carries a silver check after its name and no selection band. Only app rows scroll, and opening the card reads cached snapshots without running a state-changing command.</p>
-      <p>When the default sink or source switches, Obar posts an event-driven native replacement toast named <code>Audio output</code> or <code>Audio input</code>. This also covers switches made outside the bar through <code>wpctl</code>, <code>pactl</code> or Bluetooth. Missing audio shows <code>vol --</code> or <code>audio unavailable</code>.</p>
+      <p>Volume uses PipeWire and WirePlumber through <code>wpctl</code> and <code>pactl</code>, and shares its backend with the OSD and device-switch toasts, so the OSD still works when the module is hidden. The default glyph uses three level ranges (below 33%, 33 to 65%, and 66% or above) plus an independent dedicated mute glyph; text mode shows <code>vol 42%</code>. Scrolling over the module steps the output level and raises the volume OSD; right-click toggles mute.</p>
+      <p>Left-click opens the card: one output box and one input box side by side, each with a level, mute control, device name and picker page, over a full-width applications box listing active playback streams with per-app level and mute. The current default device carries a silver check after its name with no selection band. Only app rows scroll, and opening the card reads cached snapshots without running a state-changing command.</p>
+      <p>When the default sink or source switches, obar posts an event-driven native replacement toast named <code>Audio output</code> or <code>Audio input</code>. This covers switches made outside the bar through <code>wpctl</code>, <code>pactl</code> or Bluetooth. Missing audio shows <code>vol --</code> or <code>audio unavailable</code>.</p>
 
-      <figure class="pond" id="volume-figure">
+      <figure class="pond" id="volume-figure" data-width="472">
         <div class="pond-stage">
           <div class="pond-shot">
             <div class="figure-scroll" tabindex="0" role="region" aria-label="Native Volume menu capture, scroll horizontally if needed">
@@ -281,9 +234,9 @@
             <span class="pond-leader" style="--y: 51.74%"></span>
           </div>
           <dl class="pond-notes">
-            <div class="pond-note pond-note-pair" style="--y: 27.78%">
-              <div><dt>Output</dt><dd>Speaker or headphone level.</dd></div>
-              <div><dt>Input</dt><dd>Microphone level.</dd></div>
+            <div class="pond-note" style="--y: 27.78%">
+              <dt>Output / Input</dt>
+              <dd><strong>Output</strong>: speaker or headphone level. <strong>Input</strong>: microphone level.</dd>
             </div>
             <div class="pond-note" style="--y: 51.74%">
               <dt>Applications</dt>
@@ -291,113 +244,63 @@
             </div>
           </dl>
         </div>
+        <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
         <figcaption>Native Volume menu at 1:1 scale, border_radius = 14, with dim surfaces.</figcaption>
       </figure>
     </article>
 
+    <h2 id="group-battery-clock">Battery and clock</h2>
+
     <article class="module-doc" id="module-battery">
       <h3><code>battery</code> <span class="slot">right by default</span></h3>
-      <dl class="facts">
-        <div><dt>source</dt><dd>UPower D-Bus properties and signals</dd></div>
-        <div><dt>controls</dt><dd><code>powerprofilesctl</code> for power modes; writable sysfs or UPower for charge limit</dd></div>
-        <div><dt>states</dt><dd>charging, discharging, full, critical at 10% or below</dd></div>
-        <div><dt>actions</dt><dd>left card, middle text mode</dd></div>
-      </dl>
-      <p>Obar subscribes to UPower <code>PropertiesChanged</code> on the battery device and re-reads only the displayed values: <code>Percentage</code>, <code>State</code>, <code>NativePath</code> and the charge-threshold properties. There is no polling loop. The glyph uses a ten-step array from 0 to 90% plus a full glyph and a charging array; charging takes sage green, and at 10% or below the danger red wins even while plugged in. Text mode shows <code>bat 76%</code>. A desktop with no battery has no reading and no charge-limit control.</p>
+      <p>Battery subscribes to UPower <code>PropertiesChanged</code> on the battery device and re-reads only the displayed values: <code>Percentage</code>, <code>State</code>, <code>NativePath</code> and the charge-threshold properties. There is no polling loop. The glyph uses a ten-step array from 0 to 90% plus a full glyph and a charging array; the <code>Charging</code> state takes sage green, while pending charge stays on the normal glyph and foreground, and at 10% or below the danger red wins even while plugged in. Text mode shows <code>bat 76%</code>. A desktop with no battery has no reading and no charge-limit control. Left-click opens the Battery card; middle-click toggles text mode.</p>
 
-      <figure class="pond" id="battery-figure">
-        <div class="pond-stage">
-          <div class="pond-shot">
-            <div class="figure-scroll" tabindex="0" role="region" aria-label="Native Battery menu capture, scroll horizontally if needed">
-              <img src="assets/screenshots/menu-battery.png" width="312" height="214" loading="lazy" decoding="async" alt="Native Battery menu card showing on battery at 78 percent, Balanced power mode and an 80 percent charge limit.">
-            </div>
-          </div>
-          <div class="pond-gap" aria-hidden="true">
-            <span class="pond-leader" style="--y: 24.3%"></span>
-            <span class="pond-leader" style="--y: 53.27%"></span>
-            <span class="pond-leader" style="--y: 80.37%"></span>
-          </div>
-          <dl class="pond-notes">
-            <div class="pond-note" style="--y: 24.3%"><dt>Charge</dt><dd>Shows the current battery level.</dd></div>
-            <div class="pond-note" style="--y: 53.27%"><dt>Power mode</dt><dd>Choose an available power profile.</dd></div>
-            <div class="pond-note" style="--y: 80.37%"><dt>Charge limit</dt><dd>Set a cap on supported hardware.</dd></div>
-          </dl>
+      <figure class="shot" id="battery-figure" data-width="288">
+        <div class="figure-scroll battery-wide" tabindex="0" role="region" aria-label="Native battery context capture, scroll horizontally if needed">
+          <img src="assets/screenshots/hero-battery.png" width="712" height="214" loading="lazy" decoding="async" alt="obar along the top of a blurred alpine dusk wallpaper with the Battery menu open showing 78 percent charge, Balanced power mode and an 80 percent charge limit.">
         </div>
-        <figcaption>Native Battery menu at 1:1 scale, border_radius = 14, with dim surfaces.</figcaption>
+        <div class="figure-scroll battery-narrow" tabindex="0" role="region" aria-label="Narrow native battery context capture, scroll horizontally if needed">
+          <img class="hero-narrow" src="assets/screenshots/hero-battery-mobile.png" width="288" height="214" loading="lazy" decoding="async" alt="obar right-side controls with the Battery menu open at 78 percent charge, Balanced power mode and an 80 percent charge limit.">
+        </div>
+        <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
+        <figcaption>Native Battery menu in context at 1:1 scale, border_radius = 14, with dim surfaces.</figcaption>
       </figure>
 
-      <h4 id="battery-profiles">Power profiles</h4>
-      <p>Profiles come from <code>power-profiles-daemon</code>; only profiles available on the machine are shown. Select leaf for power saver, scales for balanced or gauge for performance; an unexpected profile appears as a labelled row. Verify the daemon with <code>powerprofilesctl get</code> and <code>powerprofilesctl list</code>. Obar does not store the profile in <code>config.toml</code>; it asks the daemon each time the card opens. A successful switch posts a 3-second replacement toast; failures post nothing. Without the daemon the section is absent and the rest of the card still works.</p>
-
-      <h4 id="battery-threshold">Charge threshold</h4>
-      <p>A charge limit is a hardware or firmware feature that stops charging at a chosen percentage. Obar exposes it only when it can change it: a writable sysfs attribute is preferred, with UPower as fallback. Many laptops expose <code>/sys/class/power_supply/BAT*/charge_control_end_threshold</code>. When the file exists and is writable, Obar offers three segments: <code>60%</code> max lifespan, <code>80%</code> balanced and <code>100%</code> full charge. After a choice Obar re-reads the attribute and shows the hardware value; a custom cap such as 75% appears in the heading with no preset active. Detection stats the file, reads one integer read-only and tests writability with <code>access(2)</code>; the attribute is written only when a segment is chosen and only while the card is open or an action runs.</p>
-      <p>Without writable sysfs, Obar falls back to UPower 1.90.5 or later: <code>ChargeThresholdSupported</code>, <code>ChargeThresholdEnabled</code>, <code>ChargeEndThreshold</code> and <code>EnableChargeThreshold(bool)</code>. It calls <code>EnableChargeThreshold(false)</code> for full charge and <code>EnableChargeThreshold(true)</code> to enable the limit over the system bus, subject to the active-session PolicyKit policy. A reported positive end threshold such as 80 shows <code>80%</code> and <code>100%</code> segments; with no percentage it shows <code>limit</code> and <code>full</code> under an <code>on</code> or <code>off</code> heading. Obar accepts limits only between 20% and 100% and never writes from a background loop.</p>
-      <p id="battery-degradation">Available controls degrade quietly: a desktop with no battery hides the charge row and limit; hardware without threshold support hides the limit section; readable but non-writable sysfs without a UPower method shows heading-only status with a quiet <code>read-only</code> suffix; a denied PolicyKit call shows one critical row, <code>charge limit needs permission</code>; and no UPower at all leaves the rest of the bar unchanged.</p>
-
-      <details class="disclosure" id="battery-udev">
-        <summary>Grant sysfs write access with udev</summary>
-        <p>On a stock system the threshold file is usually owned by <code>root</code> with mode <code>0644</code>. If the attribute exists but your user cannot write it, grant the <code>wheel</code> group write access. Replace <code>wheel</code> with whichever group your user belongs to.</p>
-        <div class="code">
-          <div class="code-head"><span>udev · /etc/udev/rules.d/99-battery-threshold.rules</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-          <pre><code class="language-udev"># Allow the wheel group to write the battery charge limit.
-SUBSYSTEM=="power_supply", KERNEL=="BAT*", ACTION=="add|change", \
-  ATTR{charge_control_end_threshold}=="*", \
-  RUN+="/bin/chgrp wheel /sys/class/power_supply/%k/charge_control_end_threshold", \
-  RUN+="/bin/chmod g+w /sys/class/power_supply/%k/charge_control_end_threshold"</code></pre>
-        </div>
-        <p>Reload the rules and trigger an add event for the battery. Then confirm your user is in the group.</p>
-        <div class="code">
-          <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-          <pre><code class="language-bash">sudo udevadm control --reload-rules
-sudo udevadm trigger --action=add --subsystem-match=power_supply --sysname-match='BAT*'
-sudo udevadm settle
-ls -l /sys/class/power_supply/BAT0/charge_control_end_threshold
-id -nG | tr ' ' '\n' | grep -x wheel</code></pre>
-        </div>
-        <p>On NixOS, put the same rule in <code>services.udev.extraRules</code> and use the store path to coreutils rather than <code>/bin/chgrp</code>.</p>
-        <div class="code">
-          <div class="code-head"><span>nix · configuration.nix</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-          <pre><code class="language-nix">services.udev.extraRules = ''
-  SUBSYSTEM=="power_supply", KERNEL=="BAT*", ACTION=="add|change", \
-    ATTR{charge_control_end_threshold}=="*", \
-    RUN+="${pkgs.coreutils}/bin/chgrp wheel /sys/class/power_supply/%k/charge_control_end_threshold", \
-    RUN+="${pkgs.coreutils}/bin/chmod g+w /sys/class/power_supply/%k/charge_control_end_threshold"
-'';</code></pre>
-        </div>
-        <p>The rule changes permissions only. Most embedded controllers retain the selected limit across a normal reboot. If firmware resets the value after full power loss and you want a fixed boot cap, add a separate rule that writes the attribute on <code>ACTION=="add"</code>, for example <code>ATTR{charge_control_end_threshold}="80"</code>; leave it out to keep the last chosen value.</p>
-      </details>
-
-      <p id="battery-verify">Verify the hardware path with <code>upower --version</code>, <code>upower -d | grep -E 'percentage|state|native-path|charge'</code>, <code>cat /sys/class/power_supply/BAT0/charge_control_end_threshold</code> and <code>busctl introspect org.freedesktop.UPower /org/freedesktop/UPower/devices/battery_BAT0 org.freedesktop.UPower.Device | grep -i charge</code>. If UPower is older than 1.90.5, expect the sysfs path or a read-only status.</p>
+      <p>Charge thresholds, power profiles, udev permissions, boot persistence and exact degradation behavior depend on your hardware and live in <a href="battery-power.html">Battery &amp; power</a>. Those dedicated sections replace the earlier summaries on this page:</p>
+      <ul class="cross-refs">
+        <li id="battery-profiles"><a href="battery-power.html#profiles">Power profiles</a>: <code>powerprofilesctl</code> modes available on this machine.</li>
+        <li id="battery-threshold"><a href="battery-power.html#threshold">Charge threshold</a>: writable sysfs presets or the UPower fallback.</li>
+        <li id="battery-udev"><a href="battery-power.html#udev">udev permissions</a>: grant write access to the threshold attribute.</li>
+        <li id="battery-degradation"><a href="battery-power.html#degradation">Graceful degradation</a>: what the card shows when hardware or services are missing.</li>
+        <li id="battery-verify"><a href="battery-power.html#verify">Verification</a>: commands to inspect sysfs, UPower and PolicyKit on your machine.</li>
+      </ul>
     </article>
 
     <article class="module-doc" id="module-clock">
       <h3><code>clock</code> <span class="slot">right by default</span></h3>
-      <dl class="facts">
-        <div><dt>source</dt><dd>local time at the minute boundary, plus optional systemd-logind resume watch</dd></div>
-        <div><dt>left-click</dt><dd>Monday-first month calendar</dd></div>
-        <div><dt>right and middle</dt><dd>Notification Center and timer card</dd></div>
-        <div><dt>timer</dt><dd>countdown up to 24 hours; suspend-aware <code>CLOCK_BOOTTIME</code> deadline</dd></div>
-      </dl>
-      <p>The clock wakes at minute boundaries and after <code>systemd-logind</code> reports a resume, so a late timer still paints the current minute. Left-click opens the calendar: a Monday-first grid with month chevrons where today is a quiet neutral cell with no bottom rail and bright foreground text. Clicking the month or year title jumps back to today. Right-click opens the Notification Center. Because the calendar and Notification Center share one card surface, only one is open at a time; Do Not Disturb stays in the center's bell and in <code>obar --notify dnd</code>.</p>
-      <p>Middle-click the clock or run <code>obar --menu timer</code>. Type a duration up to 24 hours and press Enter or Start: a bare number is minutes, and you can also enter values such as <code>1h30m</code> or <code>05:00</code> for minutes and seconds. Reset clears the field and any error. A warm amber 2 px line shrinks toward the left along the edge facing the desktop, at the top of a bottom bar or the bottom of a top bar. Middle-click the clock again to see the exact time, pause, resume or cancel. Pausing freezes the line in gray, suspend time counts toward the deadline, and the completion alert stays visible until dismissed even during Do Not Disturb. Set <code>timer.progress = false</code> to hide the line while alarms still work.</p>
+      <p>Clock wakes at minute boundaries and after <code>systemd-logind</code> reports a resume, so a late timer still paints the current minute. Left-click opens the month calendar: a Monday-first grid where today is a quiet neutral cell with no bottom rail and bright foreground text. Clicking the month or year title jumps back to today. Right-click opens the Notification Center, and Do Not Disturb lives in the bell and in <code>obar --notify dnd</code>. Because the calendar and Notification Center share one card surface, only one is open at a time.</p>
+      <p>Middle-click the clock or run <code>obar --menu timer</code> to open the timer card. Type a duration up to 24 hours and press Enter or Start: a bare number is minutes, and you can enter values such as <code>1h30m</code> or <code>05:00</code> for minutes and seconds. Reset clears the field and any error. A warm amber 2 px line shrinks toward the left along the edge facing the desktop, at the top of a bottom bar or the bottom of a top bar. Middle-click the clock again to see the exact time, pause, resume or cancel. Deadlines are suspend-aware on <code>CLOCK_BOOTTIME</code>; pausing freezes the line in gray, suspend time counts toward the deadline, and the completion alert stays visible until dismissed even during Do Not Disturb. Set <code>timer.progress = false</code> to hide the line while alarms still work.</p>
     </article>
+
+    <h2 id="group-wallpaper">Wallpaper picker</h2>
 
     <article class="module-doc" id="module-wallpaper">
       <h3><code>wallpaper</code> <span class="slot">built-in picker, not a bar module</span></h3>
-      <dl class="facts">
-        <div><dt>open</dt><dd><code>obar --wall</code> or middle-click empty bar space</dd></div>
-        <div><dt>paths</dt><dd>configured <code>wallpaper.dir</code>, repeatable <code>-wallpaper-dir</code>, or XDG fallbacks</dd></div>
-        <div><dt>apply</dt><dd><code>swaybg -o &lt;connector&gt; -i &lt;path&gt; -m fill</code></dd></div>
-        <div><dt>commands</dt><dd><code>obar --wall open|next|prev|random|set &lt;index&gt;</code></dd></div>
-      </dl>
-      <p>Put images in <code>~/Pictures/Wallpapers</code> or launch with <code>obar -wallpaper-dir /path/to/images</code>. Middle-click empty bar space, type to filter, click a side preview to center it, then click the center image or press Enter to apply. You can browse without <code>swaybg</code>; install it on <code>PATH</code> to apply and restore wallpapers. Without ImageMagick, the built-in decoder handles sources up to 8 megapixels, while larger sources are skipped. The scanner reads only direct regular files and skips symlinks, subdirectories and images over 24 megapixels.</p>
+      <p>Wallpaper is a built-in picker outside the fifteen-module count. Middle-click empty bar space or run <code>obar --wall</code> to open it; change wallpapers with <code>obar --wall open|next|prev|random|set &lt;index&gt;</code>. Put images in <code>~/Pictures/Wallpapers</code> or launch with <code>obar -wallpaper-dir /path/to/images</code>. Type to filter, click a side preview to center it, then click the center image or press Enter to apply. You can browse without <code>swaybg</code>; install it on <code>PATH</code> to apply and restore wallpapers with <code>swaybg -o &lt;connector&gt; -i &lt;path&gt; -m fill</code>.</p>
+      <p>Without ImageMagick the built-in decoder handles sources up to 8 megapixels, while larger sources are skipped. The scanner reads only direct regular files and skips symlinks, subdirectories and images over 24 megapixels.</p>
       <details class="disclosure">
-        <summary>Where Obar looks for wallpapers</summary>
-        <p>Without <code>-wallpaper-dir</code> or a configured <code>wallpaper.dir</code>, Obar resolves the Pictures directory from <code>$XDG_PICTURES_DIR</code>, the optional <code>xdg-user-dir PICTURES</code> helper, <code>~/.config/user-dirs.dirs</code>, then <code>~/Pictures</code>. <code>&lt;Pictures&gt;/Wallpapers</code> wins when it holds a supported regular file. Otherwise the scan uses <code>$XDG_DATA_HOME/wallpapers</code> (default <code>~/.local/share/wallpapers</code>), <code>~/.local/share/wallpapers</code>, <code>/usr/share/wallpapers</code>, <code>/usr/share/backgrounds</code> and <code>$XDG_DATA_DIRS</code> entries ending in <code>/wallpapers</code> or <code>/backgrounds</code>.</p>
+        <summary>Where obar looks for wallpapers</summary>
+        <p>Wallpaper discovery is resolved in-process and scans only the directories it resolves; there is no system-wide wallpaper scan. Precedence:</p>
+        <ul>
+          <li><strong>CLI:</strong> repeatable <code>-wallpaper-dir PATH</code> overrides configuration and the default for that session. Each non-empty path is expanded (<code>~</code> supported) and only existing directories are kept.</li>
+          <li><strong>Configuration:</strong> otherwise a non-empty <code>wallpaper.dir</code> is the single directory that is scanned.</li>
+          <li><strong>Default:</strong> otherwise <code>&lt;Pictures&gt;/Wallpapers</code>, where Pictures resolves from a non-empty <code>$XDG_PICTURES_DIR</code>, then the <code>XDG_PICTURES_DIR</code> assignment in <code>${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs</code>, then <code>~/Pictures</code>. A value that resolves to your home directory disables that Pictures setting and falls through.</li>
+        </ul>
+        <p>Only existing resolved directories are scanned; missing paths are skipped and symlinked duplicates are collapsed.</p>
       </details>
     </article>
 
-    <p>Every module is compiled in and wired through four packages. There is no runtime plugin API; the step-by-step path is in <a href="contributing.html#extending">Contributing: extending Obar</a>. Middle-click any text-capable module to switch icons and labels; set <code>modules.text</code> in <a href="configuration.html#module-settings">Configuration</a> to make it persistent.</p>
+    <p>Every module is compiled in and wired through four packages. There is no runtime plugin API; the step-by-step path is in <a href="extending.html#why">Extending obar</a>. Middle-click any text-capable module to switch icons and labels; set <code>modules.text</code> in <a href="configuration.html#module-settings">Configuration</a> to make it persistent.</p>
 
     <nav class="pager" aria-label="Previous and next">
       <a class="prev" href="configuration.html">
@@ -416,22 +319,12 @@ id -nG | tr ' ' '\n' | grep -x wheel</code></pre>
     <nav>
       <a href="#anatomy">Bar anatomy</a>
       <a href="#reference">Module index</a>
-      <a class="sub" href="#module-workspaces">workspaces</a>
-      <a class="sub" href="#module-media">media</a>
-      <a class="sub" href="#module-recording">recording</a>
-      <a class="sub" href="#module-tray">tray</a>
-      <a class="sub" href="#module-updates">updates</a>
-      <a class="sub" href="#module-cpu">cpu</a>
-      <a class="sub" href="#module-memory">memory</a>
-      <a class="sub" href="#module-disk">disk</a>
-      <a class="sub" href="#module-ai">ai</a>
-      <a class="sub" href="#module-github">github</a>
-      <a class="sub" href="#module-bluetooth">bluetooth</a>
-      <a class="sub" href="#module-wifi">wifi</a>
-      <a class="sub" href="#module-volume">volume</a>
-      <a class="sub" href="#module-battery">battery</a>
-      <a class="sub" href="#module-clock">clock</a>
-      <a class="sub" href="#module-wallpaper">wallpaper</a>
+      <a href="#group-workspaces-media">Workspaces and media</a>
+      <a href="#group-recording-tray">Recording and tray</a>
+      <a href="#group-system-usage">System and usage</a>
+      <a href="#group-connectivity-audio">Connectivity and audio</a>
+      <a href="#group-battery-clock">Battery and clock</a>
+      <a href="#group-wallpaper">Wallpaper picker</a>
     </nav>
   </aside>
 </div>

@@ -3,20 +3,33 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Installation · Obar</title>
-<meta name="description" content="Build Obar from source with Go or Nix, start one shell with your Wayland compositor, and learn the first useful gestures.">
+<title>Installation · obar</title>
+<meta name="description" content="Build obar and opill from source with Go or Nix, start one shell with your Wayland compositor, and learn the first useful gestures.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
-<script>(function(){document.documentElement.classList.add("js");try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
+<script>
+(function () {
+  var root = document.documentElement;
+  root.classList.add("js");
+
+  try {
+    var theme = localStorage.getItem("obar-wiki-theme");
+
+    if (theme === "light" || theme === "dark") {
+      root.setAttribute("data-theme", theme);
+    }
+  } catch (error) {}
+})();
+</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
+    <a class="brand" href="index.html" aria-label="obar home">obar</a>
     <div class="topbar-actions">
-      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to dark mode">
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode" title="Switch to light mode">
         <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
         <svg class="i moon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
       </button>
@@ -40,14 +53,18 @@
         <p class="side-label">Start</p>
         <a href="index.html"><span>Overview</span></a>
         <a href="installation.html" aria-current="page"><span>Installation</span></a>
-        <p class="side-label">Use</p>
+        <p class="side-label">Customize</p>
         <a href="configuration.html"><span>Configuration</span></a>
         <a href="modules.html"><span>Modules</span></a>
         <a href="commands.html"><span>Commands</span></a>
+        <p class="side-label">Features</p>
+        <a href="blur.html"><span>Blur &amp; transparency</span></a>
         <a href="notifications-osd.html"><span>Notifications &amp; OSD</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span></a>
         <p class="side-label">Help</p>
         <a href="troubleshooting.html"><span>Troubleshooting</span></a>
         <p class="side-label">Develop</p>
+        <a href="extending.html"><span>Extending obar</span></a>
         <a href="contributing.html"><span>Contributing</span></a>
       </nav>
     </div>
@@ -57,25 +74,24 @@
   <main class="content" id="main">
     <header class="page-head">
       <h1>Installation</h1>
-      <p class="lead">Build Obar from a checkout with Go or Nix, start one shell with your compositor, and learn the first few gestures. Every method builds both <code>obar</code> and its floating pill companion <code>opill</code>.</p>
+      <p class="lead">Build <code>obar</code> and its floating pill companion <code>opill</code> from a checkout with Go or Nix, start one shell with your compositor, and learn the first gestures.</p>
       <p class="md-link"><a href="docs.md">View as Markdown</a></p>
     </header>
 
     <h2 id="requirements">Requirements</h2>
-    <p>Use a Linux Wayland compositor with <code>zwlr_layer_shell_v1</code>, plus Inter (regular and semibold) and CaskaydiaCove Nerd Font. Building from source needs Go 1.27+ with cgo enabled, a C compiler, <code>pkg-config</code>, and development headers for FreeType, fontconfig and libxkbcommon.</p>
-    <p>Workspaces currently require Niri through <code>$NIRI_SOCKET</code>. The rest of the bar runs on any layer-shell compositor.</p>
+    <p>Use a Linux Wayland compositor with <code>zwlr_layer_shell_v1</code>. The native applications need Inter (regular 400 and semibold 600) and CaskaydiaCove Nerd Font. The website itself uses your installed system sans and mono fonts. Building from source needs Go 1.27+ with cgo enabled, a C compiler, <code>pkg-config</code>, and development headers for FreeType, fontconfig and libxkbcommon.</p>
+    <p>Workspaces currently require Niri through <code>$NIRI_SOCKET</code>. The rest of the bar and pill run on any layer-shell compositor.</p>
 
     <h2 id="go">Build with Go</h2>
-    <p>From an available checkout, build both binaries directly. The same commands work with <code>go install</code> when the checkout is not needed.</p>
+    <p>From an available checkout, build both binaries directly:</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">git clone https://github.com/vyrx-dev/obar
 cd obar
 CGO_ENABLED=1 go build -o obar ./cmd/obar
-CGO_ENABLED=1 go build -o opill ./cmd/opill
-./obar</code></pre>
+CGO_ENABLED=1 go build -o opill ./cmd/opill</code></pre>
     </div>
-    <p>Replace <code>./obar</code> with <code>./opill</code> to start the floating pill instead. Put both binaries somewhere on your <code>PATH</code>, such as <code>~/.local/bin</code>, before wiring compositor autostart.</p>
+    <p>Put both binaries somewhere on your <code>PATH</code>, such as <code>~/.local/bin</code>, before wiring compositor autostart. Launch only one of them at a time; see <a href="#launching">Launch one shell</a>.</p>
 
     <h2 id="nix">Build with Nix</h2>
     <p>On x86-64 Linux, the repository flake packages both binaries with the pinned Go toolchain and native libraries.</p>
@@ -83,11 +99,9 @@ CGO_ENABLED=1 go build -o opill ./cmd/opill
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">git clone https://github.com/vyrx-dev/obar
 cd obar
-nix build
-./result/bin/obar
-./result/bin/opill</code></pre>
+nix build</code></pre>
     </div>
-    <p>To hack on the code instead, enter the development shell and build into the checkout:</p>
+    <p>The build writes <code>./result/bin/obar</code> and <code>./result/bin/opill</code>. To hack on the code instead, enter the development shell and build into the checkout:</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">nix develop
@@ -101,15 +115,27 @@ CGO_ENABLED=1 go build -o opill ./cmd/opill</code></pre>
     <h2 id="launching">Launch one shell</h2>
     <p>Run either <code>obar</code> or <code>opill</code>, not both at once. Start it from your compositor's autostart path so it inherits <code>WAYLAND_DISPLAY</code>, <code>XDG_RUNTIME_DIR</code> and <code>DBUS_SESSION_BUS_ADDRESS</code>. To change shells later, switch in place with <code>obar --switch opill</code> and return with <code>opill --switch obar</code>; see <a href="commands.html#shell-switch">shell switching</a>.</p>
 
+    <p>Start the full bar from the checkout:</p>
+    <div class="code">
+      <div class="code-head"><span>bash · start obar</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">./obar</code></pre>
+    </div>
+
+    <p>Or, to use the floating pill companion instead:</p>
+    <div class="code">
+      <div class="code-head"><span>bash · start opill</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">./opill</code></pre>
+    </div>
+
     <h3 id="niri">Niri</h3>
-    <p>Add one line to your Niri config. <code>spawn-at-startup</code> runs the process after the compositor is ready.</p>
+    <p>Add one line to your Niri config. <code>spawn-at-startup</code> runs the process after the compositor is ready. Replace <code>"obar"</code> with <code>"opill"</code> to start the pill instead.</p>
     <div class="code">
       <div class="code-head"><span>kdl · ~/.config/niri/config.kdl</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-kdl">spawn-at-startup "obar"</code></pre>
     </div>
 
     <h3 id="other-compositors">Hyprland and Sway</h3>
-    <p>Use the equivalent autostart hook in your compositor config. Hyprland uses <code>exec-once</code>; Sway uses <code>exec</code>.</p>
+    <p>Use the equivalent autostart hook in your compositor config. Hyprland uses <code>exec-once</code>; Sway uses <code>exec</code>. Replace <code>obar</code> with <code>opill</code> to start the pill.</p>
     <div class="code">
       <div class="code-head"><span>ini · hyprland.conf</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-ini">exec-once = obar</code></pre>
@@ -136,17 +162,17 @@ CGO_ENABLED=1 go build -o opill ./cmd/opill</code></pre>
           <tr><td>Audio and OSD</td><td>PipeWire and WirePlumber. <code>wpctl</code> controls levels; <code>pactl</code> and PipeWire's PulseAudio service provide devices, app streams and change events.</td></tr>
           <tr><td>Media and tray</td><td>A session bus and an MPRIS player. Tray applications must support StatusNotifierItem and dbusmenu.</td></tr>
           <tr><td>Network and Bluetooth</td><td>NetworkManager for networking and BlueZ for Bluetooth.</td></tr>
-          <tr><td>Power and battery</td><td>UPower for charge state, <code>powerprofilesctl</code> for power modes. Charge limits depend on hardware; see <a href="modules.html#module-battery">Battery</a>.</td></tr>
+          <tr><td>Power and battery</td><td>UPower for charge state and <code>powerprofilesctl</code> for power modes. Charge limits depend on hardware; see <a href="battery-power.html">Battery &amp; power</a>.</td></tr>
           <tr><td>Wallpapers</td><td>Put images in <code>~/Pictures/Wallpapers</code>. ImageMagick speeds up previews; install <code>swaybg</code> to apply wallpapers.</td></tr>
           <tr><td>GitHub</td><td>Install <code>gh</code> and run <code>gh auth login</code> with notification access.</td></tr>
           <tr><td>AI usage</td><td>Configure your accounts in <code>ai-usagebar</code> and verify them with <code>ai-usagebar usage --json</code>.</td></tr>
-          <tr><td>Recording</td><td>One of <code>gpu-screen-recorder</code>, <code>wf-recorder</code> or <code>wl-screenrec</code>. Obar detects it and stops it natively on click; set <code>OBAR_RECORD_CMD</code> to override the click action.</td></tr>
+          <tr><td>Recording</td><td>One of <code>gpu-screen-recorder</code>, <code>wf-recorder</code> or <code>wl-screenrec</code>. obar detects it and stops it natively on click; set <code>OBAR_RECORD_CMD</code> to override the click action.</td></tr>
           <tr><td>Links</td><td><code>xdg-open</code> from <code>xdg-utils</code> opens documentation and support links.</td></tr>
         </tbody>
       </table>
     </div>
     <p><strong>NixOS:</strong> enable services such as <code>services.upower.enable</code> and <code>networking.networkmanager.enable</code> in your system configuration, and add command line tools to <code>environment.systemPackages</code> or your user profile.</p>
-    <p>To let Obar own notifications, stop any other notification daemon such as <code>mako</code> or <code>dunst</code>. Only one process can own <code>org.freedesktop.Notifications</code> at a time; see <a href="notifications-osd.html#daemon">Notifications &amp; OSD</a>.</p>
+    <p>To let obar own notifications, stop any other notification daemon such as <code>mako</code> or <code>dunst</code>. Only one process can own <code>org.freedesktop.Notifications</code> at a time; see <a href="notifications-osd.html#daemon">Notifications &amp; OSD</a>.</p>
 
     <nav class="pager" aria-label="Next page">
       <a class="next" href="configuration.html">
@@ -164,6 +190,8 @@ CGO_ENABLED=1 go build -o opill ./cmd/opill</code></pre>
       <a href="#nix">Build with Nix</a>
       <a href="#releases">Release packages</a>
       <a href="#launching">Launch one shell</a>
+      <a class="sub" href="#niri">Niri</a>
+      <a class="sub" href="#other-compositors">Hyprland and Sway</a>
       <a href="#first-steps">First interactions</a>
       <a href="#services">Runtime tools</a>
     </nav>
