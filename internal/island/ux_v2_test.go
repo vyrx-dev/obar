@@ -1099,37 +1099,42 @@ func TestNarrowMorphClockAndOSDStayUnclippedAndNonOverlapping(t *testing.T) {
 			}
 		}
 
-		// At 76 px OSD width with "200%", percentage text must not overlap the
-		// volume icon. Compare icon-only reference against full draw in the
-		// icon bounding box to confirm zero extra foreground ink over the icon.
+		// At 76 px OSD width with "200%", percentage text and track must be
+		// omitted so nothing overlaps the volume icon. Compare the entire
+		// primary interior byte-for-byte against a reference pill + icon draw.
 		osdFrame := Frame{
 			Mode:       ModeOSD,
 			Now:        testBase,
 			Recording:  true,
 			OSD:        OSDLevel{Kind: OSDVolume, Percent: 200},
 			PillW:      76,
-			PillH:      float64(CompactPillHeight),
-			PillRadius: float64(CompactPillRadius),
+			PillH:      CompactPillHeight,
+			PillRadius: CompactPillRadius,
 		}
 		Draw(pixels, width, height, stride, scale, osdFrame, faces)
+		ref := make([]byte, len(pixels))
+		refCanvas := &render.Canvas{Pix: ref, W: width, H: height, Stride: stride}
 		osdPill := pillPhysicalRect(osdFrame.PillW, osdFrame.PillH, width, height, scale)
+		osdM := metricsFor(osdFrame, width, scale)
+		radius := int32(math.Round(osdM.pillR * float64(scale)))
+		bg := theme.WithSurfaceOpacity(theme.OSDCapsuleBackground)
+		refCanvas.FillAndStrokeRoundRect(osdPill.X, osdPill.Y, osdPill.Width, osdPill.Height,
+			radius, radius, radius, radius, scale, bg, theme.MenuDivider)
+		refCanvas.SetClip(osdPill.X, osdPill.Y, osdPill.Width-int32(theme.IslandCompactPrimaryClearance)*scale, osdPill.Height)
 		bounds, ok := faces.IconBounds(osdVolumeGlyph.r)
 		if !ok {
 			t.Fatalf("scale %dx: missing volume icon bounds", scale)
 		}
-		iconLeft := px(metricsFor(osdFrame, width, scale).pillX+float64(theme.OSDTrackInset), scale)
-		iconRight := iconLeft + int32(bounds.Dx())
-		// Right of iconRight up to primary clip must have zero amplified-amber
-		// text pixels because "200%" does not fit beside the icon at 76 px.
+		_, fg := osdPalette(osdFrame.OSD.clamped())
+		iconX := px(osdM.pillX+float64(theme.OSDTrackInset), scale) - int32(bounds.Min.X)
+		iconY := px(osdM.pillY+osdM.pillH/2, scale) - int32(bounds.Min.Y+bounds.Max.Y)/2
+		refCanvas.DrawStringIcon(faces, iconX, iconY, osdVolumeGlyph.s, fg)
 		primaryEnd := osdPill.X + osdPill.Width - int32(theme.IslandCompactPrimaryClearance)*scale
-		for y := osdPill.Y + 4*scale; y < osdPill.Y+osdPill.Height-4*scale; y++ {
-			for x := iconRight + 2*scale; x < primaryEnd; x++ {
-				offset := int(y*stride + x*4)
-				b, g, r := pixels[offset], pixels[offset+1], pixels[offset+2]
-				if r > 180 && g > 120 && b < 120 {
-					t.Fatalf("scale %dx: 76 px OSD drew overlapping amplified text/track at x=%d y=%d rgb=(%d,%d,%d)",
-						scale, x, y, r, g, b)
-				}
+		for y := osdPill.Y; y < osdPill.Y+osdPill.Height; y++ {
+			rowStart := int(y*stride + osdPill.X*4)
+			rowEnd := int(y*stride + primaryEnd*4)
+			if !bytes.Equal(pixels[rowStart:rowEnd], ref[rowStart:rowEnd]) {
+				t.Fatalf("scale %dx: 76 px OSD primary area differed from icon-only reference at y=%d (overlapping label or track)", scale, y)
 			}
 		}
 	}
@@ -1259,6 +1264,19 @@ func TestRecordingElapsed100HoursSchedulesHourlyWake(t *testing.T) {
 	island.mu.Unlock()
 	if !changed {
 		t.Fatal("100h -> 101h hour boundary did not report an elapsed display change")
+	}
+
+	// Straddling 99:59:59 -> 100h between sampling and timer scheduling must
+	// schedule an immediate wake (delay 0) instead of sleeping an hour.
+	boot.now = 99*time.Hour + 59*time.Minute + 59*time.Second + 999*time.Millisecond + 40*time.Second
+	island.mu.Lock()
+	island.updateRecordingElapsedLocked()
+	boot.now = 100*time.Hour + 1*time.Millisecond + 40*time.Second
+	island.scheduleTimerLocked(clock.now)
+	straddleDeadline := island.timerDeadline
+	island.mu.Unlock()
+	if !straddleDeadline.Equal(clock.now) {
+		t.Fatalf("99:59:59 -> 100h straddle deadline = %v, want immediate %v", straddleDeadline, clock.now)
 	}
 }
 

@@ -629,17 +629,22 @@ func (i *Island) scheduleTimerLocked(now time.Time) {
 	}
 	if i.recordingElapsedVisibleLocked() {
 		if elapsed, ok := recordingElapsedFor(i.state.RecordingInfo); ok {
-			unit := time.Second
-			if elapsed >= 100*time.Hour {
-				unit = time.Hour
-			}
-			remainder := elapsed % unit
-			if remainder < 0 {
-				remainder += unit
-			}
-			delay := unit - remainder
-			if delay <= 0 {
-				delay = unit
+			var delay time.Duration
+			if recordingElapsedDisplayKey(elapsed) != i.recordingElapsedKey {
+				delay = 0
+			} else {
+				unit := time.Second
+				if elapsed >= 100*time.Hour {
+					unit = time.Hour
+				}
+				remainder := elapsed % unit
+				if remainder < 0 {
+					remainder += unit
+				}
+				delay = unit - remainder
+				if delay <= 0 {
+					delay = unit
+				}
 			}
 			recordingNext := now.Add(delay)
 			if !hasNext || recordingNext.Before(next) {
