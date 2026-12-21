@@ -13,6 +13,8 @@
 # Environment
 .direnv/
 .cache/
+__pycache__/
+*.pyc
 
 # Editor and OS files
 *.swp
