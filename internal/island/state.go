@@ -156,8 +156,9 @@ func (s *State) Expanded() bool { return s.expanded }
 
 // ObserveOSD consumes a brightness or volume snapshot. ok=false leaves the
 // baseline untouched. The first valid reading for each source seeds the silent
-// baseline and never shows the pill; only a later changed value opens the
-// 1.6 s OSD hold. It reports whether a visible OSD hold changed.
+// baseline without clobbering an active OSD from the other source; only a later
+// changed value opens the 1.6 s OSD hold. It reports whether a visible OSD hold
+// changed.
 func (s *State) ObserveOSD(level OSDLevel, ok bool, now time.Time) bool {
 	if !ok {
 		return false
@@ -174,12 +175,32 @@ func (s *State) ObserveOSD(level OSDLevel, ok bool, now time.Time) bool {
 	if !s.osdSeen[index] {
 		s.osdSeen[index] = true
 		s.osdLast[index] = level
-		s.OSD = level
 		return false
 	}
 	if s.osdLast[index] == level {
 		return false
 	}
+	return s.activateOSD(level, index, now)
+}
+
+// ShowOSD opens or refreshes the 1.6 s OSD hold immediately for a source whose
+// backend already establishes its own baseline and only emits real changes
+// (such as internal/brightness) or for synthetic benchmark steps.
+func (s *State) ShowOSD(level OSDLevel, now time.Time) bool {
+	s.Tick(now)
+	if level.Kind != OSDVolume {
+		level.Kind = OSDBrightness
+	}
+	level = level.clamped()
+	index := 0
+	if level.Kind == OSDVolume {
+		index = 1
+	}
+	return s.activateOSD(level, index, now)
+}
+
+func (s *State) activateOSD(level OSDLevel, index int, now time.Time) bool {
+	s.osdSeen[index] = true
 	s.osdLast[index] = level
 	s.OSD = level
 	s.osdActive = true

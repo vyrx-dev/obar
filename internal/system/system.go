@@ -20,9 +20,11 @@ import (
 	"math"
 	"math/bits"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -531,6 +533,47 @@ type recordingTarget interface {
 }
 
 type targetOpener func(procRoot string, pid, selfUID int, buffer []byte) (recordingTarget, error)
+
+// RunRecordCommand executes a custom OBAR_RECORD_CMD override in its own
+// process group with bounded cleanup on cancellation.
+func RunRecordCommand(ctx context.Context, command string) error {
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return nil
+	}
+	var cmd *exec.Cmd
+	if path, err := exec.LookPath(command); err == nil {
+		cmd = exec.CommandContext(ctx, path)
+	} else {
+		cmd = exec.CommandContext(ctx, "sh", "-c", command)
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = time.Second
+	return cmd.Run()
+}
+
+// StopOrRunRecording runs OBAR_RECORD_CMD when set (with a 30 s cap) or
+// otherwise stops active owned recorders natively (with a 10 s cap). An
+// optional stopFn overrides StopRecording for tests.
+func StopOrRunRecording(ctx context.Context, stopFn func(context.Context) error) error {
+	if command := strings.TrimSpace(os.Getenv("OBAR_RECORD_CMD")); command != "" {
+		runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		return RunRecordCommand(runCtx, command)
+	}
+	if stopFn == nil {
+		stopFn = StopRecording
+	}
+	runCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return stopFn(runCtx)
+}
 
 // StopRecording asks every running screen recorder owned by the current user
 // to stop gracefully with SIGINT, escalating to SIGKILL after a grace period.

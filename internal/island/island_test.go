@@ -1,6 +1,7 @@
 package island
 
 import (
+	"errors"
 	"image/color"
 	"math"
 	"strings"
@@ -725,5 +726,135 @@ func TestDrawAllModesNonEmptyAtBothScales(t *testing.T) {
 				t.Fatalf("mode %v scale %d hit pill empty: %+v", frame.Mode, scale, hits.Pill)
 			}
 		}
+	}
+}
+
+func TestShowOSDOpensImmediatelyAndBaselineDoesNotClobberActiveOSD(t *testing.T) {
+	state := NewState()
+	state.Tick(testBase)
+
+	// First brightness change from a pre-baselined watcher must open OSD immediately.
+	if !state.ShowOSD(OSDLevel{Kind: OSDBrightness, Percent: 72}, testBase.Add(10*time.Millisecond)) {
+		t.Fatal("first ShowOSD did not trigger OSD")
+	}
+	if state.Mode != ModeOSD || state.OSD.Kind != OSDBrightness || state.OSD.Percent != 72 {
+		t.Fatalf("state after ShowOSD = (%v, %+v), want brightness 72%%", state.Mode, state.OSD)
+	}
+
+	// Seeding audio's silent baseline while brightness OSD is visible must not
+	// overwrite the displayed brightness OSD.
+	if state.ObserveOSD(OSDLevel{Kind: OSDVolume, Percent: 50}, true, testBase.Add(20*time.Millisecond)) {
+		t.Fatal("silent audio baseline unexpectedly triggered OSD")
+	}
+	if state.Mode != ModeOSD || state.OSD.Kind != OSDBrightness || state.OSD.Percent != 72 {
+		t.Fatalf("active OSD clobbered by other source baseline: (%v, %+v)", state.Mode, state.OSD)
+	}
+}
+
+func TestTierReconciliationRetriesFailedSetSize(t *testing.T) {
+	island := newHeadlessIsland(testBase)
+	stopHeadlessIsland(t, island)
+
+	failNext := true
+	var calls []wl.InputRect
+	island.setSizeFn = func(width, height int32) error {
+		calls = append(calls, wl.InputRect{Width: width, Height: height})
+		if failNext {
+			failNext = false
+			return errors.New("transient resize failure")
+		}
+		return nil
+	}
+	island.invalidateFn = func() {}
+
+	island.ToggleExpanded(testBase.Add(10 * time.Millisecond))
+	if island.Tier() != TierExpanded {
+		t.Fatalf("desired tier = %v, want expanded", island.Tier())
+	}
+	if island.AppliedTier() != TierCompact {
+		t.Fatalf("applied tier after failed SetSize = %v, want compact", island.AppliedTier())
+	}
+
+	// Next update must retry SetSize and converge appliedTier to TierExpanded.
+	island.Advance(testBase.Add(20 * time.Millisecond))
+	if island.AppliedTier() != TierExpanded {
+		t.Fatalf("applied tier after retry = %v, want expanded", island.AppliedTier())
+	}
+	if len(calls) != 2 {
+		t.Fatalf("SetSize calls = %d (%+v), want 2", len(calls), calls)
+	}
+}
+
+func TestDrawBlurInputSharePaintedGeometrySnapshot(t *testing.T) {
+	island := newHeadlessIsland(testBase)
+	stopHeadlessIsland(t, island)
+	island.faces = testFaces(t, 1)
+	island.SetExternalPacing(true)
+
+	// Start a Clock -> OSD morph and advance halfway.
+	island.ShowOSD(OSDLevel{Kind: OSDVolume, Percent: 60}, testBase)
+	island.Advance(testBase.Add(MorphDuration / 2))
+
+	width, height := CompactWidth, CompactHeight
+	pixels := make([]byte, int(width*height*4))
+	island.draw(pixels, width, height, width*4, 1)
+	expectedRect := island.paintedGeom.PillRect(width, height, 1)
+
+	// Mutate live geometry after draw() before blurRegion/inputRegion run.
+	island.mu.Lock()
+	island.geom.SetMode(ModeExpanded, testBase.Add(MorphDuration))
+	island.geom.StepAt(testBase.Add(2 * MorphDuration))
+	island.mu.Unlock()
+
+	inputRects := island.inputRegion(width, height, 1)
+	if len(inputRects) != 1 || inputRects[0] != expectedRect {
+		t.Fatalf("inputRegion = %+v, want painted frame rect %+v", inputRects, expectedRect)
+	}
+	oldOpacity := theme.SurfaceOpacity.Swap(uint32(theme.SurfaceOpacityOpaque - 20))
+	defer theme.SurfaceOpacity.Store(oldOpacity)
+	blurRects := island.blurRegion(width, height, 1)
+	wantBlur := island.paintedGeom.BlurRects(width, height, 1)
+	if len(blurRects) != len(wantBlur) {
+		t.Fatalf("blurRegion len = %d, want painted frame len %d", len(blurRects), len(wantBlur))
+	}
+}
+
+func TestAdvanceInvalidatesFinalSettledFrame(t *testing.T) {
+	island := newHeadlessIsland(testBase)
+	stopHeadlessIsland(t, island)
+	invalidations := 0
+	island.setSizeFn = func(width, height int32) error { return nil }
+	island.invalidateFn = func() { invalidations++ }
+
+	island.ShowOSD(OSDLevel{Kind: OSDVolume, Percent: 60}, testBase)
+	invalidations = 0
+	// Advance directly past MorphDuration so animating transitions true -> false.
+	if island.Advance(testBase.Add(MorphDuration + 10*time.Millisecond)) {
+		t.Fatal("Advance reported still animating past MorphDuration")
+	}
+	if invalidations != 1 {
+		t.Fatalf("invalidations on final settled frame = %d, want 1", invalidations)
+	}
+	// Calling Advance again once already settled should not invalidate.
+	island.Advance(testBase.Add(MorphDuration + 20*time.Millisecond))
+	if invalidations != 1 {
+		t.Fatalf("extra invalidation after already settled: %d", invalidations)
+	}
+}
+
+func TestClosePreventsTimerRearm(t *testing.T) {
+	island := newHeadlessIsland(testBase)
+	island.Close()
+
+	island.ShowOSD(OSDLevel{Kind: OSDVolume, Percent: 75}, testBase.Add(10*time.Millisecond))
+	island.ToggleExpanded(testBase.Add(20 * time.Millisecond))
+	island.Tick(testBase.Add(30 * time.Millisecond))
+	island.Advance(testBase.Add(40 * time.Millisecond))
+
+	island.mu.Lock()
+	timer := island.timer
+	island.mu.Unlock()
+	if timer != nil {
+		t.Fatal("mutators after Close() rearmed the hold timer")
 	}
 }

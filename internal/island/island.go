@@ -32,37 +32,55 @@ type Callbacks struct {
 
 type islandAction struct {
 	invalidate bool
-	resize     bool
-	width      int32
-	height     int32
+	syncTier   bool
+}
+
+func tierSize(tier Tier) (int32, int32) {
+	if tier == TierExpanded {
+		return ExpandedWidth, ExpandedHeight
+	}
+	return CompactWidth, CompactHeight
 }
 
 // Island owns the opill layer surface, its deterministic state and geometry,
 // and the single one-shot hold timer driven strictly from NextExpiry.
+//
+// Lock ordering: resizeMu (outermost) -> WlLock (inside surface methods) -> mu
+// (leaf lock, never held across Wayland calls).
 type Island struct {
 	client  *wl.Client
 	surface *wl.LayerSurface
 	pointer *wl.PointerRouter
 	faces   *render.FaceSet
 
+	// Optional hooks for unit testing surface resize / invalidation races.
+	setSizeFn    func(width, height int32) error
+	invalidateFn func()
+
 	callbacks Callbacks
 
-	mu     sync.Mutex
-	state  *State
-	geom   *Geometry
-	tier   Tier
-	hover  HitTarget
-	hits   HitRects
-	closed bool
+	resizeMu sync.Mutex
+
+	mu          sync.Mutex
+	state       *State
+	geom        *Geometry
+	paintedGeom Geometry
+	tier        Tier
+	appliedTier Tier
+	hover       HitTarget
+	hits        HitRects
+	closed      bool
 
 	timer         *time.Timer
 	timerDeadline time.Time
 	expiries      chan struct{}
 
-	measure     atomic.Bool
-	drawFrames  atomic.Uint64
-	drawTotalNs atomic.Uint64
-	drawMaxNs   atomic.Uint64
+	externalPacing  atomic.Bool
+	measure         atomic.Bool
+	drawFrames      atomic.Uint64
+	presentedFrames atomic.Uint64
+	drawTotalNs     atomic.Uint64
+	drawMaxNs       atomic.Uint64
 }
 
 // New creates the top-anchored opill layer surface, registers Draw, InputRegion,
@@ -79,13 +97,15 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, faces *render
 	geom := NewGeometry()
 	geom.SetMode(ModeClock, now)
 	instance := &Island{
-		client:    client,
-		faces:     faces,
-		callbacks: callbacks,
-		state:     state,
-		geom:      geom,
-		tier:      TierCompact,
-		expiries:  make(chan struct{}, 1),
+		client:      client,
+		faces:       faces,
+		callbacks:   callbacks,
+		state:       state,
+		geom:        geom,
+		paintedGeom: *geom,
+		tier:        TierCompact,
+		appliedTier: TierCompact,
+		expiries:    make(chan struct{}, 1),
 	}
 	surface, err := wl.NewLayerSurface(client, wl.SurfaceOptions{
 		Output:        output,
@@ -137,6 +157,9 @@ func (i *Island) Close() {
 	if i == nil {
 		return
 	}
+	i.resizeMu.Lock()
+	defer i.resizeMu.Unlock()
+
 	i.mu.Lock()
 	i.closed = true
 	if i.timer != nil {
@@ -156,6 +179,12 @@ func (i *Island) Close() {
 }
 
 func (i *Island) onHoldTimer() {
+	i.mu.Lock()
+	closed := i.closed
+	i.mu.Unlock()
+	if closed {
+		return
+	}
 	select {
 	case i.expiries <- struct{}{}:
 	default:
@@ -163,6 +192,9 @@ func (i *Island) onHoldTimer() {
 }
 
 func (i *Island) scheduleTimerLocked(now time.Time) {
+	if i.closed {
+		return
+	}
 	next, ok := i.state.NextExpiry()
 	if !ok {
 		if i.timer != nil {
@@ -188,52 +220,94 @@ func (i *Island) scheduleTimerLocked(now time.Time) {
 	i.timerDeadline = next
 }
 
-func (i *Island) resolveTierLocked(animating bool) (bool, int32, int32) {
+func (i *Island) resolveTierLocked(animating bool) bool {
 	expandedNeeded := i.state.Expanded() || i.state.Mode == ModeExpanded
 	if expandedNeeded {
 		if i.tier != TierExpanded {
 			i.tier = TierExpanded
-			return true, ExpandedWidth, ExpandedHeight
+			return true
 		}
-		return false, 0, 0
+		return i.appliedTier != i.tier
 	}
 	if i.tier == TierExpanded && !animating && !i.geom.Animating() && i.geom.Mode != ModeExpanded {
 		i.tier = TierCompact
-		return true, CompactWidth, CompactHeight
+		return true
 	}
-	return false, 0, 0
+	return i.appliedTier != i.tier
 }
 
 func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
 	moved := i.geom.SetMode(i.state.Mode, now)
 	animating := i.geom.StepAt(now)
-	resize, width, height := i.resolveTierLocked(animating)
+	syncTier := i.resolveTierLocked(animating)
 	i.scheduleTimerLocked(now)
-	action := islandAction{invalidate: force || moved || resize}
-	if resize {
-		action.resize = true
-		action.width = width
-		action.height = height
+	return islandAction{
+		invalidate: force || moved || syncTier,
+		syncTier:   syncTier,
 	}
-	return action
 }
 
 func (i *Island) applyAction(action islandAction) {
-	if !action.invalidate && !action.resize {
+	if !action.invalidate && !action.syncTier {
 		return
 	}
-	i.mu.Lock()
-	closed := i.closed
-	surface := i.surface
-	i.mu.Unlock()
-	if closed || surface == nil {
-		return
-	}
-	if action.resize {
-		_ = surface.SetSize(action.width, action.height)
-	}
-	if action.invalidate {
-		surface.Invalidate()
+	i.resizeMu.Lock()
+	defer i.resizeMu.Unlock()
+
+	invalidate := action.invalidate
+	for {
+		i.mu.Lock()
+		if i.closed {
+			i.mu.Unlock()
+			return
+		}
+		surface := i.surface
+		setSizeFn := i.setSizeFn
+		invalidateFn := i.invalidateFn
+		desired := i.tier
+		applied := i.appliedTier
+		if setSizeFn == nil && surface == nil {
+			// Headless test instance without a Wayland surface.
+			i.appliedTier = desired
+			i.mu.Unlock()
+			return
+		}
+		i.mu.Unlock()
+
+		if desired == applied {
+			if invalidate {
+				if invalidateFn != nil {
+					invalidateFn()
+				} else if surface != nil {
+					surface.Invalidate()
+				}
+			}
+			return
+		}
+
+		width, height := tierSize(desired)
+		var err error
+		if setSizeFn != nil {
+			err = setSizeFn(width, height)
+		} else {
+			err = surface.SetSize(width, height)
+		}
+		if err != nil {
+			// Leave appliedTier unchanged so the next update retries SetSize,
+			// and still invalidate if requested so the current buffer stays fresh.
+			if invalidate {
+				if invalidateFn != nil {
+					invalidateFn()
+				} else if surface != nil {
+					surface.Invalidate()
+				}
+			}
+			return
+		}
+		i.mu.Lock()
+		i.appliedTier = desired
+		i.mu.Unlock()
+		invalidate = true
 	}
 }
 
@@ -244,6 +318,10 @@ func (i *Island) Tick(now time.Time) {
 		return
 	}
 	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return
+	}
 	i.state.Tick(now)
 	action := i.finishUpdateLocked(now, false)
 	i.mu.Unlock()
@@ -256,20 +334,48 @@ func (i *Island) Refresh(now time.Time) {
 		return
 	}
 	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return
+	}
 	i.state.Tick(now)
 	action := i.finishUpdateLocked(now, true)
 	i.mu.Unlock()
 	i.applyAction(action)
 }
 
-// ObserveOSD feeds a brightness or volume reading into the OSD hold.
+// ObserveOSD feeds a brightness or volume snapshot into the OSD hold. The
+// first valid sample per source seeds the baseline silently.
 func (i *Island) ObserveOSD(level OSDLevel, ok bool, now time.Time) bool {
 	if i == nil {
 		return false
 	}
 	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return false
+	}
 	i.state.Tick(now)
 	changed := i.state.ObserveOSD(level, ok, now)
+	action := i.finishUpdateLocked(now, changed)
+	i.mu.Unlock()
+	i.applyAction(action)
+	return changed
+}
+
+// ShowOSD opens or refreshes the OSD hold immediately for backends that emit
+// only post-baseline change events (such as internal/brightness).
+func (i *Island) ShowOSD(level OSDLevel, now time.Time) bool {
+	if i == nil {
+		return false
+	}
+	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return false
+	}
+	i.state.Tick(now)
+	changed := i.state.ShowOSD(level, now)
 	action := i.finishUpdateLocked(now, changed)
 	i.mu.Unlock()
 	i.applyAction(action)
@@ -282,6 +388,10 @@ func (i *Island) SetWorkspaces(workspaces []Workspace, now time.Time) bool {
 		return false
 	}
 	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return false
+	}
 	i.state.Tick(now)
 	changed := i.state.SetWorkspaces(workspaces, now)
 	action := i.finishUpdateLocked(now, changed)
@@ -297,6 +407,10 @@ func (i *Island) SetMedia(media MediaInfo, now time.Time) bool {
 		return false
 	}
 	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return false
+	}
 	i.state.Tick(now)
 	changed := i.state.SetMedia(media, now)
 	action := i.finishUpdateLocked(now, changed)
@@ -311,6 +425,10 @@ func (i *Island) SetRecording(recording bool, now time.Time) bool {
 		return false
 	}
 	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return false
+	}
 	i.state.Tick(now)
 	changed := i.state.SetRecording(recording)
 	action := i.finishUpdateLocked(now, changed)
@@ -325,6 +443,10 @@ func (i *Island) ToggleExpanded(now time.Time) bool {
 		return false
 	}
 	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return false
+	}
 	i.state.Tick(now)
 	expanded := i.state.ToggleExpanded(now)
 	action := i.finishUpdateLocked(now, true)
@@ -339,6 +461,10 @@ func (i *Island) TouchExpanded(now time.Time) bool {
 		return false
 	}
 	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return false
+	}
 	i.state.Tick(now)
 	changed := i.state.TouchExpanded(now)
 	action := i.finishUpdateLocked(now, false)
@@ -349,19 +475,22 @@ func (i *Island) TouchExpanded(now time.Time) bool {
 
 // Advance steps the morph geometry to now, shrinks the tier only once a
 // collapsed morph has settled, and requests the next compositor frame while
-// animating.
+// animating or when transitioning to the final settled frame.
 func (i *Island) Advance(now time.Time) bool {
 	if i == nil {
 		return false
 	}
 	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return false
+	}
+	wasAnimating := i.geom.Animating()
 	animating := i.geom.StepAt(now)
-	resize, width, height := i.resolveTierLocked(animating)
-	action := islandAction{invalidate: animating || resize}
-	if resize {
-		action.resize = true
-		action.width = width
-		action.height = height
+	syncTier := i.resolveTierLocked(animating)
+	action := islandAction{
+		invalidate: animating || wasAnimating || syncTier,
+		syncTier:   syncTier,
 	}
 	i.mu.Unlock()
 	i.applyAction(action)
@@ -375,11 +504,18 @@ func (i *Island) Mode() Mode {
 	return i.state.Mode
 }
 
-// Tier returns the currently allocated surface tier.
+// Tier returns the desired surface tier.
 func (i *Island) Tier() Tier {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	return i.tier
+}
+
+// AppliedTier returns the surface tier last confirmed by SetSize.
+func (i *Island) AppliedTier() Tier {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.appliedTier
 }
 
 // Animating reports whether a morph is currently in flight.
@@ -389,24 +525,31 @@ func (i *Island) Animating() bool {
 	return i.geom.Animating()
 }
 
+// SetExternalPacing disables compositor OnFrame auto-stepping so -bench-morph
+// drives animation pacing from a single synthetic clock.
+func (i *Island) SetExternalPacing(enabled bool) { i.externalPacing.Store(enabled) }
+
 // SetDrawMetrics enables or disables Draw timing for -bench-morph.
 func (i *Island) SetDrawMetrics(enabled bool) { i.measure.Store(enabled) }
 
-// ResetDrawMetrics clears the draw frame counter and timings.
+// ResetDrawMetrics clears the drawn/presented frame counters and timings.
 func (i *Island) ResetDrawMetrics() {
 	i.drawFrames.Store(0)
+	i.presentedFrames.Store(0)
 	i.drawTotalNs.Store(0)
 	i.drawMaxNs.Store(0)
 }
 
-// DrawMetrics returns the measured presented draw count, average and maximum.
-func (i *Island) DrawMetrics() (frames uint64, average, maximum time.Duration) {
-	frames = i.drawFrames.Load()
-	if frames == 0 {
-		return 0, 0, 0
+// DrawMetrics returns measured Draw() invocations, compositor-acknowledged
+// presented frame callbacks, and average/maximum Draw durations.
+func (i *Island) DrawMetrics() (drawn, presented uint64, average, maximum time.Duration) {
+	drawn = i.drawFrames.Load()
+	presented = i.presentedFrames.Load()
+	if drawn == 0 {
+		return 0, presented, 0, 0
 	}
 	total := i.drawTotalNs.Load()
-	return frames, time.Duration(total / frames), time.Duration(i.drawMaxNs.Load())
+	return drawn, presented, time.Duration(total / drawn), time.Duration(i.drawMaxNs.Load())
 }
 
 func (i *Island) recordDraw(duration time.Duration) {
@@ -429,7 +572,13 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 	}
 	i.mu.Lock()
 	now := time.Now()
-	i.geom.StepAt(now)
+	if !i.externalPacing.Load() {
+		i.geom.StepAt(now)
+	}
+	// Snapshot the exact geometry painted into this buffer so blurRegion and
+	// inputRegion (which run immediately afterward under the same WlLock in
+	// LayerSurface.paint) commit regions for this exact frame.
+	i.paintedGeom = *i.geom
 	frame := Frame{
 		Mode:       i.state.Mode,
 		Now:        now,
@@ -438,9 +587,9 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 		Workspaces: i.state.Workspaces,
 		Media:      i.state.Media,
 		Hover:      i.hover,
-		PillW:      i.geom.W,
-		PillH:      i.geom.H,
-		PillRadius: i.geom.Radius,
+		PillW:      i.paintedGeom.W,
+		PillH:      i.paintedGeom.H,
+		PillRadius: i.paintedGeom.Radius,
 	}
 	hits := Draw(pixels, width, height, stride, scale, frame, i.faces)
 	i.hits = hits
@@ -459,15 +608,16 @@ func (i *Island) blurRegion(width, height, scale int32) []wl.InputRect {
 		return []wl.InputRect{}
 	}
 	i.mu.Lock()
-	rects := i.geom.BlurRects(width, height, scale)
+	geom := i.paintedGeom
 	i.mu.Unlock()
-	return rects
+	return geom.BlurRects(width, height, scale)
 }
 
 func (i *Island) inputRegion(width, height, scale int32) []wl.InputRect {
 	i.mu.Lock()
-	rect := i.geom.PillRect(width, height, scale)
+	geom := i.paintedGeom
 	i.mu.Unlock()
+	rect := geom.PillRect(width, height, scale)
 	if rect.Width <= 0 || rect.Height <= 0 {
 		return nil
 	}
@@ -475,11 +625,21 @@ func (i *Island) inputRegion(width, height, scale int32) []wl.InputRect {
 }
 
 func (i *Island) onFrame() {
+	if i.measure.Load() {
+		i.presentedFrames.Add(1)
+	}
+	if i.externalPacing.Load() {
+		return
+	}
 	i.Advance(time.Now())
 }
 
 func (i *Island) onHover(x, y int32, inside bool) {
 	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return
+	}
 	target := HitNone
 	if inside {
 		target = i.hits.TargetAt(x, y)

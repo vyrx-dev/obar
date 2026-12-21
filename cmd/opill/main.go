@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -126,6 +127,7 @@ func main() {
 	}
 	instance.AttachPointer(pointer)
 	if *benchMorph > 0 {
+		instance.SetExternalPacing(true)
 		instance.SetDrawMetrics(true)
 		seedBenchState(instance, time.Now())
 	}
@@ -197,7 +199,11 @@ func main() {
 	}
 
 	brightnessUpdates := brightnessClient.Updates()
+	runCtx, runCancel := context.WithCancel(context.Background())
+	defer runCancel()
 	var recordingFailureOnce sync.Once
+	var recordingStopInFlight atomic.Bool
+	var recordingWG sync.WaitGroup
 
 	var benchTicker *time.Ticker
 	var benchDeadline *time.Timer
@@ -212,7 +218,7 @@ func main() {
 		cycleStart = now
 		workspaceTriggered, expandedTriggered, collapsedTriggered = false, false, false
 		volumeHigh = true
-		instance.ObserveOSD(island.OSDLevel{Kind: island.OSDVolume, Percent: 80}, true, now)
+		instance.ShowOSD(island.OSDLevel{Kind: island.OSDVolume, Percent: 80}, now)
 		benchTicker = time.NewTicker(time.Second / time.Duration(*benchHz))
 		benchDeadline = time.NewTimer(*benchMorph)
 	}
@@ -242,7 +248,7 @@ func main() {
 			if !volumeHigh {
 				percent = 20
 			}
-			instance.ObserveOSD(island.OSDLevel{Kind: island.OSDVolume, Percent: percent}, true, now)
+			instance.ShowOSD(island.OSDLevel{Kind: island.OSDVolume, Percent: percent}, now)
 		}
 	}
 
@@ -269,9 +275,9 @@ func main() {
 		case <-marcoC:
 			driveBenchCycle(time.Now())
 		case <-deadlineC:
-			frames, average, maximum := instance.DrawMetrics()
-			fmt.Printf("frames=%d avg_draw_us=%.1f max_draw_us=%d\n",
-				frames, float64(average.Nanoseconds())/1000.0, maximum.Microseconds())
+			drawn, presented, average, maximum := instance.DrawMetrics()
+			fmt.Printf("requested_hz=%d drawn_frames=%d presented_frames=%d avg_draw_us=%.1f max_draw_us=%d\n",
+				*benchHz, drawn, presented, float64(average.Nanoseconds())/1000.0, maximum.Microseconds())
 			exiting = true
 		case <-instance.Expiries():
 			instance.Tick(time.Now())
@@ -302,23 +308,28 @@ func main() {
 				continue
 			}
 			if *benchMorph == 0 {
-				instance.ObserveOSD(island.OSDLevel{
+				instance.ShowOSD(island.OSDLevel{
 					Kind:    island.OSDBrightness,
 					Percent: percent,
-				}, true, time.Now())
+				}, time.Now())
 			}
 		case <-systemClient.Updates():
 			if *benchMorph == 0 {
 				instance.SetRecording(systemClient.Snapshot().Recording, time.Now())
 			}
 		case <-recordingStops:
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			if err := system.StopRecording(ctx); err != nil {
-				recordingFailureOnce.Do(func() {
-					log.Printf("opill: screen recording: %v", err)
-				})
+			if *benchMorph == 0 && recordingStopInFlight.CompareAndSwap(false, true) {
+				recordingWG.Add(1)
+				go func() {
+					defer recordingWG.Done()
+					defer recordingStopInFlight.Store(false)
+					if err := system.StopOrRunRecording(runCtx, nil); err != nil && runCtx.Err() == nil {
+						recordingFailureOnce.Do(func() {
+							log.Printf("opill: screen recording: %v", err)
+						})
+					}
+				}()
 			}
-			cancel()
 		case command := <-mediaCommands:
 			if *benchMorph == 0 {
 				runMediaCommand(mprisClient, command)
@@ -346,10 +357,15 @@ func main() {
 	if benchDeadline != nil {
 		benchDeadline.Stop()
 	}
-	instance.Close()
-	closeClients(clockClient, audioClient, brightnessClient, mprisClient, systemClient, pointer, nil)
+	runCancel()
+	// Close the Wayland socket and join the dispatch goroutine before
+	// destroying surface and pointer proxies so an in-flight event can never
+	// race with proxy teardown.
 	_ = client.Close()
 	<-dispatchDone
+	instance.Close()
+	closeClients(clockClient, audioClient, brightnessClient, mprisClient, systemClient, pointer, nil)
+	recordingWG.Wait()
 }
 
 func postMedia(ch chan string, command string) {

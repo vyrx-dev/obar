@@ -8,7 +8,6 @@ import (
 	"image"
 	"log"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
@@ -95,34 +94,7 @@ func stopOrRunRecording() {
 	}
 	defer recordingStopInFlight.Store(false)
 
-	if command := strings.TrimSpace(os.Getenv("OBAR_RECORD_CMD")); command != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		var cmd *exec.Cmd
-		if path, err := exec.LookPath(command); err == nil {
-			cmd = exec.CommandContext(ctx, path)
-		} else {
-			cmd = exec.CommandContext(ctx, "sh", "-c", command)
-		}
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		cmd.Cancel = func() error {
-			if cmd.Process == nil {
-				return nil
-			}
-			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		}
-		cmd.WaitDelay = time.Second
-		if err := cmd.Run(); err != nil {
-			recordingFailureOnce.Do(func() {
-				log.Printf("obar: screen recording: %v", err)
-			})
-		}
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := recordingStop(ctx); err != nil {
+	if err := system.StopOrRunRecording(context.Background(), recordingStop); err != nil {
 		recordingFailureOnce.Do(func() {
 			log.Printf("obar: screen recording: %v", err)
 		})
