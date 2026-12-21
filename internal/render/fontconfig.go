@@ -12,6 +12,13 @@ import (
 	"time"
 )
 
+// ResolveFacePath resolves a fontconfig pattern to its on-disk face path and
+// collection index without opening the face, so callers can verify the exact
+// file a pattern selects.
+func ResolveFacePath(pattern string, sizePx float64) (string, int, error) {
+	return resolveFontConfigName(pattern, sizePx)
+}
+
 // resolveFontConfigName resolves a fontconfig pattern such as "Inter" to an
 // on-disk file and the face index inside a collection (.ttc). GTK/Pango picks
 // the same face through fontconfig, so weight 600 must load SemiBold rather

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/vyrx-dev/obar/internal/render"
@@ -165,9 +166,43 @@ func minInt(a, b int) int {
 	return b
 }
 
+// verifyCaptureFonts confirms the actual Inter and CaskaydiaCove Nerd Font
+// files resolve before any capture surface is allocated, so a missing or
+// substituted face fails the batch instead of silently changing glyph metrics.
+func verifyCaptureFonts() error {
+	checks := []struct {
+		pattern string
+		token   string
+	}{
+		{theme.WorkspaceFontPattern, "inter"},
+		{theme.ModuleFontPattern, "inter"},
+		{theme.NerdFontPattern, "caskaydiacove"},
+	}
+	for _, check := range checks {
+		path, _, err := render.ResolveFacePath(check.pattern, 0)
+		if err != nil {
+			return fmt.Errorf("websitecapture: resolve %q: %w", check.pattern, err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return fmt.Errorf("websitecapture: stat font %s: %w", path, err)
+		}
+		if info.IsDir() {
+			return fmt.Errorf("websitecapture: font %q resolved to directory %s", check.pattern, path)
+		}
+		if !strings.Contains(strings.ToLower(filepath.Base(path)), check.token) {
+			return fmt.Errorf("websitecapture: font %q resolved to %s, want a %s font file", check.pattern, path, check.token)
+		}
+	}
+	return nil
+}
+
 // LoadFaces loads every text and icon face the production renderers expect at
 // the capture scale.
 func LoadFaces(scale int32) (*render.FaceSet, error) {
+	if err := verifyCaptureFonts(); err != nil {
+		return nil, err
+	}
 	if scale < 1 {
 		scale = 1
 	}

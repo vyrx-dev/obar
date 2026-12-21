@@ -30,10 +30,24 @@ const (
 	WebsiteMediaArtist = "Violet Arc"
 )
 
+// WebsiteBarOptions adjusts the deterministic capture layout for narrow crops
+// that cannot fit the centre media label.
+type WebsiteBarOptions struct {
+	// OmitCenter drops the centre media module so the remaining sections stay
+	// at their production positions without an ellipsized title.
+	OmitCenter bool
+}
+
 // RenderWebsiteBar renders the deterministic top bar at logical width using the
 // production section drawing path. theme.SurfaceOpacity must already be set by
 // the caller (the capture session uses SurfaceOpacityDimmed).
 func RenderWebsiteBar(width, scale int32, faces *render.FaceSet, now time.Time) *WebsiteBarCapture {
+	return RenderWebsiteBarWithOptions(width, scale, faces, now, WebsiteBarOptions{})
+}
+
+// RenderWebsiteBarWithOptions renders the deterministic top bar with explicit
+// layout options.
+func RenderWebsiteBarWithOptions(width, scale int32, faces *render.FaceSet, now time.Time, options WebsiteBarOptions) *WebsiteBarCapture {
 	if scale < 1 {
 		scale = 1
 	}
@@ -46,11 +60,14 @@ func RenderWebsiteBar(width, scale int32, faces *render.FaceSet, now time.Time) 
 		faces:   faces,
 		drawNow: func() time.Time { return now },
 	}
-	b.SetLayout(Layout{
-		Left:   []ModuleID{ModuleWorkspaces},
-		Center: []ModuleID{ModuleMedia},
-		Right:  []ModuleID{ModuleBluetooth, ModuleWiFi, ModuleVolume, ModuleBattery, ModuleClock},
-	})
+	captureLayout := Layout{
+		Left:  []ModuleID{ModuleWorkspaces},
+		Right: []ModuleID{ModuleBluetooth, ModuleWiFi, ModuleVolume, ModuleBattery, ModuleClock},
+	}
+	if !options.OmitCenter {
+		captureLayout.Center = []ModuleID{ModuleMedia}
+	}
+	b.SetLayout(captureLayout)
 	canvas := &render.Canvas{Pix: surface.Pix, W: surface.Width, H: surface.Height, Stride: surface.Stride()}
 	canvas.Fill(theme.WithSurfaceOpacity(theme.BarBackground))
 	for id := ModuleID(0); id < NumModules; id++ {

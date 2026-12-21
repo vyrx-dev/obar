@@ -7,7 +7,7 @@
 <meta name="description" content="Obar's built-in org.freedesktop.Notifications daemon, Notification Center, Do Not Disturb and the transient brightness and volume OSD.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
-<script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
+<script>(function(){document.documentElement.classList.add("js");try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -92,10 +92,10 @@
     <h2 id="center">The Notification Center</h2>
     <p>Open it by right-clicking the clock, running <code>obar --menu notifications</code>, or running <code>obar --notify history</code>. The center is a card, not a second notification list: only one card is open at a time.</p>
     <ul>
-      <li><strong>Newest first.</strong> Every active toast and retained history entry is listed, up to thirty entries. Five rows are visible at once and the rest scroll smoothly.</li>
+      <li><strong>Newest first.</strong> Every active toast and retained history entry is listed newest first. Active notifications appear in addition to up to thirty retained history entries; five rows are visible at once and the rest scroll smoothly.</li>
       <li><strong>Do Not Disturb.</strong> The right-side bell toggles DND. While DND is on the bell becomes a slash and takes the warm amber tone; new toasts are suppressed but still recorded in history. A finished timer alarm still surfaces.</li>
       <li><strong>Clear all.</strong> The header checkmark dismisses every entry and is disabled when the inbox is empty.</li>
-      <li><strong>Dismiss one.</strong> Each row has its own quiet close control; clicking the row itself leaves it in place.</li>
+      <li><strong>Dismiss one and row actions.</strong> Each row has its own quiet close control that removes it without keeping a copy. Clicking an active row invokes its default action when it has one, otherwise dismisses it; clicking a history row restores that toast.</li>
       <li><strong>Critical rows.</strong> A critical entry keeps its red accent inside the center so urgency is not lost when the toast is gone.</li>
     </ul>
     <p>When the center is empty and DND is off it reads <code>no notifications</code>; with DND on it reads <code>do not disturb is on</code>. Closing the card releases its surface and leaves no timer behind.</p>
@@ -128,8 +128,8 @@
           <span class="pond-leader" style="--y: 87.71%"></span>
         </div>
         <dl class="pond-notes">
-          <div class="pond-note" style="--y: 20.29%"><dt>Volume 60%</dt><dd>Pinned under the bar. Sage track, neutral readout.</dd></div>
-          <div class="pond-note" style="--y: 37.14%"><dt>Brightness 60%</dt><dd>Sun glyph and the same sage track.</dd></div>
+          <div class="pond-note" style="--y: 20.29%"><dt>Volume 60%</dt><dd>Pinned under the bar. Silver track, neutral readout.</dd></div>
+          <div class="pond-note" style="--y: 37.14%"><dt>Brightness 60%</dt><dd>Sun glyph and the same silver track.</dd></div>
           <div class="pond-note" style="--y: 54%"><dt>Muted volume 60%</dt><dd>Crossed speaker and muted gray tones.</dd></div>
           <div class="pond-note" style="--y: 70.86%"><dt>Volume 0%</dt><dd>Empty track while unmuted.</dd></div>
           <div class="pond-note" style="--y: 87.71%"><dt>Amplified volume 200%</dt><dd>Full track and red above 100%.</dd></div>
@@ -138,7 +138,7 @@
       <figcaption>Native 240 by 54 OSD capsules at 1:1 scale, border_radius = 14, with dim surfaces. The first capsule sits at its real pinned position under the bar; the four below compare the remaining states and are not simultaneous overlays.</figcaption>
     </figure>
 
-    <p>The normal state uses the sage accent on the track while the icon and percentage stay neutral. Above 100% the track stays full and the track, icon and percentage take the danger red; the readout shows the real amplified value. Muting always wins over amplification and uses muted gray for the icon, track and percentage. A sun marks brightness, a speaker marks volume and a dimmed crossed speaker means the output is muted even if its level is above zero. While hidden, the overlay releases its drawing buffers and stops its timer.</p>
+    <p>The normal state uses a monochrome silver track while the icon and percentage stay neutral. Above 100% the track stays full and the track, icon and percentage take the danger red; the readout shows the real amplified value. Muting always wins over amplification and uses muted gray for the icon, track and percentage. A sun marks brightness, a speaker marks volume and a dimmed crossed speaker means the output is muted even if its level is above zero. While hidden, the overlay releases its drawing buffers and stops its timer.</p>
 
     <h3>Where the values come from</h3>
     <div class="table-wrap">
@@ -177,7 +177,7 @@ osd_position = "top"</code></pre>
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">obar --notify                  # print the available commands
 obar --notify dismiss-all      # dismiss the current toasts
-obar --notify restore          # restore history to the toast strip
+obar --notify restore          # restore the newest retained notification to the toast strip
 obar --notify history          # open the Notification Center
 obar --notify dnd              # print on or off
 obar --notify dnd toggle
@@ -190,7 +190,7 @@ obar --notify dnd off</code></pre>
         <tbody>
           <tr><td><code>obar --notify</code></td><td>Print the local command list.</td></tr>
           <tr><td><code>obar --notify dismiss-all</code></td><td>Close every active toast.</td></tr>
-          <tr><td><code>obar --notify restore</code></td><td>Bring retained history back into the toast strip.</td></tr>
+          <tr><td><code>obar --notify restore</code></td><td>Restore the newest retained history entry to the toast strip. Each invocation restores one notification.</td></tr>
           <tr><td><code>obar --notify history</code></td><td>Open the Notification Center on the focused output.</td></tr>
           <tr><td><code>obar --notify dnd</code></td><td>Print <code>on</code> or <code>off</code>.</td></tr>
           <tr><td><code>obar --notify dnd toggle|on|off</code></td><td>Toggle or set Do Not Disturb.</td></tr>

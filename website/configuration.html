@@ -7,7 +7,7 @@
 <meta name="description" content="Edit obar and opill config.toml files, arrange modules, configure gestures, overlay placement, translucency and the companion pill.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
-<script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
+<script>(function(){document.documentElement.classList.add("js");try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -126,14 +126,16 @@ osd_position = "top"</code></pre>
     <p>Right-click empty bar space or run <code>obar --menu layout</code>. Drag a module within a column to reorder it, drag it across columns to move it, and uncheck it to hide it without losing its place. Obar saves each settled drop or toggle and preserves your comments and unrelated keys.</p>
 
     <figure class="pond pond-below" id="layout-figure">
-      <div class="figure-scroll" tabindex="0" role="region" aria-label="Native layout editor capture, scroll horizontally if needed">
-        <img src="assets/screenshots/menu-layout.png" width="492" height="457" loading="lazy" decoding="async" alt="Native layout editor card with left, center and right columns of module rows.">
+      <div class="pond-anchors" style="--shot-w: 492px">
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="Native layout editor capture, scroll horizontally if needed">
+          <img src="assets/screenshots/menu-layout.png" width="492" height="457" loading="lazy" decoding="async" alt="Native layout editor card with left, center and right columns of module rows.">
+        </div>
+        <dl class="pond-columns">
+          <div style="--x: 19.92%; --note-w: 140px; --note-shift: -50%"><dt>Left</dt><dd>Start of the bar. Workspaces sits here by default.</dd></div>
+          <div style="--x: 50%; --note-w: 140px; --note-shift: -50%"><dt>Center</dt><dd>Centered group. Media sits here by default.</dd></div>
+          <div style="--x: 80.08%; --note-w: 140px; --note-shift: -50%"><dt>Right</dt><dd>Right chain. Uncheck a row to hide it without losing its place.</dd></div>
+        </dl>
       </div>
-      <dl class="pond-columns">
-        <div><dt>Left</dt><dd>Start of the bar. Workspaces sits here by default.</dd></div>
-        <div><dt>Center</dt><dd>Centered group. Media sits here by default.</dd></div>
-        <div><dt>Right</dt><dd>Right chain. Uncheck a row to hide it without losing its place.</dd></div>
-      </dl>
       <figcaption>Native layout editor at 1:1 scale, border_radius = 14, with dim surfaces.</figcaption>
     </figure>
 
@@ -148,7 +150,7 @@ right = ["recording", "tray", "updates", "cpu", "memory", "ai", "github", "bluet
 text = []
 hidden = ["left:disk"]</code></pre>
     </div>
-    <p>Use the IDs from the <a href="modules.html#reference">module reference</a>. Each array is ordered left to right inside its column. A known ID missing from all three enabled arrays is disabled; unknown IDs are dropped, the first duplicate wins, and legacy <code>nix</code> migrates to <code>updates</code>.</p>
+    <p>Use the IDs from the <a href="modules.html#reference">module reference</a>. Each array is ordered left to right inside its column. At startup, a known ID missing from all three enabled arrays is disabled, unknown IDs are dropped, the first duplicate wins, and legacy <code>nix</code> migrates to <code>updates</code>. On live reload, an unknown module ID in <code>modules.left</code>, <code>modules.center</code> or <code>modules.right</code> rejects the edit and keeps the last working configuration.</p>
 
     <h3 id="gestures">Mouse shortcuts</h3>
     <div class="table-wrap">
@@ -312,7 +314,7 @@ osd_position = "auto"</code></pre>
       <pre><code class="language-toml">[bar]
 surface_opacity = "dim"</code></pre>
     </div>
-    <p>Dim mode lowers only the base fill of the bar, menu cards, the OSD capsule and notification toasts to 217/255. Text, icons, borders, dividers and inner panels stay opaque. Obar binds <code>ext_background_effect_v1</code> when the compositor advertises it and submits per-shape blur regions derived from the same geometry it paints, including inward rounding so HiDPI edges and animations never leak into transparent corners. In opaque mode it submits an explicit empty region, never a null region, so a compositor with no opacity effect pays nothing and draws no corner halo. Compositors without layer blur simply keep the crisp opaque surface.</p>
+    <p>Dim mode lowers only the base fill of the bar, menu cards, the OSD capsule and notification toasts to 217/255. Text, icons, borders, dividers and inner panels stay opaque. Obar binds <code>ext_background_effect_v1</code> when the compositor advertises it and submits per-shape blur regions derived from the same geometry it paints, including inward rounding so HiDPI edges and animations never leak into transparent corners. In opaque mode it submits an explicit empty region, never a null region, so a compositor with no opacity effect pays nothing and draws no corner halo. Compositors without layer blur still render the 217/255 translucent surface without the backdrop blur; only the blur behind it depends on compositor support.</p>
     <h3 id="namespaces">Layer namespaces</h3>
     <p>Blur only the four visible surfaces. Never blur the full-screen click catcher or the drag preview; a broad expression such as <code>^obar</code> matches both.</p>
     <div class="table-wrap">
@@ -409,7 +411,7 @@ text = []
 [media]
 # Preferred MPRIS player key or bus name (empty = automatic)
 player = ""
-# Compact title-only media label (true or false)
+# Show only the headphones icon (true or false)
 compact = false
 
 [timer]
@@ -469,7 +471,7 @@ dir = ""</code></pre>
           <tr><td>Left-click previous, play or pause, next</td><td>Send the transport command to the selected MPRIS player.</td></tr>
           <tr><td>Scroll on the compact pill</td><td>Step to the previous or next workspace through Niri.</td></tr>
           <tr><td>Scroll in the expanded media controls</td><td>Step the volume level.</td></tr>
-          <tr><td>Scroll while a volume or brightness OSD is visible</td><td>Step that source's level.</td></tr>
+          <tr><td>Scroll while a volume OSD is visible</td><td>Step the volume level. The brightness OSD is display-only in this build; scrolling it does not step a level.</td></tr>
           <tr><td>Left-click the recording dot</td><td>Stop the active recording through the native stop path or <code>OBAR_RECORD_CMD</code>.</td></tr>
         </tbody>
       </table>

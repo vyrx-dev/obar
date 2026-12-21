@@ -48,3 +48,24 @@ func TestRenderWebsiteBarDeterministicAndAnchored(t *testing.T) {
 		t.Fatalf("bar base alpha = %d, want translucent (%d)", got, theme.SurfaceOpacityDimmed)
 	}
 }
+
+func TestRenderWebsiteBarOmitCenter(t *testing.T) {
+	prevOpacity := theme.SurfaceOpacity.Load()
+	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
+	t.Cleanup(func() { theme.SurfaceOpacity.Store(prevOpacity) })
+	faces, err := websitecapture.LoadFaces(1)
+	if err != nil {
+		t.Fatalf("LoadFaces: %v", err)
+	}
+	now := websitecapture.SessionTime()
+	capture := RenderWebsiteBarWithOptions(372, 1, faces, now, WebsiteBarOptions{OmitCenter: true})
+	if capture.MediaSpan != [2]int32{} {
+		t.Fatalf("media span = %v, want omitted", capture.MediaSpan)
+	}
+	if capture.RightSpan[1] <= capture.RightSpan[0] {
+		t.Fatalf("right span = %v, want visible modules", capture.RightSpan)
+	}
+	if capture.WorkspacesSpan[1] <= capture.WorkspacesSpan[0] {
+		t.Fatalf("workspaces span = %v, want visible modules", capture.WorkspacesSpan)
+	}
+}

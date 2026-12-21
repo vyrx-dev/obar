@@ -761,6 +761,7 @@ details > *:not(summary) {
 .overview-hero .hero-narrow {
   display: none;
   width: 288px;
+  max-width: none;
 }
 
 .overview-highlights {
@@ -789,8 +790,13 @@ details > *:not(summary) {
   font-size: 16px;
 }
 
+.highlight > * {
+  min-width: 0;
+}
+
 .highlight .shot {
   margin: 0;
+  min-width: 0;
 }
 
 .highlight .figure-scroll img {
@@ -811,6 +817,7 @@ details > *:not(summary) {
 }
 
 .figure-scroll {
+  min-width: 0;
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: thin;
@@ -851,12 +858,14 @@ figcaption {
 
 .pill-figures {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 22px;
   margin-top: 26px;
 }
 
 .pill-figures .shot {
   margin: 0;
+  min-width: 0;
 }
 
 /* Pond-style annotations ------------------------------------------------ */
@@ -925,6 +934,10 @@ figcaption {
   gap: 14px;
 }
 
+.pond-anchors {
+  width: min(var(--shot-w, 100%), 100%);
+}
+
 .pond-columns {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -932,13 +945,50 @@ figcaption {
   margin: 20px 0 0;
 }
 
-.pond-columns dt::before {
-  content: "";
+.pond-anchors .pond-columns {
+  position: relative;
   display: block;
-  width: 28px;
-  height: 1px;
-  margin-bottom: 6px;
-  background: repeating-linear-gradient(90deg, var(--leader) 0 3px, transparent 3px 6px);
+  width: 100%;
+  min-height: 160px;
+  margin: 0;
+}
+
+.pond-anchors .pond-columns > div {
+  position: absolute;
+  top: 0;
+  left: var(--x, 0%);
+  width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.pond-anchors .pond-columns > div::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 44px;
+  background: repeating-linear-gradient(180deg, var(--leader) 0 3px, transparent 3px 6px);
+}
+
+.pond-anchors .pond-columns dt,
+.pond-anchors .pond-columns dd {
+  position: absolute;
+  left: 0;
+  width: var(--note-w, 180px);
+  max-width: none;
+  transform: translateX(var(--note-shift, -50%));
+}
+
+.pond-anchors .pond-columns dt {
+  top: 52px;
+  white-space: nowrap;
+}
+
+.pond-anchors .pond-columns dd {
+  top: 74px;
+  margin: 0;
 }
 
 @container pond (max-width: 700px) {
@@ -992,6 +1042,48 @@ figcaption {
     grid-template-columns: 1fr;
     gap: 16px;
   }
+
+  .pond-columns dt::before {
+    content: "";
+    display: block;
+    width: 28px;
+    height: 1px;
+    margin-bottom: 6px;
+    background: repeating-linear-gradient(90deg, var(--leader) 0 3px, transparent 3px 6px);
+  }
+
+  .pond-anchors {
+    width: 100%;
+  }
+
+  .pond-anchors .pond-columns {
+    display: grid;
+    min-height: 0;
+  }
+
+  .pond-anchors .pond-columns > div {
+    position: static;
+    width: auto;
+  }
+
+  .pond-anchors .pond-columns > div::before {
+    display: none;
+  }
+
+  .pond-anchors .pond-columns dt,
+  .pond-anchors .pond-columns dd {
+    position: static;
+    width: auto;
+    transform: none;
+  }
+
+  .pond-anchors .pond-columns dt {
+    white-space: normal;
+  }
+
+  .pond-anchors .pond-columns dd {
+    margin-top: 2px;
+  }
 }
 
 /* Hand-drawn technical diagrams ----------------------------------------- */
@@ -1030,7 +1122,12 @@ figcaption {
   vector-effect: non-scaling-stroke;
 }
 
-.diagram svg .sage-stroke {
+.diagram svg .sage-stroke,
+.diagram svg .sage-stroke path,
+.diagram svg .sage-stroke line,
+.diagram svg .sage-stroke polyline,
+.diagram svg .sage-stroke rect,
+.diagram svg .sage-stroke circle {
   stroke: var(--sage);
 }
 
@@ -1521,11 +1618,11 @@ figcaption {
     gap: 12px;
   }
 
-  .menu-toggle {
+  html.js .menu-toggle {
     display: inline-flex;
   }
 
-  .sidebar {
+  html.js .sidebar {
     position: fixed;
     top: var(--header-h);
     right: 0;
@@ -1541,11 +1638,26 @@ figcaption {
     overscroll-behavior: contain;
   }
 
-  .sidebar.is-open {
+  html.js .sidebar.is-open {
     transform: none;
   }
 
-  .side-head {
+  html:not(.js) .sidebar {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    padding: 16px 18px 18px;
+    border-bottom: 1px solid var(--hairline);
+    background: var(--page);
+    transform: none;
+  }
+
+  html:not(.js) .side-head {
+    display: none;
+  }
+
+  html.js .side-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1591,7 +1703,7 @@ figcaption {
 
 @container content (max-width: 687px) {
   .highlight {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 20px;
   }
 
@@ -1604,7 +1716,7 @@ figcaption {
   }
 }
 
-@container pond (max-width: 715px) {
+@container pond (max-width: 700px) {
   .bar-wide {
     display: none;
   }
@@ -1679,6 +1791,13 @@ figcaption {
 
   .sponsor-btn {
     padding: 0 9px;
+  }
+}
+
+@media (max-width: 360px) {
+  .content {
+    padding-left: 6px;
+    padding-right: 6px;
   }
 }
 

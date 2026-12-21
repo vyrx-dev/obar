@@ -22,8 +22,46 @@ cleanup() {
   rm -rf "$tmp" 2>/dev/null || true
 }
 trap cleanup EXIT
-mkdir -p "$tmp/config" "$tmp/cache" "$tmp/data" "$tmp/run" "$tmp/tmp"
+mkdir -p "$tmp/config" "$tmp/cache" "$tmp/data" "$tmp/run" "$tmp/tmp" "$tmp/fontcache"
 chmod 700 "$tmp/run"
+
+# Resolve the pinned Nix font files in the ambient development shell, then
+# restrict fontconfig to their directories so captures cannot pick up user or
+# host fonts. Re-verify the strict configuration before any capture starts.
+inter_regular="$(fc-match -f '%{file}' 'Inter:weight=regular')"
+inter_semibold="$(fc-match -f '%{file}' 'Inter:weight=semibold')"
+nerd_semibold="$(fc-match -f '%{file}' 'CaskaydiaCove Nerd Font:weight=semibold')"
+for font_file in "$inter_regular" "$inter_semibold" "$nerd_semibold"; do
+  case "$font_file" in
+    /nix/store/*) ;;
+    *)
+      echo "render-website: font did not resolve to a pinned Nix store file: $font_file" >&2
+      exit 1
+      ;;
+  esac
+  if [ ! -f "$font_file" ]; then
+    echo "render-website: resolved font file is missing: $font_file" >&2
+    exit 1
+  fi
+done
+inter_dir="$(dirname "$inter_regular")"
+nerd_dir="$(dirname "$nerd_semibold")"
+cat > "$tmp/fonts.conf" <<EOF
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig>
+  <dir>${inter_dir}</dir>
+  <dir>${nerd_dir}</dir>
+  <cachedir>${tmp}/fontcache</cachedir>
+</fontconfig>
+EOF
+export FONTCONFIG_FILE="$tmp/fonts.conf"
+if [ "$(fc-match -f '%{file}' 'Inter:weight=regular')" != "$inter_regular" ] ||
+   [ "$(fc-match -f '%{file}' 'Inter:weight=semibold')" != "$inter_semibold" ] ||
+   [ "$(fc-match -f '%{file}' 'CaskaydiaCove Nerd Font:weight=semibold')" != "$nerd_semibold" ]; then
+  echo "render-website: strict fontconfig did not resolve the pinned Inter and Nerd Font files" >&2
+  exit 1
+fi
 
 # Keep the Go toolchain's shared module and build caches while isolating the
 # capture process from user configuration, cached data and runtime state.

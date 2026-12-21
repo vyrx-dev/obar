@@ -33,9 +33,11 @@ type WebsiteCard struct {
 }
 
 // RenderWebsiteCard renders a settled top-bar card attached flush under the bar
-// with no surface padding outside the card. configure runs before layout so
-// production card options are applied exactly as the live caller applies them.
-func RenderWebsiteCard(width, maxHeight, scale int32, faces *render.FaceSet, header Header, items []Item, configure func(*Menu)) *WebsiteCard {
+// with no surface padding outside the card. anchor is the production layout
+// section anchor, which controls the card's edge borders and corner radii.
+// configure runs before layout so production card options are applied exactly
+// as the live caller applies them.
+func RenderWebsiteCard(width, maxHeight, scale int32, faces *render.FaceSet, anchor Anchor, header Header, items []Item, configure func(*Menu)) *WebsiteCard {
 	if scale < 1 {
 		scale = 1
 	}
@@ -47,7 +49,7 @@ func RenderWebsiteCard(width, maxHeight, scale int32, faces *render.FaceSet, hea
 		faces:           faces,
 		placement:       theme.BarPlacement{Position: theme.BarTop, Height: theme.BarHeight},
 		background:      theme.MenuBackground,
-		anchor:          AnchorCenter,
+		anchor:          anchor,
 		hover:           -1,
 		actionHoverSlot: 0,
 		open:            true,
@@ -153,6 +155,12 @@ func RenderWebsiteLayout(scale int32, faces *render.FaceSet, entries []LayoutEnt
 	card.LayoutHeaderY = m.layoutContentTopLocked() + theme.LayoutHeaderHeight/2
 	m.mu.Unlock()
 	return card
+}
+
+// Left returns the card's native settled left edge inside an output of
+// screenWidth logical pixels using the production section anchoring rules.
+func (c *WebsiteCard) Left(anchor Anchor, screenWidth int32) int32 {
+	return anchoredLeft(anchor, screenWidth, c.Width)
 }
 
 // WebsiteRowByLabel finds the first row whose label matches.

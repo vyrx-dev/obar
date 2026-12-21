@@ -7,7 +7,7 @@
 <meta name="description" content="Symptom-first diagnostics for Obar and opill: missing modules, fonts, workspaces, notification ownership, blur halos, charge limits, GitHub, AI usage, tray icons, outputs and resetting configuration.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
-<script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
+<script>(function(){document.documentElement.classList.add("js");try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -70,7 +70,7 @@ echo "$WAYLAND_DISPLAY"
 echo "$DBUS_SESSION_BUS_ADDRESS"
 niri msg layers</code></pre>
     </div>
-    <p>A hidden module can still open its card over IPC, and closing that card releases any backend used only by the card. If a module has no card (for example <code>disk</code> is read through System), check that System is enabled and that the backend service is running.</p>
+    <p>A hidden module can still open its card over IPC, and closing that card releases any backend used only by the card. The tray is the only module without a standalone card; modules such as <code>disk</code> open their own card with <code>obar --menu disk</code>. If a card is missing content, check that the module is enabled in config and that its backend or configured paths are available.</p>
 
     <h2 id="fonts">Boxes instead of glyphs, or text looks wrong</h2>
     <p>Body text uses Inter; module glyphs use CaskaydiaCove Nerd Font. A missing font does not crash the bar, but missing Nerd Font codepoints fall back to a text label or a blank. Check both families and weights with fontconfig.</p>

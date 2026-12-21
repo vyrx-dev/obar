@@ -7,7 +7,7 @@
 <meta name="description" content="All fifteen Obar bar modules and the wallpaper picker: sources, dependencies, interactions, controls and configuration.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
-<script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
+<script>(function(){document.documentElement.classList.add("js");try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -65,25 +65,27 @@
     <p>The bar is organised into three sections: left-aligned modules, an optional centered group and a right-aligned chain. Click a module to open its card, middle-click supported modules to switch between icons and text labels, and right-click empty space to open the <a href="configuration.html#layout-editor">layout editor</a>.</p>
 
     <figure class="pond pond-below" id="anatomy-figure">
-      <div class="figure-scroll bar-wide" tabindex="0" role="region" aria-label="Native bar anatomy capture, scroll horizontally if needed">
-        <img src="assets/screenshots/bar.png" width="712" height="64" loading="lazy" decoding="async" alt="Obar top bar with four workspaces on the left, the playing track Night Drive in the center, and Bluetooth, Wi-Fi, volume, battery and clock on the right, over a blurred alpine wallpaper.">
+      <div class="pond-anchors" style="--shot-w: 712px">
+        <div class="figure-scroll bar-wide" tabindex="0" role="region" aria-label="Native bar anatomy capture, scroll horizontally if needed">
+          <img src="assets/screenshots/bar.png" width="712" height="64" loading="lazy" decoding="async" alt="Obar top bar with four workspaces on the left, the playing track Night Drive in the center, and Bluetooth, Wi-Fi, volume, battery and clock on the right, over a blurred alpine wallpaper.">
+        </div>
+        <div class="bar-details">
+          <div class="figure-scroll" tabindex="0" role="region" aria-label="Native left bar detail, scroll horizontally if needed">
+            <img src="assets/screenshots/bar-left.png" width="288" height="64" loading="lazy" decoding="async" alt="Left side of the bar showing four workspace indicators.">
+          </div>
+          <div class="figure-scroll" tabindex="0" role="region" aria-label="Native center bar detail, scroll horizontally if needed">
+            <img src="assets/screenshots/bar-center.png" width="288" height="64" loading="lazy" decoding="async" alt="Center of the bar showing the headphones glyph and Night Drive track title.">
+          </div>
+          <div class="figure-scroll" tabindex="0" role="region" aria-label="Native right bar detail, scroll horizontally if needed">
+            <img src="assets/screenshots/bar-right.png" width="288" height="64" loading="lazy" decoding="async" alt="Right side of the bar showing Bluetooth, Wi-Fi, volume, battery and the clock at 10:24.">
+          </div>
+        </div>
+        <dl class="pond-columns">
+          <div style="--x: 4.49%; --note-w: 190px; --note-shift: 0%"><dt>Workspaces</dt><dd>Click to focus or scroll to step through the row.</dd></div>
+          <div style="--x: 50%; --note-w: 200px; --note-shift: -50%"><dt>Media</dt><dd>Click for player controls; right-click to play or pause.</dd></div>
+          <div style="--x: 90.03%; --note-w: 230px; --note-shift: -82%"><dt>System</dt><dd>Bluetooth, Wi-Fi, volume, battery and the clock.</dd></div>
+        </dl>
       </div>
-      <div class="bar-details">
-        <div class="figure-scroll" tabindex="0" role="region" aria-label="Native left bar detail, scroll horizontally if needed">
-          <img src="assets/screenshots/bar-left.png" width="288" height="64" loading="lazy" decoding="async" alt="Left side of the bar showing four workspace indicators.">
-        </div>
-        <div class="figure-scroll" tabindex="0" role="region" aria-label="Native center bar detail, scroll horizontally if needed">
-          <img src="assets/screenshots/bar-center.png" width="288" height="64" loading="lazy" decoding="async" alt="Center of the bar showing the headphones glyph and Night Drive track title.">
-        </div>
-        <div class="figure-scroll" tabindex="0" role="region" aria-label="Native right bar detail, scroll horizontally if needed">
-          <img src="assets/screenshots/bar-right.png" width="288" height="64" loading="lazy" decoding="async" alt="Right side of the bar showing Bluetooth, Wi-Fi, volume, battery and the clock at 10:24.">
-        </div>
-      </div>
-      <dl class="pond-columns">
-        <div><dt>Workspaces</dt><dd>Click to focus or scroll to step through the row.</dd></div>
-        <div><dt>Media</dt><dd>Click for player controls; right-click to play or pause.</dd></div>
-        <div><dt>System</dt><dd>Bluetooth, Wi-Fi, volume, battery and the clock.</dd></div>
-      </dl>
       <figcaption>Native bar at 1:1 scale, border_radius = 14, with dim surfaces. Workspaces read Niri's event stream from <code>$NIRI_SOCKET</code>.</figcaption>
     </figure>
 
@@ -247,7 +249,7 @@
         <div><dt>actions</dt><dd>left card, middle text mode</dd></div>
       </dl>
       <p>Wireless strength uses five glyph steps: full at 60% and above, then 50, 40 and 15. A portal or limited connection uses the restricted glyph; disconnected or radio-off uses the off glyph. Ethernet always keeps a text label, <code>eth &lt;ifname&gt;</code>. Unsaved WEP and enterprise networks are not configured from the card.</p>
-      <p>Left-click opens the network card. The header carries the radio switch and a rescan button with a spinner while a scan runs. A connected network gets a pinned row with a sage check after the name, a quiet band, IP and signal line, and disconnect and forget actions. Available networks show a saved badge and signal strength; open and saved networks activate directly. Opening the card never changes radio state.</p>
+      <p>Left-click opens the network card. The header carries the radio switch and a rescan button with a spinner while a scan runs. A connected network gets a pinned row with a silver check after the name, a quiet band, IP and signal line, and disconnect and forget actions. Available networks show a saved badge and signal strength; open and saved networks activate directly. Opening the card never changes radio state.</p>
       <figure class="shot">
         <div class="figure-scroll" tabindex="0" role="region" aria-label="Native Wi-Fi menu capture, scroll horizontally if needed">
           <img src="assets/screenshots/menu-wifi.png" width="492" height="334" loading="lazy" decoding="async" alt="Native Wi-Fi menu card showing the connected network Maple-5G and four available networks.">
@@ -264,7 +266,7 @@
         <div><dt>shared</dt><dd>backend shared with the OSD and device-switch toasts; the OSD works with the module hidden</dd></div>
         <div><dt>actions</dt><dd>left card, right mute, scroll to step level</dd></div>
       </dl>
-      <p>The default glyph follows four equal steps including a dedicated mute glyph. Text mode shows <code>vol 42%</code>. Scrolling over the module steps the output level and raises the volume OSD; right-click toggles mute. The card is one output box and one input box side by side, each with a level, mute control, device name and picker page, over a full-width application box listing active playback streams with per-app level and mute. The current default device carries a sage check after its name and no selection band. Only app rows scroll, and opening the card reads cached snapshots without running a state-changing command.</p>
+      <p>The default glyph follows four equal steps including a dedicated mute glyph. Text mode shows <code>vol 42%</code>. Scrolling over the module steps the output level and raises the volume OSD; right-click toggles mute. The card is one output box and one input box side by side, each with a level, mute control, device name and picker page, over a full-width application box listing active playback streams with per-app level and mute. The current default device carries a silver check after its name and no selection band. Only app rows scroll, and opening the card reads cached snapshots without running a state-changing command.</p>
       <p>When the default sink or source switches, Obar posts an event-driven native replacement toast named <code>Audio output</code> or <code>Audio input</code>. This also covers switches made outside the bar through <code>wpctl</code>, <code>pactl</code> or Bluetooth. Missing audio shows <code>vol --</code> or <code>audio unavailable</code>.</p>
 
       <figure class="pond" id="volume-figure">
@@ -376,7 +378,7 @@ id -nG | tr ' ' '\n' | grep -x wheel</code></pre>
         <div><dt>right and middle</dt><dd>Notification Center and timer card</dd></div>
         <div><dt>timer</dt><dd>countdown up to 24 hours; suspend-aware <code>CLOCK_BOOTTIME</code> deadline</dd></div>
       </dl>
-      <p>The clock wakes at minute boundaries and after <code>systemd-logind</code> reports a resume, so a late timer still paints the current minute. Left-click opens the calendar: a Monday-first grid with month chevrons where today is a quiet sage-tinted cell with no bottom rail and bright foreground text. Clicking the month or year title jumps back to today. Right-click opens the Notification Center. Because the calendar and Notification Center share one card surface, only one is open at a time; Do Not Disturb stays in the center's bell and in <code>obar --notify dnd</code>.</p>
+      <p>The clock wakes at minute boundaries and after <code>systemd-logind</code> reports a resume, so a late timer still paints the current minute. Left-click opens the calendar: a Monday-first grid with month chevrons where today is a quiet neutral cell with no bottom rail and bright foreground text. Clicking the month or year title jumps back to today. Right-click opens the Notification Center. Because the calendar and Notification Center share one card surface, only one is open at a time; Do Not Disturb stays in the center's bell and in <code>obar --notify dnd</code>.</p>
       <p>Middle-click the clock or run <code>obar --menu timer</code>. Type a duration up to 24 hours and press Enter or Start: a bare number is minutes, and you can also enter values such as <code>1h30m</code> or <code>05:00</code> for minutes and seconds. Reset clears the field and any error. A warm amber 2 px line shrinks toward the left along the edge facing the desktop, at the top of a bottom bar or the bottom of a top bar. Middle-click the clock again to see the exact time, pause, resume or cancel. Pausing freezes the line in gray, suspend time counts toward the deadline, and the completion alert stays visible until dismissed even during Do Not Disturb. Set <code>timer.progress = false</code> to hide the line while alarms still work.</p>
     </article>
 

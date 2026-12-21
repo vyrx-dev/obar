@@ -7,7 +7,7 @@
 <meta name="description" content="Obar architecture, demand-driven lifecycle, extending compiled-in modules, invariants, verification gates, benchmark evidence and licensing.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
-<script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
+<script>(function(){document.documentElement.classList.add("js");try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -185,11 +185,11 @@
     </div>
 
     <h3 id="extending-renderer">1. Write the renderer</h3>
-    <p>Follow the shared right-aligned contract: accept the canvas, face set, output scale, the next module's left edge, the module data and its icon or text mode, then return the logical left and right edges of the drawn ink. Return <code>(0, 0)</code> when hidden so the section closes the gap cleanly. Use the helpers in <code>internal/modules/text.go</code>: <code>drawRightAlignedModule</code> for text, <code>drawRightAlignedIconModule</code> and <code>drawRightAlignedIconModuleColours</code> for a 13 px glyph, 4 px gap and 12 px value. <code>hasModuleIcon</code> checks coverage, logs once per missing codepoint and falls back to text.</p>
+    <p>Follow the shared right-aligned contract: accept the canvas, face set, output scale, the next module's left edge in physical canvas pixels, the module data and its icon or text mode, then return the left and right edges of the drawn ink in those same physical pixels. Return <code>(0, 0)</code> when hidden so the section closes the gap cleanly. Use the helpers in <code>internal/modules/text.go</code>: <code>drawRightAlignedModule</code> for text, <code>drawRightAlignedIconModule</code> and <code>drawRightAlignedIconModuleColours</code> for a 13 px glyph, 4 px gap and 12 px value. <code>hasModuleIcon</code> checks coverage, logs once per missing codepoint and falls back to text.</p>
     <div class="code">
       <div class="code-head"><span>go · internal/modules/weather.go (illustrative shape)</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-go">// DrawWeather draws a short weather label to the left of the last update module.
-// It returns the text's logical left and right edges.
+// It returns the text's left and right edges in physical pixels.
 func DrawWeather(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32,
     celsius int, ok bool, mode Mode) (int32, int32) {
     label := "wx --"
@@ -215,7 +215,7 @@ func DrawWeather(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft i
       <li>Add the target to <code>clickTarget</code> in <code>text_toggle.go</code> and resolve it from the hit helper.</li>
       <li>If middle-click toggles icon and text, add a case to <code>textToggleTarget(target, button)</code>. Only <code>wl.BtnMiddle</code> may trigger text mode; never hijack empty-background middle-click, which belongs to the wallpaper picker.</li>
       <li>Wire pointer press and wheel handlers in <code>main.go</code>.</li>
-      <li>If the module opens a card, anchor it with <code>moduleCardAnchor</code> or <code>cardAnchor</code>. Cards follow their layout section; the tray anchors to the clicked icon, and the layout editor, wallpaper carousel and Notification Center are centred.</li>
+      <li>If the module opens a card, anchor it with <code>moduleCardAnchor</code> or <code>cardAnchor</code>. Cards follow their layout section; the tray anchors to the clicked icon, the layout editor and wallpaper carousel are centred, and the Notification Center anchors to the clock's layout section.</li>
       <li>Register the card pointer in <code>destroyBarMenus</code> so output removal and teardown release it.</li>
       <li>Add the action to <code>cardAction</code>, <code>cardActionForName</code> and <code>cardCommands</code> so <code>obar --menu weather</code> works.</li>
     </ul>

@@ -7,7 +7,7 @@
 <meta name="description" content="Obar and opill flags, IPC commands for cards, notifications, wallpapers, media and OSD, shell switching and compositor bindings.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
-<script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
+<script>(function(){document.documentElement.classList.add("js");try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -148,7 +148,7 @@ obar --wall set 3</code></pre>
         <tbody>
           <tr><td><code>obar --bar [toggle|show|hide]</code></td><td>Show, hide or toggle the bar on every output. Bare <code>--bar</code> toggles. Session-only; the choice is not persisted.</td></tr>
           <tr><td><code>obar --notify dismiss-all</code></td><td>Close the current toasts.</td></tr>
-          <tr><td><code>obar --notify restore</code></td><td>Restore retained history entries to the toast strip.</td></tr>
+          <tr><td><code>obar --notify restore</code></td><td>Restore the newest retained history entry to the toast strip. Each invocation restores one notification.</td></tr>
           <tr><td><code>obar --notify history</code></td><td>Open the Notification Center.</td></tr>
           <tr><td><code>obar --notify dnd [toggle|on|off]</code></td><td>Toggle or set Do Not Disturb. Bare <code>dnd</code> prints <code>on</code> or <code>off</code>.</td></tr>
           <tr><td><code>obar --osd brightness 75</code></td><td>Show a brightness percentage from 0 to 100 on the focused output. See <a href="notifications-osd.html#external-brightness">external monitor brightness</a>.</td></tr>
@@ -174,7 +174,7 @@ opill --recording stop</code></pre>
           <tr><td><code>opill --pill [toggle|expand|collapse]</code></td><td>Toggle, expand or collapse the pill. Expand and collapse are idempotent and preserve any higher-priority active OSD.</td></tr>
           <tr><td><code>opill --media &lt;play-pause|next|prev&gt;</code></td><td>Send transport control to the selected MPRIS player. <code>playpause</code> is accepted as an alias. Reports a clear error when no player is active.</td></tr>
           <tr><td><code>opill --wall &lt;next|prev|random|set &lt;index&gt;&gt;</code></td><td>Change the shared wallpaper across outputs without opening thumbnail caches.</td></tr>
-          <tr><td><code>opill --osd brightness &lt;0..100&gt;</code></td><td>Show the brightness OSD on the running pill, matching <code>obar --osd brightness</code>.</td></tr>
+          <tr><td><code>opill --osd brightness &lt;0..100&gt;</code></td><td>Show the brightness OSD on the running pill, matching <code>obar --osd brightness</code>. It displays the level without changing monitor brightness.</td></tr>
           <tr><td><code>opill --recording stop</code></td><td>Stop an active screen recording through the native stop path or <code>OBAR_RECORD_CMD</code>. Only acts when a recording is active and is single-flight.</td></tr>
         </tbody>
       </table>

@@ -201,7 +201,7 @@ text = []
 hidden = ["left:disk"]
 ```
 
-Use the IDs from the [module reference](https://vyrx-dev.github.io/obar/modules.html#reference). Each array is ordered left to right inside its column. A known ID missing from all three enabled arrays is disabled; unknown IDs are dropped, the first duplicate wins, and legacy `nix` migrates to `updates`.
+Use the IDs from the [module reference](https://vyrx-dev.github.io/obar/modules.html#reference). Each array is ordered left to right inside its column. At startup, a known ID missing from all three enabled arrays is disabled, unknown IDs are dropped, the first duplicate wins, and legacy `nix` migrates to `updates`. On live reload, an unknown module ID in `modules.left`, `modules.center` or `modules.right` rejects the edit and keeps the last working configuration.
 
 ### Mouse shortcuts
 
@@ -252,7 +252,7 @@ Double-click empty bar space, or set the dim surface level directly:
 surface_opacity = "dim"
 ```
 
-Dim mode lowers only the base fill of the bar, menu cards, the OSD capsule and notification toasts to 217/255. Text, icons, borders, dividers and inner panels stay opaque. Obar binds `ext_background_effect_v1` when the compositor advertises it and submits per-shape blur regions derived from the same geometry it paints, including inward rounding so HiDPI edges and animations never leak into transparent corners. In opaque mode it submits an explicit empty region, never a null region, so a compositor with no opacity effect pays nothing and draws no corner halo. Compositors without layer blur simply keep the crisp opaque surface.
+Dim mode lowers only the base fill of the bar, menu cards, the OSD capsule and notification toasts to 217/255. Text, icons, borders, dividers and inner panels stay opaque. Obar binds `ext_background_effect_v1` when the compositor advertises it and submits per-shape blur regions derived from the same geometry it paints, including inward rounding so HiDPI edges and animations never leak into transparent corners. In opaque mode it submits an explicit empty region, never a null region, so a compositor with no opacity effect pays nothing and draws no corner halo. Compositors without layer blur still render the 217/255 translucent surface without the backdrop blur; only the blur behind it depends on compositor support.
 
 ### Layer namespaces
 
@@ -356,7 +356,7 @@ text = []
 [media]
 # Preferred MPRIS player key or bus name (empty = automatic)
 player = ""
-# Compact title-only media label (true or false)
+# Show only the headphones icon (true or false)
 compact = false
 
 [timer]
@@ -407,7 +407,7 @@ The expanded media panel is the only enabled panel in this build. `exclusive_zon
 | Left-click previous, play or pause, next | Send the transport command to the selected MPRIS player. |
 | Scroll on the compact pill | Step to the previous or next workspace through Niri. |
 | Scroll in the expanded media controls | Step the volume level. |
-| Scroll while a volume or brightness OSD is visible | Step that source's level. |
+| Scroll while a volume OSD is visible | Step the volume level. The brightness OSD is display-only in this build; scrolling it does not step a level. |
 | Left-click the recording dot | Stop the active recording through the native stop path or `OBAR_RECORD_CMD`. |
 
 Commands for the pill live in [Commands](https://vyrx-dev.github.io/obar/commands.html#opill). See [OPILL_TODO.md](https://github.com/vyrx-dev/obar/blob/main/OPILL_TODO.md) for the companion roadmap and current limitations.
@@ -584,7 +584,7 @@ Left-click opens the card to switch Bluetooth on or off, pair a device or manage
 
 Wireless strength uses five glyph steps: full at 60% and above, then 50, 40 and 15. A portal or limited connection uses the restricted glyph; disconnected or radio-off uses the off glyph. Ethernet always keeps a text label, `eth <ifname>`. Unsaved WEP and enterprise networks are not configured from the card.
 
-Left-click opens the network card. The header carries the radio switch and a rescan button with a spinner while a scan runs. A connected network gets a pinned row with a sage check after the name, a quiet band, IP and signal line, and disconnect and forget actions. Available networks show a saved badge and signal strength; open and saved networks activate directly. Opening the card never changes radio state.
+Left-click opens the network card. The header carries the radio switch and a rescan button with a spinner while a scan runs. A connected network gets a pinned row with a silver check after the name, a quiet band, IP and signal line, and disconnect and forget actions. Available networks show a saved badge and signal strength; open and saved networks activate directly. Opening the card never changes radio state.
 
 ![Native Wi-Fi menu card showing the connected network Maple-5G and four available networks.](assets/screenshots/menu-wifi.png)
 
@@ -597,7 +597,7 @@ Native Wi-Fi menu at 1:1 scale, border_radius = 14, with dim surfaces.
 - **shared:** backend shared with the OSD and device-switch toasts; the OSD works with the module hidden
 - **actions:** left card, right mute, scroll to step level
 
-The default glyph follows four equal steps including a dedicated mute glyph. Text mode shows `vol 42%`. Scrolling over the module steps the output level and raises the volume OSD; right-click toggles mute. The card is one output box and one input box side by side, each with a level, mute control, device name and picker page, over a full-width application box listing active playback streams with per-app level and mute. The current default device carries a sage check after its name and no selection band. Only app rows scroll, and opening the card reads cached snapshots without running a state-changing command.
+The default glyph follows four equal steps including a dedicated mute glyph. Text mode shows `vol 42%`. Scrolling over the module steps the output level and raises the volume OSD; right-click toggles mute. The card is one output box and one input box side by side, each with a level, mute control, device name and picker page, over a full-width application box listing active playback streams with per-app level and mute. The current default device carries a silver check after its name and no selection band. Only app rows scroll, and opening the card reads cached snapshots without running a state-changing command.
 
 When the default sink or source switches, Obar posts an event-driven native replacement toast named `Audio output` or `Audio input`. This also covers switches made outside the bar through `wpctl`, `pactl` or Bluetooth. Missing audio shows `vol --` or `audio unavailable`.
 
@@ -682,7 +682,7 @@ Verify the hardware path with `upower --version`, `upower -d | grep -E 'percenta
 - **right and middle:** Notification Center and timer card
 - **timer:** countdown up to 24 hours; suspend-aware `CLOCK_BOOTTIME` deadline
 
-The clock wakes at minute boundaries and after `systemd-logind` reports a resume, so a late timer still paints the current minute. Left-click opens the calendar: a Monday-first grid with month chevrons where today is a quiet sage-tinted cell with no bottom rail and bright foreground text. Clicking the month or year title jumps back to today. Right-click opens the Notification Center. Because the calendar and Notification Center share one card surface, only one is open at a time; Do Not Disturb stays in the center's bell and in `obar --notify dnd`.
+The clock wakes at minute boundaries and after `systemd-logind` reports a resume, so a late timer still paints the current minute. Left-click opens the calendar: a Monday-first grid with month chevrons where today is a quiet neutral cell with no bottom rail and bright foreground text. Clicking the month or year title jumps back to today. Right-click opens the Notification Center. Because the calendar and Notification Center share one card surface, only one is open at a time; Do Not Disturb stays in the center's bell and in `obar --notify dnd`.
 
 Middle-click the clock or run `obar --menu timer`. Type a duration up to 24 hours and press Enter or Start: a bare number is minutes, and you can also enter values such as `1h30m` or `05:00` for minutes and seconds. Reset clears the field and any error. A warm amber 2 px line shrinks toward the left along the edge facing the desktop, at the top of a bottom bar or the bottom of a top bar. Middle-click the clock again to see the exact time, pause, resume or cancel. Pausing freezes the line in gray, suspend time counts toward the deadline, and the completion alert stays visible until dismissed even during Do Not Disturb. Set `timer.progress = false` to hide the line while alarms still work.
 
@@ -785,7 +785,7 @@ obar --wall set 3
 | --- | --- |
 | `obar --bar [toggle\|show\|hide]` | Show, hide or toggle the bar on every output. Bare `--bar` toggles. Session-only; the choice is not persisted. |
 | `obar --notify dismiss-all` | Close the current toasts. |
-| `obar --notify restore` | Restore retained history entries to the toast strip. |
+| `obar --notify restore` | Restore the newest retained history entry to the toast strip. Each invocation restores one notification. |
 | `obar --notify history` | Open the Notification Center. |
 | `obar --notify dnd [toggle\|on\|off]` | Toggle or set Do Not Disturb. Bare `dnd` prints `on` or `off`. |
 | `obar --osd brightness 75` | Show a brightness percentage from 0 to 100 on the focused output. See [external monitor brightness](https://vyrx-dev.github.io/obar/notifications-osd.html#external-brightness). |
@@ -808,7 +808,7 @@ opill --recording stop
 | `opill --pill [toggle\|expand\|collapse]` | Toggle, expand or collapse the pill. Expand and collapse are idempotent and preserve any higher-priority active OSD. |
 | `opill --media <play-pause\|next\|prev>` | Send transport control to the selected MPRIS player. `playpause` is accepted as an alias. Reports a clear error when no player is active. |
 | `opill --wall <next\|prev\|random\|set <index>>` | Change the shared wallpaper across outputs without opening thumbnail caches. |
-| `opill --osd brightness <0..100>` | Show the brightness OSD on the running pill, matching `obar --osd brightness`. |
+| `opill --osd brightness <0..100>` | Show the brightness OSD on the running pill, matching `obar --osd brightness`. It displays the level without changing monitor brightness. |
 | `opill --recording stop` | Stop an active screen recording through the native stop path or `OBAR_RECORD_CMD`. Only acts when a recording is active and is single-flight. |
 
 Set `OBAR_RECORD_CMD` to override the recording module's click action and `opill --recording stop` with a custom command. Without it, both use the native stop helper for `gpu-screen-recorder`, `wf-recorder` and `wl-screenrec`.
@@ -866,13 +866,13 @@ Only one process can own `org.freedesktop.Notifications` at a time. If `dunst`, 
 
 Open it by right-clicking the clock, running `obar --menu notifications`, or running `obar --notify history`. The center is a card, not a second notification list: only one card is open at a time.
 
-- **Newest first.** Every active toast and retained history entry is listed, up to thirty entries. Five rows are visible at once and the rest scroll smoothly.
+- **Newest first.** Every active toast and retained history entry is listed newest first. Active notifications appear in addition to up to thirty retained history entries; five rows are visible at once and the rest scroll smoothly.
 
 - **Do Not Disturb.** The right-side bell toggles DND. While DND is on the bell becomes a slash and takes the warm amber tone; new toasts are suppressed but still recorded in history. A finished timer alarm still surfaces.
 
 - **Clear all.** The header checkmark dismisses every entry and is disabled when the inbox is empty.
 
-- **Dismiss one.** Each row has its own quiet close control; clicking the row itself leaves it in place.
+- **Dismiss one and row actions.** Each row has its own quiet close control that removes it without keeping a copy. Clicking an active row invokes its default action when it has one, otherwise dismisses it; clicking a history row restores that toast.
 
 - **Critical rows.** A critical entry keeps its red accent inside the center so urgency is not lost when the toast is gone.
 
@@ -898,15 +898,15 @@ The on-screen display shows the brightness or volume on the focused output, then
 
 ![Five native 240 by 54 OSD capsules stacked below the top bar: volume 60 percent, brightness 60 percent, muted volume 60 percent, unmuted volume 0 percent and amplified volume 200 percent.](assets/screenshots/osd-states.png)
 
-- **Volume 60%:** Pinned under the bar. Sage track, neutral readout.
-- **Brightness 60%:** Sun glyph and the same sage track.
+- **Volume 60%:** Pinned under the bar. Silver track, neutral readout.
+- **Brightness 60%:** Sun glyph and the same silver track.
 - **Muted volume 60%:** Crossed speaker and muted gray tones.
 - **Volume 0%:** Empty track while unmuted.
 - **Amplified volume 200%:** Full track and red above 100%.
 
 Native 240 by 54 OSD capsules at 1:1 scale, border_radius = 14, with dim surfaces. The first capsule sits at its real pinned position under the bar; the four below compare the remaining states and are not simultaneous overlays.
 
-The normal state uses the sage accent on the track while the icon and percentage stay neutral. Above 100% the track stays full and the track, icon and percentage take the danger red; the readout shows the real amplified value. Muting always wins over amplification and uses muted gray for the icon, track and percentage. A sun marks brightness, a speaker marks volume and a dimmed crossed speaker means the output is muted even if its level is above zero. While hidden, the overlay releases its drawing buffers and stops its timer.
+The normal state uses a monochrome silver track while the icon and percentage stay neutral. Above 100% the track stays full and the track, icon and percentage take the danger red; the readout shows the real amplified value. Muting always wins over amplification and uses muted gray for the icon, track and percentage. A sun marks brightness, a speaker marks volume and a dimmed crossed speaker means the output is muted even if its level is above zero. While hidden, the overlay releases its drawing buffers and stops its timer.
 
 ### Where the values come from
 
@@ -945,7 +945,7 @@ The running bar answers on `$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock`. `--not
 ```bash
 obar --notify                  # print the available commands
 obar --notify dismiss-all      # dismiss the current toasts
-obar --notify restore          # restore history to the toast strip
+obar --notify restore          # restore the newest retained notification to the toast strip
 obar --notify history          # open the Notification Center
 obar --notify dnd              # print on or off
 obar --notify dnd toggle
@@ -957,7 +957,7 @@ obar --notify dnd off
 | --- | --- |
 | `obar --notify` | Print the local command list. |
 | `obar --notify dismiss-all` | Close every active toast. |
-| `obar --notify restore` | Bring retained history back into the toast strip. |
+| `obar --notify restore` | Restore the newest retained history entry to the toast strip. Each invocation restores one notification. |
 | `obar --notify history` | Open the Notification Center on the focused output. |
 | `obar --notify dnd` | Print `on` or `off`. |
 | `obar --notify dnd toggle\|on\|off` | Toggle or set Do Not Disturb. |
@@ -979,7 +979,7 @@ echo "$DBUS_SESSION_BUS_ADDRESS"
 niri msg layers
 ```
 
-A hidden module can still open its card over IPC, and closing that card releases any backend used only by the card. If a module has no card (for example `disk` is read through System), check that System is enabled and that the backend service is running.
+A hidden module can still open its card over IPC, and closing that card releases any backend used only by the card. The tray is the only module without a standalone card; modules such as `disk` open their own card with `obar --menu disk`. If a card is missing content, check that the module is enabled in config and that its backend or configured paths are available.
 
 ## Boxes instead of glyphs, or text looks wrong
 
@@ -1185,11 +1185,11 @@ There is no runtime plugin API. A scripting host would add a parser, sandbox, ru
 
 ### 1. Write the renderer
 
-Follow the shared right-aligned contract: accept the canvas, face set, output scale, the next module's left edge, the module data and its icon or text mode, then return the logical left and right edges of the drawn ink. Return `(0, 0)` when hidden so the section closes the gap cleanly. Use the helpers in `internal/modules/text.go`: `drawRightAlignedModule` for text, `drawRightAlignedIconModule` and `drawRightAlignedIconModuleColours` for a 13 px glyph, 4 px gap and 12 px value. `hasModuleIcon` checks coverage, logs once per missing codepoint and falls back to text.
+Follow the shared right-aligned contract: accept the canvas, face set, output scale, the next module's left edge in physical canvas pixels, the module data and its icon or text mode, then return the left and right edges of the drawn ink in those same physical pixels. Return `(0, 0)` when hidden so the section closes the gap cleanly. Use the helpers in `internal/modules/text.go`: `drawRightAlignedModule` for text, `drawRightAlignedIconModule` and `drawRightAlignedIconModuleColours` for a 13 px glyph, 4 px gap and 12 px value. `hasModuleIcon` checks coverage, logs once per missing codepoint and falls back to text.
 
 ```go
 // DrawWeather draws a short weather label to the left of the last update module.
-// It returns the text's logical left and right edges.
+// It returns the text's left and right edges in physical pixels.
 func DrawWeather(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32,
     celsius int, ok bool, mode Mode) (int32, int32) {
     label := "wx --"
@@ -1223,7 +1223,7 @@ Every frame updates a hit box per module in `Bar.boxes[id]`, an `atomic.Int64` p
 
 - Wire pointer press and wheel handlers in `main.go`.
 
-- If the module opens a card, anchor it with `moduleCardAnchor` or `cardAnchor`. Cards follow their layout section; the tray anchors to the clicked icon, and the layout editor, wallpaper carousel and Notification Center are centred.
+- If the module opens a card, anchor it with `moduleCardAnchor` or `cardAnchor`. Cards follow their layout section; the tray anchors to the clicked icon, the layout editor and wallpaper carousel are centred, and the Notification Center anchors to the clock's layout section.
 
 - Register the card pointer in `destroyBarMenus` so output removal and teardown release it.
 
