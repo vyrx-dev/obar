@@ -31,7 +31,6 @@ type mediaArtState struct {
 	token   uint64
 	key     artwork.RequestKey
 	hasKey  bool
-	visible bool
 	pending bool
 	art     *image.NRGBA
 	failed  bool
@@ -88,7 +87,6 @@ func (s *mediaArtState) resetLocked() {
 	s.token++
 	s.hasKey = false
 	s.key = artwork.RequestKey{}
-	s.visible = false
 	s.pending = false
 	s.art = nil
 	s.failed = false
@@ -136,7 +134,6 @@ func (s *mediaArtState) Request(track mpris.NowPlaying, scale int32, visible boo
 	now := time.Now()
 	s.mu.Lock()
 	wasPending := s.pending
-	s.visible = visible
 	if !s.hasKey || s.key != key {
 		oldKey := s.key
 		hadKey := s.hasKey
@@ -228,7 +225,7 @@ func (s *mediaArtState) Request(track mpris.NowPlaying, scale int32, visible boo
 		return false
 	}
 	if s.failed {
-		if s.retryAt.IsZero() || now.Before(s.retryAt) {
+		if !s.key.Remote() || (!s.retryAt.IsZero() && now.Before(s.retryAt)) {
 			s.mu.Unlock()
 			return false
 		}
@@ -252,10 +249,7 @@ func (s *mediaArtState) Accept(result mediaArtCompletion, trackGeneration uint64
 	if s == nil || !visible {
 		return false, false
 	}
-	if scale < 1 {
-		scale = 1
-	}
-	expectedSize := int(theme.MediaArtSize) * int(scale)
+	expectedSize := artwork.NormalizeSize(int(theme.MediaArtSize), int(scale))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if result.token != s.token || !s.hasKey || result.key != s.key ||

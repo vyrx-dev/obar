@@ -233,7 +233,6 @@ func TestMediaArtStateSameRemoteRebindingCloseReopenAndTokenMonotonic(t *testing
 	state.mu.Lock()
 	state.key = oldKey
 	state.hasKey = true
-	state.visible = true
 	state.token = 7
 	state.art = cover
 	state.mu.Unlock()
@@ -422,5 +421,51 @@ func TestMediaArtStatePositiveCacheHitPublishesSynchronously(t *testing.T) {
 	select {
 	case <-state.Wake():
 	default:
+	}
+}
+
+func TestMediaArtStateRemoteZeroRetryAtAndCappedHighScaleAccept(t *testing.T) {
+	state := newMediaArtState(artwork.NewLoader())
+	defer state.Release()
+
+	// Finding #6: a failed remote key whose cooldown already expired (zero
+	// retryAt) must retry on the next visible refresh; a failed local key with
+	// zero retryAt remains terminal.
+	remoteTrack := mpris.NowPlaying{TrackGeneration: 1, ArtURL: "https://203.0.113.1/blocked.png"}
+	state.Request(remoteTrack, 1, true)
+	res := takeObarArtResult(t, state)
+	if accepted, _ := state.Accept(res, 1, 1, true); !accepted {
+		t.Fatal("blocked remote completion not accepted")
+	}
+	state.mu.Lock()
+	state.retryAt = time.Time{} // simulate acceptance after loader cooldown expired
+	beforeToken := state.token
+	state.mu.Unlock()
+	state.Request(remoteTrack, 1, true)
+	res = takeObarArtResult(t, state)
+	state.mu.Lock()
+	afterToken := state.token
+	state.mu.Unlock()
+	if afterToken <= beforeToken {
+		t.Fatalf("remote zero retryAt did not retry: token %d <= %d", afterToken, beforeToken)
+	}
+	state.Accept(res, 1, 1, true)
+
+	// Finding #7: at scale 6x (96*6=576 -> capped at 512 px), Accept must match
+	// NewRequestKey's normalized size and clear pending.
+	coverPath := filepath.Join(t.TempDir(), "cover.png")
+	writeObarTestPNG(t, coverPath, color.NRGBA{R: 0x30, G: 0xa0, B: 0x50, A: 0xff})
+	localTrack := mpris.NowPlaying{TrackGeneration: 2, ArtURL: "file://" + coverPath}
+	state.Request(localTrack, 6, true)
+	res = takeObarArtResult(t, state)
+	accepted, changed := state.Accept(res, 2, 6, true)
+	if !accepted || !changed || state.Art() == nil {
+		t.Fatalf("6x Accept = (accepted=%v, changed=%v, art=%v), want accepted cover", accepted, changed, state.Art())
+	}
+	state.mu.Lock()
+	stillPending := state.pending
+	state.mu.Unlock()
+	if stillPending {
+		t.Fatal("6x Accept left pending=true")
 	}
 }

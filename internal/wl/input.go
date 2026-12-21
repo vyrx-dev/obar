@@ -313,13 +313,6 @@ func (r *PointerRouter) handleAxisEvent(axis uint32, value float64, eventTime ui
 		return
 	}
 	r.mu.Lock()
-	if horizontal {
-		if r.scrollXTimeKnown && uint32(eventTime-r.scrollXLastTime) >= horizontalScrollIdleResetMs {
-			r.scrollX.reset()
-		}
-		r.scrollXLastTime = eventTime
-		r.scrollXTimeKnown = true
-	}
 	focused := r.focused
 	x, y := r.lastX, r.lastY
 	var handler AxisHandler
@@ -332,13 +325,24 @@ func (r *PointerRouter) handleAxisEvent(axis uint32, value float64, eventTime ui
 		}
 	}
 	if handler == nil && xHandler == nil {
-		acc.reset()
+		if horizontal {
+			r.resetHorizontalScrollLocked()
+		} else {
+			acc.reset()
+		}
 		r.mu.Unlock()
 		return
 	}
 	if r.scrollTarget != focused {
 		r.resetScrollLocked()
 		r.scrollTarget = focused
+	}
+	if horizontal && r.scrollSource != uint32(client.PointerAxisSourceFinger) {
+		if r.scrollXTimeKnown && uint32(eventTime-r.scrollXLastTime) >= horizontalScrollIdleResetMs {
+			r.scrollX.reset()
+		}
+		r.scrollXLastTime = eventTime
+		r.scrollXTimeKnown = true
 	}
 	var notches int
 	var first bool

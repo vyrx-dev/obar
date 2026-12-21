@@ -1567,15 +1567,19 @@ func (i *Island) ApplyMediaInteraction(generation uint64, issuedAt, now time.Tim
 		i.mu.Unlock()
 		return false
 	}
+	oldMode := i.state.Mode
+	oldPanel := i.state.Panel()
 	i.state.Tick(now)
-	if !i.state.MediaInteractedAt(generation, issuedAt, now) {
+	expired := i.state.Mode != oldMode || i.state.Panel() != oldPanel
+	changed := i.state.MediaInteractedAt(generation, issuedAt, now)
+	if !changed && !expired {
 		i.mu.Unlock()
 		return false
 	}
 	action := i.finishUpdateLocked(now, true)
 	i.mu.Unlock()
 	i.applyAction(action)
-	return true
+	return changed
 }
 
 // ApplyMediaSeeked consumes an MPRIS Seeked position and signal timestamp
@@ -1583,6 +1587,14 @@ func (i *Island) ApplyMediaInteraction(generation uint64, issuedAt, now time.Tim
 // authoritative signal timestamp for this track generation, and ending any
 // scrub preview on the same track.
 func (i *Island) ApplyMediaSeeked(generation uint64, position time.Duration, at, now time.Time) bool {
+	return i.ApplyMediaSeekedWithIntent(generation, position, at, at, now)
+}
+
+// ApplyMediaSeekedWithIntent consumes an MPRIS Seeked position using at for
+// timeline ordering and intentAt for Clock-preference correlation so an older
+// local seek's Seeked echo cannot undo a newer Clock choice while external
+// seeks still switch to Media.
+func (i *Island) ApplyMediaSeekedWithIntent(generation uint64, position time.Duration, at, intentAt, now time.Time) bool {
 	if i == nil {
 		return false
 	}
@@ -1607,6 +1619,9 @@ func (i *Island) ApplyMediaSeeked(generation uint64, position time.Duration, at,
 	if at.IsZero() {
 		at = now
 	}
+	if intentAt.IsZero() {
+		intentAt = at
+	}
 	hadPreview := (i.scrub.active || i.scrub.pending) && i.scrub.generation == generation
 	if hadPreview {
 		i.cancelScrubCaptureLocked(now)
@@ -1616,7 +1631,7 @@ func (i *Island) ApplyMediaSeeked(generation uint64, position time.Duration, at,
 	if freshAuthoritative {
 		i.mediaAuthoritativeGen = generation
 		i.mediaAuthoritativeAt = at
-		preferenceChanged = i.state.MediaInteractedAt(generation, at, now)
+		preferenceChanged = i.state.MediaInteractedAt(generation, intentAt, now)
 	}
 	i.position = mediaPosition{
 		generation: generation,
@@ -2188,7 +2203,6 @@ func (i *Island) updateScrubLocked(x int32) bool {
 
 func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
 	now := i.currentTime()
-	var callback func()
 	var mediaCallback func(uint64)
 	var mediaGeneration uint64
 	var stopPID int
@@ -2307,9 +2321,6 @@ func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
 	}
 	i.mu.Unlock()
 	i.applyAction(action)
-	if callback != nil {
-		callback()
-	}
 	if mediaCallback != nil {
 		mediaCallback(mediaGeneration)
 	}

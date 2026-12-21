@@ -10,13 +10,19 @@ type RequestKey struct {
 	Size            int
 }
 
-// NewRequestKey normalizes scale and physical size then canonicalizes rawURI.
-// An unsupported URI becomes an empty URI in the returned key.
-func NewRequestKey(trackGeneration uint64, rawURI string, logicalSize, scale int) RequestKey {
+// NormalizeSize computes the clamped physical thumbnail size for a logical
+// pixel size and output scale.
+func NormalizeSize(logicalSize, scale int) int {
 	if scale < 1 {
 		scale = 1
 	}
-	size := normalizeSize(logicalSize * scale)
+	return normalizeSize(logicalSize * scale)
+}
+
+// NewRequestKey normalizes scale and physical size then canonicalizes rawURI.
+// An unsupported URI becomes an empty URI in the returned key.
+func NewRequestKey(trackGeneration uint64, rawURI string, logicalSize, scale int) RequestKey {
+	size := NormalizeSize(logicalSize, scale)
 	normalized, ok := NormalizeURI(rawURI)
 	if !ok {
 		normalized = ""

@@ -861,7 +861,8 @@ func main() {
 				syncMedia(now)
 				if position, at, ok := mprisClient.LastSeek(); ok {
 					if nowPlaying, have := mediaSync.Installed(); have {
-						if instance.ApplyMediaSeeked(nowPlaying.TrackGeneration, position, at, now) {
+						intentAt := mediaWorker.SeekedIntentTime(nowPlaying.TrackGeneration, position, at)
+						if instance.ApplyMediaSeekedWithIntent(nowPlaying.TrackGeneration, position, at, intentAt, now) {
 							positionSampler.Cancel()
 						}
 					}

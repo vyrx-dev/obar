@@ -185,7 +185,7 @@ func (c *mediaArtCoordinator) Sync(trackGeneration uint64, rawURI string, visibl
 		return false
 	}
 	if c.failed {
-		if c.retryAt.IsZero() || now.Before(c.retryAt) {
+		if !c.key.Remote() || (!c.retryAt.IsZero() && now.Before(c.retryAt)) {
 			c.mu.Unlock()
 			return false
 		}

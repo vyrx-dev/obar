@@ -1674,3 +1674,68 @@ func TestSetMediaHiddenUnderOSDDefersRepaintUntilExpiry(t *testing.T) {
 		t.Fatalf("revealed media = %+v, want %+v", got, media)
 	}
 }
+
+func TestCompactWorkspacesLeftTrimKeepsFocusedCapsuleVisible(t *testing.T) {
+	faces := testFaces(t, 1)
+	ws := make([]Workspace, 11)
+	for i := range ws {
+		ws[i] = Workspace{ID: uint64(i + 1), Idx: i + 1, Focused: i == 10}
+	}
+	for _, pillW := range []float64{94, 100} {
+		frame := Frame{
+			Now:        testBase,
+			Mode:       ModeWorkspace,
+			PillW:      pillW,
+			PillH:      CompactPillHeight,
+			PillRadius: CompactPillRadius,
+			Workspaces: ws,
+			Recording:  true,
+		}
+		buf := make([]byte, int(CompactWidth*CompactHeight*4))
+		Draw(buf, CompactWidth, CompactHeight, CompactWidth*4, 1, frame, faces)
+		// Count pixels matching theme.AccentForeground (BGRA byte order).
+		accentCount := 0
+		for off := 0; off+3 < len(buf); off += 4 {
+			if buf[off] == theme.AccentForeground.B &&
+				buf[off+1] == theme.AccentForeground.G &&
+				buf[off+2] == theme.AccentForeground.R &&
+				buf[off+3] == theme.AccentForeground.A {
+				accentCount++
+			}
+		}
+		if accentCount == 0 {
+			t.Fatalf("pillW=%.0f with recording=true and ws 11 focused drew no active accent capsule", pillW)
+		}
+	}
+}
+
+func TestApplyMediaInteractionReconcilesExpiredHold(t *testing.T) {
+	island, invalidations := newInstrumentedHeadlessIsland(testBase)
+	stopHeadlessIsland(t, island)
+	media := MediaInfo{
+		Title: "Track", Artist: "Artist", Playing: true, Visible: true,
+		TrackGeneration: 4,
+	}
+	island.SetMedia(media, testBase)
+	island.ShowOSD(OSDLevel{Kind: OSDVolume, Percent: 60}, testBase.Add(time.Second))
+	island.Advance(testBase.Add(time.Second + MorphDuration))
+	if island.Mode() != ModeOSD || island.MediaView().Compact {
+		t.Fatalf("setup mode=%v mediaCompact=%v, want osd/false", island.Mode(), island.MediaView().Compact)
+	}
+	*invalidations = 0
+	// After OSD expires, ApplyMediaInteraction with no Clock preference returns
+	// false but MUST still reconcile geometry and media visibility.
+	afterOSD := testBase.Add(time.Second + OSDHoldDuration + time.Millisecond)
+	if island.ApplyMediaInteraction(4, testBase, afterOSD) {
+		t.Fatal("ApplyMediaInteraction unexpectedly reported preference change without Clock preference")
+	}
+	if island.Mode() != ModeMedia {
+		t.Fatalf("mode after expired OSD = %v, want media", island.Mode())
+	}
+	if !island.MediaView().Compact {
+		t.Fatal("media visibility stayed false after ApplyMediaInteraction observed OSD expiry")
+	}
+	if *invalidations == 0 {
+		t.Fatal("ApplyMediaInteraction did not repaint after observing OSD expiry")
+	}
+}

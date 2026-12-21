@@ -82,12 +82,31 @@ type mediaSeekOutcome struct {
 	err          error
 }
 
+const (
+	localSeekEchoWindow    = 500 * time.Millisecond
+	localSeekEchoTolerance = 2 * time.Second
+)
+
+type localSeekRecord struct {
+	generation   uint64
+	issuedAt     time.Time
+	dispatchedAt time.Time
+	finishedAt   time.Time
+	target       time.Duration
+	hasTarget    bool
+	inFlight     bool
+	consumed     bool
+}
+
 type mediaWorker struct {
 	client        mediaClient
 	timeout       time.Duration
 	outcomes      chan<- mediaSeekOutcome
 	timelineRevFn func() uint64
 	seekEpoch     atomic.Uint64
+
+	seekMu        sync.Mutex
+	lastLocalSeek localSeekRecord
 }
 
 // SetTimelineRevSource configures the monotonic Island timeline revision reader
@@ -109,12 +128,65 @@ func (w *mediaWorker) SeekEpoch() uint64 {
 	return w.seekEpoch.Load()
 }
 
-func (w *mediaWorker) beginSeekDispatch() {
+func (w *mediaWorker) beginSeekDispatch(generation uint64, issuedAt, dispatchedAt time.Time, target time.Duration, hasTarget bool) {
 	w.seekEpoch.Add(1)
+	w.seekMu.Lock()
+	w.lastLocalSeek = localSeekRecord{
+		generation:   generation,
+		issuedAt:     issuedAt,
+		dispatchedAt: dispatchedAt,
+		target:       target,
+		hasTarget:    hasTarget,
+		inFlight:     true,
+	}
+	w.seekMu.Unlock()
 }
 
-func (w *mediaWorker) finishSeekDispatch() uint64 {
-	return w.seekEpoch.Add(1)
+func (w *mediaWorker) finishSeekDispatch(err error) uint64 {
+	finishedAt := time.Now()
+	epoch := w.seekEpoch.Add(1)
+	w.seekMu.Lock()
+	if err != nil {
+		w.lastLocalSeek = localSeekRecord{}
+	} else {
+		w.lastLocalSeek.inFlight = false
+		w.lastLocalSeek.finishedAt = finishedAt
+	}
+	w.seekMu.Unlock()
+	return epoch
+}
+
+// SeekedIntentTime correlates an incoming MPRIS Seeked signal against the most
+// recently dispatched local seek on the same track generation. When the signal
+// matches a local seek echo, it returns the local seek's original issuedAt so a
+// queued seek cannot undo a newer Clock preference; external seeks keep signalAt.
+func (w *mediaWorker) SeekedIntentTime(generation uint64, position time.Duration, signalAt time.Time) time.Time {
+	if w == nil {
+		return signalAt
+	}
+	w.seekMu.Lock()
+	defer w.seekMu.Unlock()
+	rec := &w.lastLocalSeek
+	if rec.generation != generation || rec.consumed || rec.issuedAt.IsZero() {
+		return signalAt
+	}
+	if !signalAt.IsZero() && !rec.dispatchedAt.IsZero() && signalAt.Before(rec.dispatchedAt) {
+		return signalAt
+	}
+	if !rec.inFlight && !signalAt.IsZero() && !rec.finishedAt.IsZero() && signalAt.Sub(rec.finishedAt) > localSeekEchoWindow {
+		return signalAt
+	}
+	if rec.hasTarget {
+		diff := position - rec.target
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > localSeekEchoTolerance {
+			return signalAt
+		}
+	}
+	rec.consumed = true
+	return rec.issuedAt
 }
 
 func newMediaWorker(client mediaClient, timeout time.Duration, outcomes chan<- mediaSeekOutcome) *mediaWorker {
@@ -475,9 +547,9 @@ func (w *mediaWorker) runSeek(ctx context.Context, job mediaJob) mediaSeekOutcom
 			return outcome
 		}
 		outcome.dispatchedAt = time.Now()
-		w.beginSeekDispatch()
+		w.beginSeekDispatch(job.generation, job.issuedAt, outcome.dispatchedAt, outcome.target, outcome.hasTarget)
 		err = w.client.CallOwner(ctx, owner, "Seek", job.seconds.Microseconds())
-		outcome.seekEpoch = w.finishSeekDispatch()
+		outcome.seekEpoch = w.finishSeekDispatch(err)
 		outcome.err = err
 		return outcome
 
@@ -568,18 +640,18 @@ func (w *mediaWorker) runSeek(ctx context.Context, job mediaJob) mediaSeekOutcom
 		}
 		if mpris.ValidTrackID(current.TrackID) {
 			outcome.dispatchedAt = time.Now()
-			w.beginSeekDispatch()
+			w.beginSeekDispatch(job.generation, job.issuedAt, outcome.dispatchedAt, target, true)
 			err = w.client.CallOwner(ctx, owner, "SetPosition", dbus.ObjectPath(current.TrackID), target.Microseconds())
-			outcome.seekEpoch = w.finishSeekDispatch()
+			outcome.seekEpoch = w.finishSeekDispatch(err)
 		} else {
 			if !positionKnown {
 				outcome.err = errMediaPositionUnavailable
 				return outcome
 			}
 			outcome.dispatchedAt = time.Now()
-			w.beginSeekDispatch()
+			w.beginSeekDispatch(job.generation, job.issuedAt, outcome.dispatchedAt, target, true)
 			err = w.client.CallOwner(ctx, owner, "Seek", (target - currentPosition).Microseconds())
-			outcome.seekEpoch = w.finishSeekDispatch()
+			outcome.seekEpoch = w.finishSeekDispatch(err)
 		}
 		if err == nil {
 			outcome.target = target

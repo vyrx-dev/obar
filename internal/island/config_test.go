@@ -596,9 +596,9 @@ func TestWorkspaceRawDrawFallbackParityAndNarrowMorphTrim(t *testing.T) {
 	}
 	hits := Draw(pixelsRaw, width, height, stride, 1, narrow, faces)
 	// pillX = (320-100)/2 = 110, primary width 82, available 58.
-	// Trimming leaves indices 2..6 (total 54), recentered start x = 124:
-	// selected index 5 capsule spans x=154..168, centre 161.
-	off := 20*stride + 161*4
+	// Symmetric trimming leaves indices 3..7 (total 54), recentered start x = 124:
+	// selected index 5 capsule spans x=144..158, centre 151.
+	off := 20*stride + 151*4
 	accent := theme.AccentForeground
 	if pixelsRaw[off] != accent.B || pixelsRaw[off+1] != accent.G || pixelsRaw[off+2] != accent.R {
 		t.Fatalf("selected capsule pixel at narrow morph = BGRA %v, want accent %v", pixelsRaw[off:off+4], accent)

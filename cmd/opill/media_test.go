@@ -1846,3 +1846,68 @@ func TestLateMediaOutcomeCannotUndoNewerClockChoiceAndFailurePreservesIt(t *test
 		t.Fatal("outcome for lost player cleared state")
 	}
 }
+
+func TestMediaWorkerCorrelatesLocalSeekEchoPreservingClockPreference(t *testing.T) {
+	base := time.Now()
+	islandInstance := island.NewHeadless(base)
+	defer islandInstance.Close()
+	media := island.MediaInfo{
+		Title: "Track", Artist: "Artist", Playing: true, Visible: true,
+		Length: 100 * time.Second, CanControl: true, CanPlay: true, CanPause: true,
+		CanSeek: true, TrackGeneration: 9,
+	}
+	islandInstance.SetMedia(media, base)
+
+	client := &fakeMediaClient{
+		track: mpris.NowPlaying{
+			Title: "Track", Artists: []string{"Artist"}, TrackID: "/track/1",
+			Playing: true, Length: 100 * time.Second,
+			CanControl: true, CanPlay: true, CanPause: true, CanSeek: true,
+			TrackGeneration: 9,
+		},
+		ok:    true,
+		owner: ":1.55",
+	}
+	outcomes := make(chan mediaSeekOutcome, 2)
+	worker := newMediaWorker(client, time.Second, outcomes)
+
+	// Queue a seek issued BEFORE the user switches to Clock, then dispatch it
+	// AFTER the Clock choice. Its MPRIS Seeked echo must correlate to the
+	// original issuedAt and preserve Clock; a subsequent external Seeked must
+	// switch back to Media.
+	oldIssued := base.Add(-2 * time.Second)
+	prefAt := base.Add(-time.Second)
+	if !islandInstance.SelectCompactMode(island.ModeClock, prefAt) {
+		t.Fatal("Clock choice rejected")
+	}
+	outcome := worker.runSeek(context.Background(), mediaJob{
+		kind:       mediaJobSeekAbsolute,
+		verb:       "seek",
+		generation: 9,
+		issuedAt:   oldIssued,
+		target:     40 * time.Second,
+	})
+	if outcome.err != nil {
+		t.Fatalf("runSeek error: %v", outcome.err)
+	}
+	echoAt := time.Now()
+	intentAt := worker.SeekedIntentTime(9, 40*time.Second, echoAt)
+	if !intentAt.Equal(oldIssued) {
+		t.Fatalf("SeekedIntentTime(echo) = %v, want oldIssued %v", intentAt, oldIssued)
+	}
+	islandInstance.ApplyMediaSeekedWithIntent(9, 40*time.Second, echoAt, intentAt, echoAt)
+	if islandInstance.Mode() != island.ModeClock {
+		t.Fatalf("mode after local seek echo = %v, want clock", islandInstance.Mode())
+	}
+
+	// An external Seeked afterwards uses its own receipt time and switches to Media.
+	externalAt := echoAt.Add(10 * time.Millisecond)
+	extIntent := worker.SeekedIntentTime(9, 65*time.Second, externalAt)
+	if !extIntent.Equal(externalAt) {
+		t.Fatalf("SeekedIntentTime(external) = %v, want externalAt %v", extIntent, externalAt)
+	}
+	islandInstance.ApplyMediaSeekedWithIntent(9, 65*time.Second, externalAt, extIntent, externalAt)
+	if islandInstance.Mode() != island.ModeMedia {
+		t.Fatalf("mode after external Seeked = %v, want media", islandInstance.Mode())
+	}
+}

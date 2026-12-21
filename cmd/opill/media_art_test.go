@@ -765,6 +765,25 @@ func TestMediaArtCoordinatorRemoteCooldownWaitsThenRetriesOnVisibleRefresh(t *te
 	if _, accepted, ok := coordinator.Accept(1); !accepted || ok {
 		t.Fatalf("cooldown retry Accept = accepted:%v ok:%v, want accepted failure", accepted, ok)
 	}
+	// A remote failure accepted after its loader cooldown already expired
+	// records a zero retryAt and must still be eligible on the next refresh.
+	coordinator.mu.Lock()
+	beforeZero := coordinator.token
+	coordinator.retryAt = time.Time{}
+	coordinator.mu.Unlock()
+	if coordinator.Sync(1, uri, true) {
+		t.Fatal("zero retryAt retry reported key change")
+	}
+	waitCoordinatorResult(t, coordinator, 2*time.Second)
+	coordinator.mu.Lock()
+	afterZero := coordinator.token
+	coordinator.mu.Unlock()
+	if afterZero <= beforeZero {
+		t.Fatalf("remote zero retryAt did not retry: token %d <= %d", afterZero, beforeZero)
+	}
+	if _, accepted, ok := coordinator.Accept(1); !accepted || ok {
+		t.Fatalf("zero retryAt Accept = accepted:%v ok:%v, want accepted failure", accepted, ok)
+	}
 }
 
 func TestMediaArtCoordinatorReusedLocalPathReloadsAndDataCacheHitIsSynchronous(t *testing.T) {

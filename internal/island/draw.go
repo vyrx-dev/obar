@@ -495,7 +495,6 @@ func drawCompactWorkspaces(canvas *render.Canvas, faces *render.FaceSet, scale i
 		} else {
 			total -= dots[first].W + wsDotGap
 			first++
-			selected--
 		}
 	}
 	start := left

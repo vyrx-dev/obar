@@ -244,6 +244,46 @@ func TestPointerRouterHorizontalIdleGapStopAndVerticalIndependence(t *testing.T)
 	}
 }
 
+func TestPointerRouterHorizontalFingerPauseAndWheelInitialIdleGap(t *testing.T) {
+	// Finding #2: two wheel notches 200 ms apart from a fresh focus must both
+	// report first=true (the initial scrollTarget transition must not clear the
+	// first event's timestamp).
+	surface := &client.Surface{}
+	r := newTestPointerRouter(surface)
+	var wheelFirst []bool
+	r.OnHorizontalScroll(surface, func(x, y int32, notches int, first bool) {
+		wheelFirst = append(wheelFirst, first)
+	})
+	r.handleAxisEvent(uint32(client.PointerAxisHorizontalScroll), 15, 100)
+	r.handleAxisEvent(uint32(client.PointerAxisHorizontalScroll), 15, 300)
+	if len(wheelFirst) != 2 || !wheelFirst[0] || !wheelFirst[1] {
+		t.Fatalf("wheel 200ms apart first = %v, want [true true]", wheelFirst)
+	}
+
+	// Finding #1: a finger gesture paused >180 ms before axis_stop must NOT
+	// re-arm a second first=true on a reversed tail; axis_stop re-arms it.
+	r2 := newTestPointerRouter(surface)
+	type ev struct {
+		notches int
+		first   bool
+	}
+	var finger []ev
+	r2.OnHorizontalScroll(surface, func(x, y int32, notches int, first bool) {
+		finger = append(finger, ev{notches, first})
+	})
+	r2.handleAxisSource(uint32(client.PointerAxisSourceFinger))
+	r2.handleAxisEvent(uint32(client.PointerAxisHorizontalScroll), 15, 100)
+	r2.handleAxisEvent(uint32(client.PointerAxisHorizontalScroll), -15, 400)
+	if len(finger) != 2 || !finger[0].first || finger[1].first {
+		t.Fatalf("paused finger swipe events = %v, want [{1 true} {-1 false}]", finger)
+	}
+	r2.handleAxisStop(uint32(client.PointerAxisHorizontalScroll))
+	r2.handleAxisEvent(uint32(client.PointerAxisHorizontalScroll), -15, 420)
+	if len(finger) != 3 || !finger[2].first {
+		t.Fatalf("finger swipe after axis_stop = %v, want third first=true", finger)
+	}
+}
+
 func TestPointerRouterResetsScrollRemaindersOnFocusLeaveAndForget(t *testing.T) {
 	first := &client.Surface{}
 	second := &client.Surface{}

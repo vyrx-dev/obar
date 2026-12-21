@@ -69,7 +69,8 @@ func registerPillFlags(fs *flag.FlagSet) *pillFlag {
 }
 
 // pillCommandFromArgs resolves the flag value plus the words Go's flag package
-// leaves as bare arguments. The result is one of toggle, expand or collapse.
+// leaves as bare arguments. The result is one of toggle, expand, collapse,
+// wallpaper, clock, media or player.
 func pillCommandFromArgs(pill *pillFlag, args []string) (string, error) {
 	action := "toggle"
 	explicit := false

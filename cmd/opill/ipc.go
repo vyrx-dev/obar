@@ -205,9 +205,8 @@ func ipcListenerHandler(requests chan<- ipcRequest) ipc.Handler {
 	}
 }
 
-// recordingStopTarget is one displayed recorder instance captured by an
-// expanded Stop press; recordingStopCompletion is delivered for both success
-// and failure so the UI busy state clears when the operation finishes.
+// recordingStopTarget is one displayed recorder instance captured by a compact
+// recording dot press so stop stays pinned to that exact process identity.
 type recordingStopTarget struct {
 	pid        int
 	startTicks uint64
