@@ -1835,7 +1835,8 @@ func (m *Menu) createLocked(x, height int32) error {
 			Release: m.handleLevelRelease,
 			Cancel:  m.handleLevelCancel,
 		})
-		m.pointer.OnScroll(popup.Surface(), m.handleScroll)
+		m.pointer.OnScroll(popup.Surface(), m.handleAxisScroll)
+		m.pointer.OnHorizontalScroll(popup.Surface(), m.handleAxisScroll)
 		m.pointer.OnHover(popup.Surface(), m.handleHover)
 	}
 	if m.keyboard != nil {
@@ -6201,25 +6202,37 @@ func (m *Menu) splitPercentAtLocked(index int32, side int, x int32) int {
 	return levelFromX(x, card.x+trackX, trackW)
 }
 
-func (m *Menu) handleScroll(x, y int32, notches int) {
+func (m *Menu) handleAxisScroll(x, y int32, event wl.ScrollEvent) {
+	notches := event.Notches
 	m.mu.Lock()
-	if !m.open || notches == 0 || m.calendar != nil {
+	if !m.open || m.destroyed || notches == 0 || m.calendar != nil {
 		m.mu.Unlock()
 		return
 	}
 	if m.wallpaper != nil {
-		needs, visible := m.wallpaperStepLocked(notches * wallpaperPageStep)
+		if event.Secondary {
+			m.mu.Unlock()
+			return
+		}
+		needs, visible := m.wallpaperStepLocked(notches)
 		m.mu.Unlock()
 		if visible != nil && len(needs) > 0 {
 			visible(needs)
 		}
 		return
 	}
+	if event.Horizontal {
+		m.mu.Unlock()
+		return
+	}
 	if m.layout != nil {
-		m.layout.scroll = m.clampLayoutScrollLocked(m.layout.scroll + int32(notches))
-		m.publishDrawStateLocked()
-		if m.popup != nil {
-			m.popup.Invalidate()
+		next := m.clampLayoutScrollLocked(m.layout.scroll + int32(notches))
+		if next != m.layout.scroll {
+			m.layout.scroll = next
+			m.publishDrawStateLocked()
+			if m.popup != nil {
+				m.popup.Invalidate()
+			}
 		}
 		m.mu.Unlock()
 		return
@@ -6260,11 +6273,14 @@ func (m *Menu) handleScroll(x, y int32, notches int) {
 		handler(id, notches)
 		return
 	}
+	prev := m.scroll
 	m.scroll += int32(notches)
 	m.clampScrollLocked()
-	m.publishDrawStateLocked()
-	if m.popup != nil {
-		m.popup.Invalidate()
+	if m.scroll != prev {
+		m.publishDrawStateLocked()
+		if m.popup != nil {
+			m.popup.Invalidate()
+		}
 	}
 	m.mu.Unlock()
 }

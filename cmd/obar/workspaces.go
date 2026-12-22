@@ -1,9 +1,30 @@
 package main
 
 import (
+	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
+
+type scrollTarget int
+
+const (
+	scrollNone scrollTarget = iota
+	scrollVolume
+	scrollWorkspaces
+)
+
+type barScroll struct {
+	bar     *bar.Bar
+	target  scrollTarget
+	notches int
+}
+
+// scrollBar is the hit-test subset needed to classify bar scroll events.
+type scrollBar interface {
+	VolumeContains(x, y int32) bool
+	WorkspaceAt(x, y int32) (niri.Workspace, bool)
+}
 
 // pressBar is the hit-test set a press is classified against. *bar.Bar is the
 // production implementation; the interface keeps the priority order testable
@@ -65,9 +86,59 @@ func pressTargetFor(b pressBar, x, y int32) clickTarget {
 	return targetElsewhere
 }
 
-func workspacePressAt(b pressBar, x, y int32) bool {
+func workspacePressAt(b interface {
+	WorkspaceAt(x, y int32) (niri.Workspace, bool)
+}, x, y int32) bool {
 	_, ok := b.WorkspaceAt(x, y)
 	return ok
+}
+
+// Volume always gets vertical travel, including the vertical part of a
+// diagonal. Workspace navigation follows only the first axis to reach a notch.
+func classifyBarScroll(b scrollBar, x, y int32, event wl.ScrollEvent) (scrollTarget, int) {
+	if b == nil || event.Notches == 0 {
+		return scrollNone, 0
+	}
+	if b.VolumeContains(x, y) {
+		if event.Horizontal {
+			return scrollNone, 0
+		}
+		return scrollVolume, event.Notches
+	}
+	if event.Secondary || !workspacePressAt(b, x, y) {
+		return scrollNone, 0
+	}
+	if !event.Horizontal {
+		return scrollWorkspaces, event.Notches
+	}
+	if !event.First {
+		return scrollNone, 0
+	}
+	if event.Notches < 0 {
+		return scrollWorkspaces, -1
+	}
+	return scrollWorkspaces, 1
+}
+
+func dispatchBarScroll(
+	bars map[*wl.Output]*bar.Bar,
+	scroll barScroll,
+	focusWorkspace func(uint64),
+	stepVolume func(int),
+) {
+	b := scroll.bar
+	if b == nil || bars[b.Output()] != b || !b.Visible() {
+		return
+	}
+	switch scroll.target {
+	case scrollWorkspaces:
+		if id, ok := workspaceStepID(b.Workspaces(), scroll.notches); ok {
+			focusWorkspace(id)
+		}
+	case scrollVolume:
+		// Scrolling up turns the volume up.
+		stepVolume(-scroll.notches)
+	}
 }
 
 // workspaceStepID picks the target workspace ID for a scroll wheel step

@@ -1,6 +1,11 @@
 package bar
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/vyrx-dev/obar/internal/niri"
+	"github.com/vyrx-dev/obar/internal/theme"
+)
 
 func TestWiFiBox(t *testing.T) {
 	b := &Bar{scale: 1}
@@ -60,5 +65,47 @@ func TestDragAllowedOnlyOnEmptyBackground(t *testing.T) {
 				t.Fatalf("DragAllowed(%d, %d) = %v, want %v", test.x, test.y, got, test.want)
 			}
 		})
+	}
+}
+
+func TestWorkspaceAndVolumeHitBoxesAcrossScalesAndEdges(t *testing.T) {
+	for _, scale := range []int32{1, 2, 3} {
+		for _, pos := range []theme.BarPosition{theme.BarTop, theme.BarBottom} {
+			b := &Bar{
+				scale:     scale,
+				placement: theme.BarPlacement{Position: pos},
+			}
+			b.workspaceRow.Store(&workspaceRowState{
+				left:  8 * scale,
+				scale: scale,
+				workspaces: []niri.Workspace{
+					{ID: 1, Idx: 1, IsActive: true},
+					{ID: 2, Idx: 2},
+				},
+			})
+			b.box(ModuleVolume).Store(packBox(1800*scale, 1850*scale))
+			leadX := int32(8)
+			cell1X := int32(8 + theme.WorkspaceLeftPadding + theme.WorkspaceCellWidth/2)
+			cell2X := int32(8 + theme.WorkspaceLeftPadding + theme.WorkspaceCellWidth + theme.WorkspaceCellWidth/2)
+			afterX := int32(8 + theme.WorkspaceLeftPadding + 2*theme.WorkspaceCellWidth)
+			if ws, ok := b.WorkspaceAt(leadX, 10); ok {
+				t.Fatalf("scale=%d pos=%v lead pixel hit workspace %+v", scale, pos, ws)
+			}
+			if ws, ok := b.WorkspaceAt(cell1X, 10); !ok || ws.ID != 1 {
+				t.Fatalf("scale=%d pos=%v cell 1 hit = (%+v, %v), want ID 1", scale, pos, ws, ok)
+			}
+			if ws, ok := b.WorkspaceAt(cell2X, theme.BarHeight-1); !ok || ws.ID != 2 {
+				t.Fatalf("scale=%d pos=%v cell 2 hit = (%+v, %v), want ID 2", scale, pos, ws, ok)
+			}
+			if ws, ok := b.WorkspaceAt(afterX, 10); ok {
+				t.Fatalf("scale=%d pos=%v right-edge pixel hit workspace %+v", scale, pos, ws)
+			}
+			if _, ok := b.WorkspaceAt(cell1X, theme.BarHeight); ok {
+				t.Fatalf("scale=%d pos=%v y=BarHeight hit workspace", scale, pos)
+			}
+			if !b.VolumeContains(1820, 10) || b.VolumeContains(1850, 10) || b.VolumeContains(1820, theme.BarHeight) {
+				t.Fatalf("scale=%d pos=%v volume box hit mismatch", scale, pos)
+			}
+		}
 	}
 }
