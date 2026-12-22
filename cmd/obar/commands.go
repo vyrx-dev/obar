@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/vyrx-dev/obar/internal/settings"
 )
 
 // cardAction names the opener a `--menu` entry uses. Keeping it an enum lets
@@ -345,6 +347,43 @@ func commandConflict(menu, bar, wallpaper, notifications, wiki, support, osd boo
 	return ""
 }
 
+// parseOpacityFlag validates the -opacity session override. An empty value
+// means no override; otherwise the result is the normalized settings string.
+func parseOpacityFlag(raw string) (string, error) {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	if value == "" {
+		return "", nil
+	}
+	if value != settings.SurfaceOpacityOpaque && value != settings.SurfaceOpacityDimmed {
+		return "", fmt.Errorf("invalid -opacity %q (want \"opaque\" or \"dim\")", raw)
+	}
+	return value, nil
+}
+
+// opacityConflict rejects combining the session-only -opacity override with a
+// one-shot IPC command, which talks to a running bar and never reads startup
+// bar state.
+func opacityConflict(opacity, menu, bar, wallpaper, notifications, osd bool) string {
+	if !opacity {
+		return ""
+	}
+	for _, command := range []struct {
+		name string
+		set  bool
+	}{
+		{"--menu", menu},
+		{"--bar", bar},
+		{"--wall", wallpaper},
+		{"--notify", notifications},
+		{"--osd", osd},
+	} {
+		if command.set {
+			return "cannot combine --opacity and " + command.name
+		}
+	}
+	return ""
+}
+
 const (
 	wikiURL    = "https://vyrx-dev.github.io/obar/"
 	supportURL = "https://ko-fi.com/vyrxx"
@@ -364,6 +403,9 @@ func writeUsage() {
 	out := flag.CommandLine.Output()
 	fmt.Fprint(out, "Usage: obar [flags]\n\nFlags:\n")
 	flag.CommandLine.PrintDefaults()
+	fmt.Fprint(out, "\nSession overrides:\n")
+	fmt.Fprintln(out, "  -position top|bottom                  override bar.position for this run without changing config.toml")
+	fmt.Fprintln(out, "  -opacity opaque|dim                   override bar.surface_opacity for this run without changing config.toml")
 	fmt.Fprint(out, "\nCommands:\n")
 	fmt.Fprintln(out, "  obar --wiki                           open the documentation wiki (vyrx-dev.github.io/obar) in your browser and exit")
 	fmt.Fprintln(out, "  obar --support                        open the Ko-fi support page (ko-fi.com/vyrxx) in your browser and exit")

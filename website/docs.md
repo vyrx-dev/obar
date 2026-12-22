@@ -32,7 +32,7 @@ A few things I’d like to bring to obar and opill.
 
 - Native screenshot and annotation tools.
 
-[Follow the obar roadmap](https://github.com/vyrx-dev/obar/blob/main/TODO.md) or [see what’s planned for opill](https://github.com/vyrx-dev/obar/blob/main/OPILL_TODO.md).
+[Follow progress and share ideas on GitHub](https://github.com/vyrx-dev/obar/issues).
 
 ## Support obar
 
@@ -151,7 +151,7 @@ Install only what you use. A missing optional service hides its module or shows 
 
 **NixOS:** enable services such as `services.upower.enable` and `networking.networkmanager.enable` in your system configuration, and add command line tools to `environment.systemPackages` or your user profile.
 
-To let obar own notifications, stop any other notification daemon such as `mako` or `dunst`. Only one process can own `org.freedesktop.Notifications` at a time; see [Notifications & OSD](https://vyrx-dev.github.io/obar/notifications-osd.html#daemon).
+To let obar own notifications, stop any other notification daemon. Only one process can own `org.freedesktop.Notifications` at a time; see [Notifications & OSD](https://vyrx-dev.github.io/obar/notifications-osd.html#daemon).
 
 # Configuration
 
@@ -405,7 +405,7 @@ Current compact playing media includes local or guarded public HTTPS album artwo
 | Click the compact red recording dot | A settled left press arms a targeted stop and a matching left release inside the unchanged dot requests it after identity revalidation (or runs `OBAR_RECORD_CMD`). The dot appears only on compact Clock, Media, Timer, Workspace and OSD views; Clock may also show passive elapsed time when boot timing is valid. There is no expanded Stop button; `opill --recording stop` keeps its global stop behavior. |
 | Right-click | No enabled Quick Settings panel yet. |
 
-Commands for the pill live in [Commands](https://vyrx-dev.github.io/obar/commands.html#opill). See [OPILL_TODO.md](https://github.com/vyrx-dev/obar/blob/main/OPILL_TODO.md) for the companion roadmap and current limitations.
+Commands for the pill live in [Commands](https://vyrx-dev.github.io/obar/commands.html#opill).
 
 See [startup options](https://vyrx-dev.github.io/obar/commands.html#flags) or [commands for a running shell](https://vyrx-dev.github.io/obar/commands.html#ipc).
 
@@ -617,6 +617,7 @@ Startup flags override saved configuration for one session. One-shot commands su
 | `--support` | `false` | Open the Ko-fi support page in your default browser and exit. |
 | `--switch [toggle\|obar\|opill]` | `toggle` | Switch between `obar` and `opill` and exit. Bare `--switch` toggles. |
 | `-position` | `bottom` | Override `bar.position` for this session with `top` or `bottom`. |
+| `-opacity` | `config value` | Override `bar.surface_opacity` for this session with `opaque` or `dim`. Cannot be combined with one-shot commands. |
 | `-margin` | `0` | Gap in logical pixels between obar and its screen edge, for coexisting with another bar. Separate from the exclusive zone. |
 | `-tray-show-passive` | `false` | Show tray items whose StatusNotifierItem status is `Passive`. |
 | `-github` | `true` | Use `-github=false` to hide the GitHub module. |
@@ -952,7 +953,7 @@ obar owns desktop notifications in-process and shows brightness and volume as on
 
 obar implements the freedesktop notification server in-process as `org.freedesktop.Notifications`. There is no separate daemon to install and no `notify-send` dependency. Browsers, scripts and command line clients talk to the same session bus name.
 
-Only one process can own `org.freedesktop.Notifications` at a time. If `dunst`, `mako`, `swaync` or another server already owns the name, obar waits without queueing notifications rather than taking the name by force. Stop the other daemon to hand ownership to obar. The companion pill does not own the name; run `obar` or a standalone notification daemon if you need notifications alongside `opill`.
+Only one process can own `org.freedesktop.Notifications` at a time. If another notification server already owns the name, obar waits without queueing notifications rather than taking the name by force. Stop the other daemon to hand ownership to obar. The companion pill does not own the name; run `obar` or a standalone notification daemon if you need notifications alongside `opill`.
 
 ### Toast behavior
 
@@ -1231,7 +1232,7 @@ Start with the symptom that matches, run the diagnostic command and apply the co
 
 ## The bar or a module is missing
 
-Confirm the binary and session environment, then check that the module is enabled in the [layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor) or listed in `modules.left`, `modules.center` or `modules.right` in `config.toml`. Stop any other bar such as Waybar; obar does not share a reserved strip with it. If the bar is not visible at all, inspect your compositor's layer list for a surface named `obar`.
+Confirm the binary and session environment, then check that the module is enabled in the [layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor) or listed in `modules.left`, `modules.center` or `modules.right` in `config.toml`. Stop any other status bar; obar does not share a reserved strip with it. If the bar is not visible at all, inspect your compositor's layer list for a surface named `obar`.
 
 ```bash
 obar -version
@@ -1274,8 +1275,7 @@ obar owns `org.freedesktop.Notifications`. If another daemon already owns the na
 ```bash
 busctl --user status org.freedesktop.Notifications
 busctl --user list | grep -F org.freedesktop.Notifications
-systemctl --user status dunst.service 2>/dev/null
-systemctl --user status mako.service 2>/dev/null
+systemctl --user list-units --type=service --state=running
 ```
 
 Stop the other daemon and restart obar, or remove it from session autostart, then test with a generic client:
@@ -1680,7 +1680,7 @@ CGO_ENABLED=1 go build -o opill ./cmd/opill
 
 ## Development guides
 
-See `AGENTS.md` for repository rules and the scoped guides under `agents/skills/`: `adding-modules`, `ui-cards-theme`, `wayland-rendering-blur`, `testing-and-performance` and `website-and-docs`.
+Keep changes small, match the surrounding code and follow the package map and invariants above. Run the verification gates below before opening a pull request.
 
 ## Verification gates
 

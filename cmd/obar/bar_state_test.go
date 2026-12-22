@@ -49,7 +49,7 @@ func TestInitialBarStateUsesStoredValues(t *testing.T) {
 		SurfaceOpacity: settings.SurfaceOpacityDimmed,
 		MediaCompact:   true,
 	}
-	state, effective := initialBarState(values, false, theme.BarBottom)
+	state, effective, _ := initialBarState(values, false, theme.BarBottom, false, "")
 	if state.Position != theme.BarTop || !state.Drawer || state.Opacity != settings.SurfaceOpacityDimmed || !state.Compact {
 		t.Fatalf("state = %+v, want top + drawer + dim + compact", state)
 	}
@@ -64,7 +64,7 @@ func TestInitialBarStateDefaultsForAbsentOrInvalidValues(t *testing.T) {
 		"invalid": {BarPosition: "middle", TrayMode: "wide", SurfaceOpacity: "hazy"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			state, effective := initialBarState(values, false, theme.BarBottom)
+			state, effective, _ := initialBarState(values, false, theme.BarBottom, false, "")
 			if state.Position != theme.BarBottom || state.Drawer {
 				t.Fatalf("state = %+v, want bottom + normal", state)
 			}
@@ -87,7 +87,7 @@ func TestExplicitPositionFlagOverridesStoredValueWithoutWriting(t *testing.T) {
 		SurfaceOpacity: settings.SurfaceOpacityDimmed,
 		MediaCompact:   true,
 	}
-	state, effective := initialBarState(values, true, theme.BarBottom)
+	state, effective, _ := initialBarState(values, true, theme.BarBottom, false, "")
 	if effective != theme.BarBottom {
 		t.Fatalf("effective edge = %v, want the flag's bottom", effective)
 	}
@@ -107,7 +107,7 @@ func TestExplicitPositionFlagOverridesStoredValueWithoutWriting(t *testing.T) {
 func TestExplicitPositionFlagSurvivesALaterToggle(t *testing.T) {
 	saves, writes := recordingBarSaves(t)
 	values := settings.Values{BarPosition: settings.BarPositionTop}
-	state, _ := initialBarState(values, true, theme.BarBottom)
+	state, _, _ := initialBarState(values, true, theme.BarBottom, false, "")
 	if !settleSurfaceOpacity(&state, settings.SurfaceOpacityDimmed, saves) {
 		t.Fatal("opacity toggle was not settled")
 	}
@@ -133,7 +133,7 @@ func TestCorruptFileKeepsTheDefaults(t *testing.T) {
 	if err == nil {
 		t.Fatal("Load() accepted a corrupt file")
 	}
-	state, effective := initialBarState(values, false, theme.BarBottom)
+	state, effective, _ := initialBarState(values, false, theme.BarBottom, false, "")
 	if state.Position != theme.BarBottom || state.Drawer || state.Opacity != settings.SurfaceOpacityOpaque || state.Compact {
 		t.Fatalf("state = %+v, want the shipped defaults", state)
 	}
@@ -224,7 +224,7 @@ func TestBarStateRestartRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() = %v", err)
 	}
-	state, effective := initialBarState(values, false, theme.BarBottom)
+	state, effective, _ := initialBarState(values, false, theme.BarBottom, false, "")
 	if state.Position != theme.BarTop || effective != theme.BarTop || !state.Drawer || state.Opacity != settings.SurfaceOpacityDimmed || !state.Compact {
 		t.Fatalf("restart state = %+v effective=%v, want top + drawer + dim + compact", state, effective)
 	}
@@ -236,7 +236,7 @@ func TestBarStateRestartRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() = %v", err)
 	}
-	state, effective = initialBarState(values, false, theme.BarTop)
+	state, effective, _ = initialBarState(values, false, theme.BarTop, false, "")
 	if state.Position != theme.BarBottom || effective != theme.BarBottom || state.Drawer || state.Opacity != settings.SurfaceOpacityOpaque || state.Compact {
 		t.Fatalf("restart state = %+v effective=%v, want bottom + normal + opaque + full media", state, effective)
 	}

@@ -931,6 +931,7 @@ func main() {
 	openDocumentation := flag.Bool("wiki", false, "open the documentation wiki at "+wikiURL+" in your default browser")
 	openSupportPage := flag.Bool("support", false, "open the Ko-fi support page at "+supportURL+" in your default browser")
 	position := flag.String("position", "bottom", "screen edge for the bar: bottom or top")
+	opacity := flag.String("opacity", "", "override surface opacity: opaque or dim")
 	margin := flag.Int("margin", 0, "gap in logical pixels another bar leaves between obar and its screen edge")
 	trayShowPassive := flag.Bool("tray-show-passive", false, "show tray items whose StatusNotifierItem status is Passive")
 	githubEnabled := flag.Bool("github", true, "show the read-only GitHub notifications module when gh is available")
@@ -956,7 +957,17 @@ func main() {
 		fmt.Println("obar", version)
 		return
 	}
+	opacityValue, err := parseOpacityFlag(*opacity)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "obar: %v\n", err)
+		os.Exit(2)
+	}
+	opacityFlagged := opacityValue != ""
 	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set, notifyCommand.set, *openDocumentation, *openSupportPage, osdSet); conflict != "" {
+		fmt.Fprintf(os.Stderr, "obar: %s\n", conflict)
+		os.Exit(2)
+	}
+	if conflict := opacityConflict(opacityFlagged, menuCommand.set, barCommand.set, wall.set, notifyCommand.set, osdSet); conflict != "" {
 		fmt.Fprintf(os.Stderr, "obar: %s\n", conflict)
 		os.Exit(2)
 	}
@@ -1094,7 +1105,7 @@ func main() {
 		log.Printf("obar: settings: %v", seedErr)
 	}
 	timerProgress := loadedSettings.TimerProgress
-	barState, effectivePosition := initialBarState(loadedSettings, positionFlagged, flagPosition)
+	barState, effectivePosition, effectiveOpacity := initialBarState(loadedSettings, positionFlagged, flagPosition, opacityFlagged, opacityValue)
 	osdOverlayPos := overlayPosition(loadedSettings.OSDPosition)
 	notifyOverlayPos := overlayPosition(loadedSettings.NotifyPosition)
 	borderRadius := int32(0)
@@ -1105,7 +1116,7 @@ func main() {
 	trayDrawer = barState.Drawer
 	mediaCompact = barState.Compact
 	workspaceStyle = workspaceStyleFromName(barState.Style)
-	if barState.Opacity == settings.SurfaceOpacityDimmed {
+	if effectiveOpacity == settings.SurfaceOpacityDimmed {
 		theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
 	} else {
 		theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
@@ -5282,7 +5293,11 @@ func main() {
 		repaintAll := false
 		if changes.Opacity {
 			barState.Opacity = next.BarState.Opacity
-			if next.BarState.Opacity == settings.SurfaceOpacityDimmed {
+			effective := next.BarState.Opacity
+			if opacityFlagged {
+				effective = opacityValue
+			}
+			if effective == settings.SurfaceOpacityDimmed {
 				theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
 			} else {
 				theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))

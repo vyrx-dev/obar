@@ -5,7 +5,7 @@
 | Status | Implemented, Phase 11 (2026-11-28) |
 | Date | 2026-11-09, rewritten 2026-11-28 |
 | Phase | 11, after the Phase 10 menus and 10.9, before the GitHub module (11.5), the OSD (10.12), the wallpaper picker (12) and the layout editor (13) |
-| Inputs | Owner request (2026-11-09), `docs/research/ai-usage-bar.md`, live `ai-usagebar` CLI 1.53.0, `AGENTS.md` Menu card palette, `docs/decisions/0002-module-layout-editor.md` |
+| Inputs | Owner request (2026-11-09), AI usage research, live `ai-usagebar` CLI 1.53.0, menu card palette, `docs/decisions/0002-module-layout-editor.md` |
 
 ## Context
 
@@ -292,13 +292,12 @@ Out of scope, deliberately, and removed from the earlier plan:
 
 ## References
 
-- `docs/research/ai-usage-bar.md` - installed plugin, CLI, schema, cache,
-  refresh and privacy findings
+- AI usage research: installed plugin, CLI, schema, cache, refresh and
+  privacy findings
 - `docs/decisions/0002-module-layout-editor.md` - the layout file this module
   does not write
-- `AGENTS.md` - visual spec, Menu card palette and layout order
+- Visual spec, menu card palette and layout order
 - `DEPENDENCIES.md` - the optional `ai-usagebar` CLI
-- `PROGRESS.md` - phase order, performance ledger and decision log
 - Final card screenshot (460x387, 2026-11-28): OpenCode Go active with
   11/13/66 %, Codex `ChatGPT Plus` at 0/0 %, footer `updated 1m ago`; live
   geometry x=1259 y=28 and the bar label read 4 % (rolling 5 h)

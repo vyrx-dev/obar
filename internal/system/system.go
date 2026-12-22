@@ -1,9 +1,9 @@
-// Package system reads CPU, memory and disk usage with the same calculations
-// the owner's Waybar uses: CPU from the aggregate /proc/stat line over a delta,
-// memory as Waybar's rounded GiB of MemTotal minus MemAvailable, and disk as the
-// floored used-block percentage of "/". One worker samples CPU, memory and recording
-// every 2 s, disk every 30 s, and wakes for scheduled refreshes. Without fast
-// consumers it sleeps until the earliest deadline.
+// Package system reads CPU, memory and disk usage: CPU from the aggregate
+// /proc/stat line over a delta, memory as rounded GiB of MemTotal minus
+// MemAvailable, and disk as the floored used-block percentage of "/". One
+// worker samples CPU, memory and recording every 2 s, disk every 30 s, and
+// wakes for scheduled refreshes. Without fast consumers it sleeps until the
+// earliest deadline.
 //
 // Sampling selects which of those reads the shared worker performs, so a bar
 // layout without the matching modules costs no /proc reads at all.
@@ -38,7 +38,7 @@ const (
 
 	tickInterval = 2 * time.Second
 	diskInterval = 30 * time.Second
-	// Waybar's CPU module takes a second sample 100 ms after its baseline so the
+	// The CPU sampler takes a second sample 100 ms after its baseline so the
 	// first delta is never a 2 s placeholder. This is a one-shot timer, not a
 	// recurring one.
 	cpuWarmup = 100 * time.Millisecond
@@ -428,7 +428,7 @@ func (c *Client) refreshDisk() {
 }
 
 // refreshRecording runs on the same 2 s tick as CPU and memory, so the dot
-// appears and disappears within one Waybar interval without a second timer.
+// appears and disappears within one tick without a second timer.
 func (c *Client) refreshRecording() {
 	active, err := c.readers.recording(procRootPath, os.Getpid())
 	if err != nil {
@@ -913,8 +913,8 @@ func readCPUStat(path string) (idle, total uint64, err error) {
 }
 
 // parseCPUStat reads the aggregate "cpu" line and returns idle+iowait and the
-// sum of every field, exactly as Waybar's Linux CPU module does. guest and
-// guest_nice are included because Waybar sums the whole line.
+// sum of every field. guest and guest_nice are included because the total sums
+// the whole line.
 func parseCPUStat(r io.Reader) (idle, total uint64, err error) {
 	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
@@ -931,10 +931,10 @@ func parseCPUStat(r io.Reader) (idle, total uint64, err error) {
 }
 
 // parseCPUCounterLine parses the counter fields after the cpu label. idle is
-// idle+iowait and total is the sum of the eight accounting fields, exactly as
-// Waybar does. guest and guest_nice are deliberately ignored: Linux already
-// includes them in user and nice, so summing the whole line would double-count
-// virtual-machine time and inflate the busy share.
+// idle+iowait and total is the sum of the eight accounting fields. guest and
+// guest_nice are deliberately ignored: Linux already includes them in user and
+// nice, so summing the whole line would double-count virtual-machine time and
+// inflate the busy share.
 func parseCPUCounterLine(fields []string) (idle, total uint64, err error) {
 	if len(fields) < 5 {
 		return 0, 0, fmt.Errorf("cpu line has %d fields", len(fields))
@@ -1014,9 +1014,8 @@ func parseMemInfo(r io.Reader) (totalKB, availableKB uint64, err error) {
 	return totalKB, availableKB, nil
 }
 
-// memoryGiB reproduces Waybar's internal value: used kB rounded to 0.01 GiB.
-// The label prints one decimal but the unit is GiB even though Waybar writes
-// "gb".
+// memoryGiB returns used kB rounded to 0.01 GiB. The label prints one decimal
+// with the literal "gb" unit.
 func memoryGiB(totalKB, availableKB uint64) float64 {
 	if availableKB > totalKB {
 		availableKB = totalKB
@@ -1025,11 +1024,10 @@ func memoryGiB(totalKB, availableKB uint64) float64 {
 	return 0.01 * math.Round(usedKB/10485.76)
 }
 
-// diskPercent is (blocks - bfree) * 100 / blocks with integer division, the
-// same floor Waybar's disk module uses. bfree rather than bavail is deliberate:
-// Waybar reports used blocks, so this differs from df's percentage. The
-// multiplication goes through bits.Mul64/bits.Div64 so an enormous block count
-// cannot wrap and report a bogus reading.
+// diskPercent is (blocks - bfree) * 100 / blocks with integer division. bfree
+// rather than bavail is deliberate: it reports used blocks, so this differs
+// from df's percentage. The multiplication goes through bits.Mul64/bits.Div64
+// so an enormous block count cannot wrap and report a bogus reading.
 func diskPercent(blocks, bfree uint64) (int, bool) {
 	if blocks == 0 {
 		return 0, false

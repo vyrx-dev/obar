@@ -34,26 +34,26 @@ const (
 	// bar arms no timer and requests no wakeups.
 	WorkspaceTransitionDuration = 140 * time.Millisecond
 
-	// One pixel over the reference Waybar's 11 px: an owner-requested
-	// readability bump, still inside the same 28 px bar.
+	// Font size is one pixel over the 11 px reference: a readability bump
+	// that still fits inside the 28 px bar.
 	FontSize = 12
 	// Module glyphs use one 13 px icon face. Values stay 12 px.
 	ModuleIconSize = 13
 
-	// CSS weight 400 for workspaces; 600 for the right-side modules.
+	// Font weight 400 for workspaces; 600 for the right-side modules.
 	WorkspaceFontPattern = "Inter:weight=regular"
 	ModuleFontPattern    = "Inter:weight=semibold"
 	// Inter has no private-use glyphs; the Nix logo (U+F2DC) comes from here.
-	// Weight 600 matches the module CSS so the glyph has the reference weight.
+	// Weight 600 matches the module weight for the glyph.
 	NerdFontPattern = "CaskaydiaCove Nerd Font:weight=semibold"
 
-	// Right margin 2 px + right padding 6 px from the Waybar module box.
+	// Right margin 2 px + right padding 6 px around the clock module.
 	ClockRightInset int32 = 8
 	// Text-to-text gap between adjacent right-side modules is 6 + 2 + 6 px.
 	ModuleTextGap int32 = 14
 
-	// The owner's Waybar has states.critical: 92 for the cpu module. At or
-	// above this percentage the label stays the same but turns danger red.
+	// CPUCriticalUsage is the percentage where the CPU label turns danger red
+	// while keeping the same label format.
 	CPUCriticalUsage = 92
 	// AI usage moves through three zones: normal, a muted warning while there
 	// is still room to change course, and the critical tone at the top.

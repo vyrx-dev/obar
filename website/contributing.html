@@ -250,7 +250,7 @@ CGO_ENABLED=1 go build -o opill ./cmd/opill
     </div>
 
     <h2 id="skills">Development guides</h2>
-    <p>See <code>AGENTS.md</code> for repository rules and the scoped guides under <code>agents/skills/</code>: <code>adding-modules</code>, <code>ui-cards-theme</code>, <code>wayland-rendering-blur</code>, <code>testing-and-performance</code> and <code>website-and-docs</code>.</p>
+    <p>Keep changes small, match the surrounding code and follow the package map and invariants above. Run the verification gates below before opening a pull request.</p>
 
     <h2 id="verification">Verification gates</h2>
     <p>Run these before finishing a code change. On Nix, enter <code>nix develop</code> or prefix each command with <code>nix develop --command</code>.</p>

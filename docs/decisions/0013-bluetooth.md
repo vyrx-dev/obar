@@ -1,8 +1,8 @@
 # 0013 - Bluetooth module
 
 Status: implemented 2026-11-18 on `phase-10.13-bluetooth`, with the PR opened
-after the gate. Phase 10.13 in `TODO.md`; research and live facts in
-`docs/research/bluetooth.md`; numbers in `PROGRESS.md`. The card in section 3 is
+after the gate. Phase 10.13; research and live facts are in the Bluetooth
+research notes; numbers are in the performance ledger. The card in section 3 is
 the owner-revised final layout; the 2026-11-13 draft is recorded in the revision
 note below it.
 
@@ -13,8 +13,8 @@ first proposed. Sections 1, 2, 4 and 5 stand as built.
 
 ## Context
 
-The owner's Waybar config has no Bluetooth module and the bar is a replica of it,
-so Bluetooth is a new owner-requested extra like the AI usage bar. The owner
+The owner configuration has no Bluetooth module and the bar follows its target
+layout, so Bluetooth is a new owner-requested extra like the AI usage bar. The owner
 wants the same thing from a developer bar that other desktop-shell bars offer:
 see the radio state at a glance, turn it on, connect a known device, pair a new
 one, forget one, and read the battery when the device exposes it. Those bars
@@ -221,9 +221,9 @@ wanted later, it runs only while the card is open.
   no new Go dependency, and BlueZ stays an optional runtime dependency
   (`DEPENDENCIES.md`). A missing BlueZ or adapter hides the module, and
   `NameOwnerChanged` recovers it when BlueZ returns.
-- `AGENTS.md` records the glyph states, the final card, the right-chain slot and
-  the agent rule; `PROGRESS.md` records the decision log, the ledger row and the
-  known issues. Ledger: 23.33 MB, 0.18 % idle CPU, 11 ticks, 2,614 context
+- The visual specification records the glyph states, the final card, the
+  right-chain slot and the agent rule; the decision log records the ledger row
+  and the known issues. Ledger: 23.33 MB, 0.18 % idle CPU, 11 ticks, 2,614 context
   switches, 15 threads, an 11.62 MB binary and a 162.835 ms first frame; ten
   open/close cycles grew VmRSS by 344 kB and flattened from cycle 6.
 - Live checks on 2026-11-18: the three glyph states on the real adapter and

@@ -2,10 +2,10 @@ package mpris
 
 import "strings"
 
-// maxMediaRunes is the owner's Waybar `max-length: 55`.
+// maxMediaRunes caps the media label at 55 runes.
 const maxMediaRunes = 55
 
-// Format renders the owner's `{artist} • {title}` format. Multiple artists are
+// Format renders the `{artist} • {title}` format. Multiple artists are
 // joined with ", ". A field that is missing is omitted rather than leaving a
 // dangling separator, and a track with neither field is not shown at all.
 func Format(artists []string, title string) (string, bool) {
@@ -25,8 +25,8 @@ func Format(artists []string, title string) (string, bool) {
 }
 
 // FormatTitle renders the title-only media label: the track title alone, capped
-// to the owner's 55 runes. A track without a title has no title form, so the bar
-// keeps the full `artist • title` label instead.
+// at 55 runes. A track without a title has no title form, so the bar keeps the
+// full `artist • title` label instead.
 func FormatTitle(title string) (string, bool) {
 	title = strings.TrimSpace(title)
 	if title == "" {

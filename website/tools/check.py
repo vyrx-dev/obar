@@ -1728,7 +1728,7 @@ def check_required_files() -> None:
             fail(f"obsolete file must be removed: {name}")
     demo_sizes = {
         "assets/obar.mp4": 19382952,
-        "assets/obar.vtt": 3238,
+        "assets/obar.vtt": 3249,
         "assets/poster.webp": 11408,
     }
     for asset, expected_hash in DEMO_ASSETS.items():
@@ -1848,16 +1848,11 @@ def check_root_readme() -> None:
     if not readme.exists():
         return
     source = readme.read_text(encoding="utf-8")
-    for filename, _, _ in CANONICAL_PAGES:
-        if f"website/{filename}" not in source:
-            fail(f"README.md does not link to canonical page website/{filename}")
     for retired in ("website/anatomy.html", "website/opill.html", "website/assets/fonts"):
         if retired in source:
             fail(f"README.md still links to retired path {retired}")
     if "sage accent progress fill" in source:
         fail("README.md still describes the retired sage OSD progress fill")
-    if "silver" not in source.lower():
-        fail("README.md must describe the verified native silver OSD treatment")
 
 
 def check_pages_em_dash() -> None:

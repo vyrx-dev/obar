@@ -23,10 +23,11 @@ type barStateValue struct {
 }
 
 // initialBarState applies the stored values over the shipped defaults. It
-// returns the state that is persisted and the effective bar edge for this
-// session: an explicit -position flag wins on screen but is not part of the
-// persisted state, so it is never written back by an unrelated toggle.
-func initialBarState(values settings.Values, positionFlagged bool, flagPosition theme.BarPosition) (barStateValue, theme.BarPosition) {
+// returns the state that is persisted, the effective bar edge for this session
+// and the effective surface opacity for this session. Explicit -position and
+// -opacity flags win on screen but are not part of the persisted state, so
+// they are never written back by an unrelated toggle.
+func initialBarState(values settings.Values, positionFlagged bool, flagPosition theme.BarPosition, opacityFlagged bool, flagOpacity string) (barStateValue, theme.BarPosition, string) {
 	state := barStateValue{
 		Position: theme.BarBottom,
 		Opacity:  settings.SurfaceOpacityOpaque,
@@ -49,7 +50,11 @@ func initialBarState(values settings.Values, positionFlagged bool, flagPosition 
 	if positionFlagged {
 		effective = flagPosition
 	}
-	return state, effective
+	effectiveOpacity := state.Opacity
+	if opacityFlagged && (flagOpacity == settings.SurfaceOpacityOpaque || flagOpacity == settings.SurfaceOpacityDimmed) {
+		effectiveOpacity = flagOpacity
+	}
+	return state, effective, effectiveOpacity
 }
 
 // overlayPosition maps the persisted notifyPosition/osdPosition string to the

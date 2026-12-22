@@ -29,8 +29,8 @@ const (
 type Kind int
 
 const (
-	// KindDisconnected is no primary connection, Wi-Fi off, and every primary
-	// connection type the owner's Waybar has no format for. A VPN, mesh or
+	// KindDisconnected is no primary connection, Wi-Fi off, or every primary
+	// connection type without a dedicated label format. A VPN, mesh or
 	// bluetooth primary connection shows the red wifi -- while Wi-Fi
 	// underneath may still be up.
 	KindDisconnected Kind = iota
@@ -57,8 +57,7 @@ type State struct {
 	Connectivity uint32
 }
 
-// Label renders the owner's Waybar format strings: wifi {essid}, eth {ifname},
-// and wifi -- when nothing is connected.
+// Label renders the `wifi {essid}`, `eth {ifname}` and `wifi --` label strings.
 func (s State) Label() string {
 	switch s.Kind {
 	case KindWiFi:
@@ -273,10 +272,10 @@ func primaryConnection(properties map[string]dbus.Variant) (Kind, dbus.ObjectPat
 	return kind, primary
 }
 
-// wifiDetails prefers the access point's raw SSID and live Strength, as Waybar
-// does, and falls back to the connection's profile name when the access point
-// is not readable (a hidden network still has a profile). One GetAll supplies
-// both, so the label and its percentage cannot come from different reads.
+// wifiDetails prefers the access point's raw SSID and live Strength and falls
+// back to the connection's profile name when the access point is not readable
+// (a hidden network still has a profile). One GetAll supplies both, so the
+// label and its percentage cannot come from different reads.
 func (c *Client) wifiDetails(properties map[string]dbus.Variant, path dbus.ObjectPath) (name string, signal uint8, hasSignal bool) {
 	if path != "" && path != "/" {
 		accessPoint := c.conn.Object(networkManagerService, path)
@@ -320,11 +319,11 @@ func (c *Client) ethernetName(properties map[string]dbus.Variant) string {
 	return stringProperty(properties, "Id")
 }
 
-// kindForType maps a NetworkManager connection type to the label kind. The
-// owner's Waybar config only has wifi, ethernet and disconnected formats, so
-// every other primary type uses the disconnected label rather than inventing
-// one. A VPN, mesh or bluetooth primary connection therefore shows the red
-// wifi -- even though Wi-Fi underneath may be up.
+// kindForType maps a NetworkManager connection type to the label kind. Only
+// Wi-Fi and Ethernet have dedicated label formats, so every other primary type
+// uses the disconnected label rather than inventing one. A VPN, mesh or
+// bluetooth primary connection therefore shows the red wifi -- even though
+// Wi-Fi underneath may be up.
 func kindForType(connectionType string) Kind {
 	switch connectionType {
 	case wirelessType:
@@ -336,8 +335,8 @@ func kindForType(connectionType string) Kind {
 	}
 }
 
-// trimSSID turns NetworkManager's fixed-width byte string into the text Waybar
-// prints. An SSID cannot contain a zero byte, so the first NUL ends it.
+// trimSSID turns NetworkManager's fixed-width byte string into text. An SSID
+// cannot contain a zero byte, so the first NUL ends it.
 func trimSSID(raw []byte) string {
 	if end := bytes.IndexByte(raw, 0); end >= 0 {
 		raw = raw[:end]

@@ -35,8 +35,8 @@ func cpuLabel(usage int, ok bool) string {
 	return "cpu " + cpuValue(usage, ok)
 }
 
-// cpuForeground keeps the text unchanged at the critical threshold, matching
-// the owner's Waybar, which has states.critical but no format-critical.
+// cpuForeground applies the critical foreground tone at the threshold while
+// leaving the label format unchanged.
 func cpuForeground(usage int, ok bool) color.RGBA {
 	if ok && usage >= theme.CPUCriticalUsage {
 		return theme.CPUCriticalForeground

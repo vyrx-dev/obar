@@ -34,7 +34,7 @@ const (
 	// maxPendingNotches caps a burst of scroll notches so one long spin cannot
 	// turn into an absurd wpctl argument.
 	maxPendingNotches = 20
-	// percentPerNotch matches the owner's Waybar scroll-step.
+	// percentPerNotch is the scroll-step size for volume adjustment.
 	percentPerNotch = 5
 )
 

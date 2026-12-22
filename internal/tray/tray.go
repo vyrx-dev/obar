@@ -72,8 +72,7 @@ type Client struct {
 // New starts following the watcher and its items. If the watcher name is free
 // this process also becomes the watcher and host. A missing session bus leaves
 // the tray empty with one log line; there is no reconnect timer. Passive items
-// are tracked but not drawn unless showPassive is set, matching Waybar's
-// show-passive-items default.
+// are tracked but not drawn unless showPassive is set.
 func New(showPassive bool) *Client {
 	client := &Client{
 		items:         make(map[string]*item),

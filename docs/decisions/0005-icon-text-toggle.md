@@ -5,7 +5,7 @@
 | Status | Implemented 2026-11-27, AI added 2026-11-28, GitHub added 2026-12-05 on PR #74: icons are the default and ten modules toggle to text |
 | Date | 2026-11-09 |
 | Phase | 14, implemented 2026-11-27 before 10.9 and the Phase 13 layout editor |
-| Inputs | Owner request (2026-11-09), `AGENTS.md` Layout and Conventions, `docs/decisions/0002-module-layout-editor.md`, `docs/decisions/0004-wallpaper-picker.md` |
+| Inputs | Owner request (2026-11-09), layout and visual conventions, `docs/decisions/0002-module-layout-editor.md`, `docs/decisions/0004-wallpaper-picker.md` |
 
 ## Context
 
@@ -42,9 +42,8 @@ modules, the intermediate six-module scope, middle-click on press, the separate
 hit boxes, no change to left-click, right-click, wheel or the bar drag, and the
 failure rules) still applies with "text" and "icon" swapped. The 2026-11-27 note
 widens the scope to eight modules on 2026-11-27, nine on 2026-11-28 and ten when
-GitHub joined on PR #74. The
-Wi-Fi/volume/battery codepoint families are recorded in `AGENTS.md` and
-`PROGRESS.md`; the earlier fixed-glyph list in this record is superseded.
+GitHub joined on PR #74. The Wi-Fi/volume/battery codepoint families are recorded in the renderer and
+glyph tables; the earlier fixed-glyph list in this record is superseded.
 
 ## Implementation note, 2026-11-27, AI added 2026-11-28
 
@@ -284,5 +283,4 @@ Out of scope, deliberately:
   and must preserve both settings keys
 - `docs/decisions/0004-wallpaper-picker.md` - Phase 12, which owns the
   empty-background middle-click
-- `AGENTS.md` - layout, gestures, font and one-config rules
-- `PROGRESS.md` - decision log and known issues
+- Layout, gestures, font and one-config rules

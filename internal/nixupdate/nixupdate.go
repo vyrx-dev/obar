@@ -29,8 +29,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// refreshInterval matches the owner's Waybar interval of 1800 s. It is only a
-// safety net: the day count changes at midnight and inotify covers both the
+// refreshInterval is the 30 minute safety net for the refresh. It is only a
+// fallback: the day count changes at midnight and inotify covers both the
 // lock file and the system profile, so an idle bar never sees a wakeup from
 // this package except this one.
 const refreshInterval = 30 * time.Minute

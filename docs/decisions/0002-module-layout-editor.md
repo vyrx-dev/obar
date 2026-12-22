@@ -2,22 +2,21 @@
 
 > Status (2026-11-30): implemented as Phase 13 and live. The panel always opens
 > centred and right-click toggles it; the 2026-11-30 anchor work added the
-> flush monitor edge and the full-third drag highlight. Current visual facts live
-> in `AGENTS.md`: 15 modules once GitHub lands, `#121212` cards that are square
-> with a 10 px bar-side band, and the Phase 14 text toggle
-> (`settings.textModules`) exists. The bar edge and tray mode later joined the
-> same `settings` object as `settings.barPosition` and `settings.trayMode`; an
-> explicit `-position` still wins for that session. The `MenuBackground #202125`, planned
-> `#181818`, 22 px rows, 13 modules
-> and "before Phase 14" values below are the 2026-11-09 plan and are kept as
-> history.
+> flush monitor edge and the full-third drag highlight. Current visual facts:
+> 15 modules once GitHub lands, `#121212` cards that are square with a 10 px
+> bar-side band, and the Phase 14 text toggle (`settings.textModules`) exists.
+> The bar edge and tray mode later joined the same `settings` object as
+> `settings.barPosition` and `settings.trayMode`; an explicit `-position` still
+> wins for that session. The `MenuBackground #202125`, planned `#181818`, 22 px
+> rows, 13 modules and "before Phase 14" values below are the 2026-11-09 plan
+> and are kept as history.
 
 | | |
 |---|---|
 | Status | Planned, Phase 13 (no longer the final feature) |
 | Date | 2026-11-09 |
 | Phase | 13, after the AI usage bar in Phase 11 and the wallpaper picker in Phase 12, before the icon/text toggle in Phase 14 and publish prep in Phase 15 |
-| Inputs | Owner request (2026-11-09), `TODO.md`, `AGENTS.md` Layout and Conventions, the drag decision in `PROGRESS.md`, `docs/decisions/0003-ai-usage-bar.md`, `docs/decisions/0004-wallpaper-picker.md`, `docs/decisions/0005-icon-text-toggle.md`, `internal/bar`, `internal/menu`, `internal/theme` |
+| Inputs | Owner request (2026-11-09), layout and visual conventions, the drag decision, `docs/decisions/0003-ai-usage-bar.md`, `docs/decisions/0004-wallpaper-picker.md`, `docs/decisions/0005-icon-text-toggle.md`, `internal/bar`, `internal/menu`, `internal/theme` |
 
 ## Context
 
@@ -38,7 +37,7 @@ made the icon/text toggle in Phase 14 the final feature.
 - dropping assigns the section and the position within it, including first and
   last in a section and reordering inside the same section;
 - the layout is persisted per user, hidden modules keep their position, and a
-  new user starts from the current Waybar arrangement.
+  new user starts from the current default arrangement.
 
 This is a deliberate exception to the project rule "no config system". The
 sidebar/status-bar layout is the one thing the owner changes often enough to
@@ -109,14 +108,14 @@ event. A right-click inside the card keeps its existing close behaviour. On a
 bottom bar it opens above the bar; on a top bar it opens below it, honouring
 `-margin` exactly as the battery card does.
 
-Rows are drawn with the Phase 10 menu palette in `AGENTS.md` (visual spec,
-"Menu card"), so the editor matches every other card and adds no colours of its
-own. Until the 10.0 foundation lands, `internal/theme` still has the old
-`MenuBackground #202125`; it is replaced by the planned `#181818`.
+Rows are drawn with the Phase 10 menu palette (visual spec, "Menu card"), so
+the editor matches every other card and adds no colours of its own. Until the
+10.0 foundation lands, `internal/theme` still has the old `MenuBackground
+#202125`; it is replaced by the planned `#181818`.
 
 | Element | Value |
 |---|---|
-| Card background | `theme.MenuBackground` (today `#202125`; planned `#181818`, per `AGENTS.md`) |
+| Card background | `theme.MenuBackground` (today `#202125`; planned `#181818`) |
 | Row text, enabled | primary menu text `#d0d0d0` (`theme.MenuForeground`) |
 | Row text, disabled | dim `#5e5e5e` (same dim as paused media) |
 | Column header | `#505050` |
@@ -381,7 +380,7 @@ the bar's normal `KeyboardNone` state.
 | `layout.json` is a directory or unreadable | Read fails, defaults are used, one log line; writes fail and log once. The path is never deleted or replaced with a directory. |
 
 A corrupt layout can always be recovered by deleting the file and restarting;
-the defaults are the current Waybar arrangement. The panel has no reset button,
+the defaults are the current default arrangement. The panel has no reset button,
 so deleting the file is the documented recovery path. A failed module is not
 affected by the editor: each module's own placeholder and log-once behaviour
 stays as it is.
@@ -468,12 +467,11 @@ adds no settings key and GitHub notifications (11.5) adds none either.
 
 ## References
 
-- `docs/brief.md` - owner priorities
+- Owner priorities
 - `docs/decisions/0001-stack.md` - no-toolkit, low-cost constraints
 - `docs/decisions/0003-ai-usage-bar.md` - Phase 11 read-only module that adds no settings key
 - `docs/decisions/0004-wallpaper-picker.md` - Phase 12, which adds the empty-background middle-click
 - `docs/decisions/0005-icon-text-toggle.md` - Phase 14, which adds `settings.textModules`
-- `PROGRESS.md` - bar-drag decisions this feature must not disturb
 - `internal/bar` - section assembly and hit testing
 - `internal/menu` - reusable card, catcher and input routing the panel builds on
 - `internal/theme` - palette, sizes, `MenuBackground` and the module box

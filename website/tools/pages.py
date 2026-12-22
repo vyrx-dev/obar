@@ -100,7 +100,7 @@ DEMO_ASSETS = {
     "assets/obar.mp4":
         "2554312d0cac3fc3b5f7f54b93ca09e0ed981df71067d132c13075224729eed2",
     "assets/obar.vtt":
-        "56f153072cb3ebbea49c8dde60805e476a9df48af631afdb3368c86391a0495b",
+        "75b5fca0e74f145f0e0a4b9a92bcd1f4ed6dbeb011bfae5c5ddf8a2359dda5fd",
     "assets/poster.webp":
         "a8f1f0be66bc08964300377648f25c85239e4a145507d7ea24e26eb07d7bec0a",
 }

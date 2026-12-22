@@ -4,7 +4,7 @@ Status: designed for Phase 10.4b, not implemented, and superseded by
 `0012-menu-revert.md` after the owner asked for the pre-10.4b menus back. The bar
 draws `#121212` and the Phase 10.0 menu palette; nothing here is in
 `internal/theme`, and it is kept as archived context rather than a plan.
-`AGENTS.md` does not claim it is live. Every danger tone has since moved to the
+It is not live in the bar. Every danger tone has since moved to the
 readable `#d08a8a` on 2026-11-28; the `#6B3A3A` measurements below stay as the
 historical analysis that motivated it. Phase 10.14 implements the opacity idea
 again in `0014-global-surface-opacity.md` and uses `xray true` for the bar, the
@@ -18,8 +18,8 @@ black slab laid over the desktop rather than part of the session. The cards have
 the opposite problem: the card is 1.06:1 from the bar, hover is 1.14:1 from the
 card, the border 1.24:1 and the selected fill 1.36:1, so a card has no visible
 structure and the critical `#6B3A3A` sits at 2.0:1, which is decoration rather
-than a warning. The measurements and the four candidate palettes are in
-`docs/research/bar-colors.md`.
+than a warning. The measurements and the four candidate palettes are in the bar
+colours research notes.
 
 Phase 10.4b is the shared design-system pass over Wi-Fi, audio, battery, tray and
 media. It is the right place to change the surface once for every card instead of
@@ -250,8 +250,8 @@ After 10.4 (media card) lands, in one pass:
    blurred block ahead of the card.
 6. Run the idle measurement and compare it with the 10.3 ledger. The toggle and
    the slide add no timer, so a change there means a bug.
-7. Update `AGENTS.md` from "points at this design" to the live values, then
-   `PROGRESS.md`, `TODO.md` and `PIPELINE.md`.
+7. Update the live visual specification from "points at this design" to the
+   live values, then update the status, checklist and pipeline notes.
 
 ## Alternatives considered
 

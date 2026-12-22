@@ -172,7 +172,7 @@ CGO_ENABLED=1 go build -o opill ./cmd/opill</code></pre>
       </table>
     </div>
     <p><strong>NixOS:</strong> enable services such as <code>services.upower.enable</code> and <code>networking.networkmanager.enable</code> in your system configuration, and add command line tools to <code>environment.systemPackages</code> or your user profile.</p>
-    <p>To let obar own notifications, stop any other notification daemon such as <code>mako</code> or <code>dunst</code>. Only one process can own <code>org.freedesktop.Notifications</code> at a time; see <a href="notifications-osd.html#daemon">Notifications &amp; OSD</a>.</p>
+    <p>To let obar own notifications, stop any other notification daemon. Only one process can own <code>org.freedesktop.Notifications</code> at a time; see <a href="notifications-osd.html#daemon">Notifications &amp; OSD</a>.</p>
 
     <nav class="pager" aria-label="Next page">
       <a class="next" href="configuration.html">

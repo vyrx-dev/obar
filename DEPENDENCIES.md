@@ -17,7 +17,7 @@ The repo's `flake.nix` provides both a buildable package (`nix build`) and a ful
 
 - A Wayland compositor implementing `zwlr_layer_shell_v1` (such as Niri or wlroots/Smithay compositors) and `wl_shm`.
 - D-Bus:
-  - **Session bus** for MPRIS media controls, StatusNotifierItem tray icons, and OBAR's built-in `org.freedesktop.Notifications` daemon. No separate notification daemon (`mako`, `swaync`, `fnott`) is needed; if another daemon already owns the name, OBAR waits without queueing.
+  - **Session bus** for MPRIS media controls, StatusNotifierItem tray icons, and OBAR's built-in `org.freedesktop.Notifications` daemon. No separate notification daemon is needed; if another daemon already owns the name, OBAR waits without queueing.
   - **System bus** for UPower (`battery`), NetworkManager (`wifi`/`eth`), BlueZ (`bluetooth`), and `systemd-logind` (`PrepareForSleep` resume refresh).
 - `/proc` and Linux `inotify`, for CPU, memory, disk, screen-recording detection, config live-reload, and package-manager update timestamps.
 

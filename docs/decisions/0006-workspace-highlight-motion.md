@@ -5,7 +5,7 @@
 | Status | Planned, Phase 10.11 |
 | Date | 2026-11-09 |
 | Phase | 10.11, the last item in the Phase 10 menu and animation work |
-| Inputs | Owner request (2026-11-09), `PROGRESS.md` performance ledger, `internal/modules/workspaces.go`, `internal/render`, `internal/theme` |
+| Inputs | Owner request (2026-11-09), performance ledger, `internal/modules/workspaces.go`, `internal/render`, `internal/theme` |
 
 ## Context
 
@@ -105,7 +105,7 @@ option 1 (no animation) instead of adding a lower-cost variant.
 
 Option 3 is chosen specifically because it does not change the cell width. Option
 2, and to a lesser extent option 1, move `workspaceRight` and therefore the media
-centre; the known issue is recorded in `PROGRESS.md`.
+centre; that known issue is tracked in the performance ledger.
 
 ## Scope boundary
 
@@ -138,4 +138,4 @@ Out of scope:
 - `docs/decisions/0001-stack.md` - low-cost, no-toolkit constraints
 - `internal/modules/workspaces.go` - current fixed-width drawing
 - `internal/render` - where the easing helper would live
-- `PROGRESS.md` - performance ledger and known issues
+- Performance ledger and known issues

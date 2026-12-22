@@ -5,13 +5,13 @@
 | Status | Accepted, 2026-11-09 (owner approved pure Go) |
 | Date | 2026-11-09 |
 | Phase | 0, research and stack decision |
-| Inputs | `docs/brief.md`, `docs/research/*.md`, `docs/research/phase-0-spikes/REMEASURED.md` and the per-spike notes |
+| Inputs | Owner brief, stack research notes and Phase 0 spike measurements |
 
 ## Context
 
-Obar must reproduce the owner's Waybar exactly (28 px, bottom edge, `#121212`, Inter 11 px weight 600, module order and gaps from the measured Waybar config) and then add interactive menus. The stated priorities are low memory and CPU, few dependencies, code a stranger can read, event-driven updates, and incremental delivery of menus. Qt/QML and Rust are excluded by the owner; C++ and Go are open.
+Obar must reproduce the target layout exactly (28 px, bottom edge, `#121212`, Inter 11 px weight 600, module order and gaps from the measured reference configuration) and then add interactive menus. The stated priorities are low memory and CPU, few dependencies, code a stranger can read, event-driven updates, and incremental delivery of menus. Qt/QML and Rust are excluded by the owner; C++ and Go are open.
 
-Three throwaway spikes were built and measured on the live niri 26.04 session (HDMI-A-1, 1920x1080, scale 1) on 2026-11-08/09. Each drew a 28 px full-width bar with three labels and a 220x140 popup with a 200 ms scale/fade. All numbers below are from `docs/research/phase-0-spikes/REMEASURED.md`, which supersedes the first-build numbers in the spike notes. "Pure Go" here means a Go application with no GTK/Qt toolkit; text is FreeType through cgo.
+Three throwaway spikes were built and measured on the live niri 26.04 session (HDMI-A-1, 1920x1080, scale 1) on 2026-11-08/09. Each drew a 28 px full-width bar with three labels and a 220x140 popup with a 200 ms scale/fade. All numbers below are from the remeasured Phase 0 spikes, which supersede the first-build numbers in the spike notes. "Pure Go" here means a Go application with no GTK/Qt toolkit; text is FreeType through cgo.
 
 ## Decision
 
@@ -51,19 +51,19 @@ The GTK cold build was measured in the system `nix-shell` (GTK 4.22.4, Go 1.26.1
 
 Idle context switches are summed across every thread, not read from `/proc/<pid>/status` alone. Three saved GTK cairo runs all show 0; an earlier unsaved run showed 1,510 while the pointer was active, so the metric is sensitive to pointer/compositor activity. All three are effectively idle; wakeups are not the differentiator, memory and dependencies are.
 
-Sources: `docs/research/phase-0-spikes/measurements/gotk4-cairo-run2.txt`, `docs/research/phase-0-spikes/measurements/gotk4-vulkan-current.txt`, `docs/research/phase-0-spikes/measurements/go-wayland-current.txt`, `docs/research/phase-0-spikes/measurements/cpp-cairo-current.txt`.
+Sources: Phase 0 spike measurements for gotk4/cairo, gotk4/Vulkan, pure Go and C++/cairo.
 
 | Axis | gotk4 + GTK4 | pure Go | C++ + cairo/Pango |
 |---|---|---|---|
 | Layer-shell | gtk4-layer-shell 1.3.0 through a Go binding last committed 2024-01-09 (1 star). Spike: 1920x28 at y=1052, exclusive zone 28, namespace `obar-gotk4`. | Generated `zwlr_layer_shell_v1` (751 lines) plus hand-encoded string requests. Spike: 1920x28, exclusive 28, `obar-go`. | `wayland-scanner`-generated protocol, no helper library. Spike: 1920x28, exclusive 28, `obar-cpp`. |
 | Animation | `Widget.AddTickCallback` and `gdk.FrameClock`, with `GtkRevealer`/opacity helpers available; five cycles cost 60-80 ms CPU. | `wl_surface.frame` callbacks plus a hand-written cubic ease; five cycles cost 40 ms CPU. Every transition is our code; the spike scales with nearest-neighbour sampling, so the figure is indicative. | Same frame-callback mechanism; five cycles cost 150 ms because the spike re-lays out Pango text each frame. Caching layouts would close most of that gap. |
 | Popup positioning | Second layer window at x=12..231, y=912..1051. GTK popovers are advertised by gtk4-layer-shell but were never tested. | Second layer surface at x=107, y=912, margin computed from the clicked label. No compositor flip or clamp; outside click not implemented. | Second layer surface at x=24..243, y=912..1051, kept mapped and transparent when closed (niri remap shortcut). |
-| Menus and styling | Widgets, CSS, focus and autohide come from GTK. CSS installed at priority 900 to override the user theme; leakage not visible in screenshots but not a true reset. | Drawn rows plus hit test; colours and sizes are code constants. No CSS; the Waybar stylesheet is translated into drawing values. | Same as pure Go, with cairo paths and Pango layout as the primitives. |
+| Menus and styling | Widgets, CSS, focus and autohide come from GTK. CSS installed at priority 900 to override the user theme; leakage not visible in screenshots but not a true reset. | Drawn rows plus hit test; colours and sizes are code constants. No CSS; the reference stylesheet is translated into drawing values. | Same as pure Go, with cairo paths and Pango layout as the primitives. |
 | System integration | `godbus` for MPRIS/UPower/NM/profiles; audio through `pactl subscribe`/`wpctl` events or libpulse; SNI host and dbusmenu parsing hand-written; gdk-pixbuf decodes tray icons. | Same `godbus` clients; audio through `pactl subscribe`/`wpctl` events; SNI host and dbusmenu hand-written; icon decode through `x/image`. | `sdbus-c++` or GDBus; audio can link libpulse/PipeWire directly or use the same event stream; SNI host and dbusmenu hand-written (a full-featured implementation is ~6,000 lines). |
 | Dependency footprint | GTK4 + gtk4-layer-shell + gobject-introspection + fontconfig/Inter, 108 libs; gotk4 is MPL-2.0. | Go + FreeType + fontconfig/Inter (+ zlib/png/bz2/brotli), 12 libs; permissive throughout (godbus BSD-2, go-wayland MIT, x/image BSD-3). | libwayland, cairo, Pango/glib/HarfBuzz/FreeType/fontconfig/Inter, 44 libs; LGPL/MPL/MIT. |
 | Build and cross-distro | cgo + GTK dev headers + gobject-introspection; Debian trixie ships gtk4-layer-shell 1.0.4 against nixpkgs 1.3.0. Cold build 640 s. | cgo only for FreeType; Go toolchain + `freetype2` pkg-config. Easiest to package and build on a clean machine. | gcc + wayland/cairo/pango dev + wlr-protocols XML; 2 s build; more packages than Go but no toolkit stack. |
 | Maintainability | Least code. gotk4 is maintained (`v0.4.1`, 2026-08-09); its layer-shell binding is the weak link (last commit 2024-01-09), and a GTK major change is out of our control. | Largest code, and we own the Wayland/input/render layer on an archived client (last upstream commit 2023-01-30; `PutString` worked around for two requests). | Middle: protocol and text layers are the reference implementations, but bar, menus and input are ours and C++ costs more review attention. |
-| Contributors | Highest: widgets and CSS are widely known. | Moderate: module code is plain Go; `internal/wl` needs Wayland protocol knowledge. | Moderate: Waybar precedent, but the domain is niche and the language less forgiving. |
+| Contributors | Highest: widgets and CSS are widely known. | Moderate: module code is plain Go; `internal/wl` needs Wayland protocol knowledge. | Moderate: established bar precedent, but the domain is niche and the language less forgiving. |
 
 Bluetooth has no bar module in the brief. If a Bluetooth menu is added in Phase 10, all three options use the same BlueZ D-Bus API, so it does not separate them.
 
@@ -75,7 +75,7 @@ Verdicts:
 
 ## Custom code for the full bar
 
-Estimates for the two Go options are from `docs/research/go-feasibility.md` §§2.8 and 3.8. The C++ figure is derived from a measured 632-line layer-shell wrapper and the 149-line spike, so treat it as a range, not a measurement. All three include the same D-Bus work: MPRIS 250-350 lines, UPower 150-250, NetworkManager 250-400, power profiles 50-100, SNI host plus dbusmenu 600-1,000.
+Estimates for the two Go options come from the Go feasibility research. The C++ figure is derived from a measured 632-line layer-shell wrapper and the 149-line spike, so treat it as a range, not a measurement. All three include the same D-Bus work: MPRIS 250-350 lines, UPower 150-250, NetworkManager 250-400, power profiles 50-100, SNI host plus dbusmenu 600-1,000.
 
 | Option | Full bar estimate | Files | Hand-written |
 |---|---|---|---|
@@ -105,7 +105,7 @@ Mitigations:
 
 1. Treat `internal/wl` and `internal/render` as vendored code: wlbar MIT notice, commit hash recorded, no edits without a note, and strip wlbar's River-specific code so only generic Wayland plumbing remains. Never call a generated string-bearing request directly; route every bind through the hand-encoded helpers.
 2. Pin the protocol set and generate it once: compositor, shm, seat, output, layer-shell. No xdg-shell, no EGL.
-3. Keep the idle contract testable: after every phase, measure process-wide context switches and confirm the bar does not redraw. A timer the measured Waybar config does not require is a bug.
+3. Keep the idle contract testable: after every phase, measure process-wide context switches and confirm the bar does not redraw. A timer the measured reference configuration does not require is a bug.
 4. Build the popup and the row-list menu once in Phase 3 and reuse them; clamp to the output rect there, not in each menu.
 5. Add `wp_fractional_scale_v1` and `wp_viewporter`, and test at 1.25 scale, before publish prep in Phase 15. The spike is scale 1 only.
 6. Re-check this decision at the Phase 3 gate, the first popup. If the Wayland layer has blocked a phase, moving to C++ + cairo/Pango is still cheap there; after Phase 6 it is not.
@@ -120,7 +120,7 @@ Mitigations:
 
 ## Limits of the evidence
 
-- Geometry was verified, not fidelity. Each spike placed a 28 px full-width `#121212` bar at y=1052 with `#d0d0d0` Inter 11 px/600 labels and 14 px gaps. None was compared pixel-by-pixel with the reference Waybar screenshot, and no test covered more than three labels.
+- Geometry was verified, not fidelity. Each spike placed a 28 px full-width `#121212` bar at y=1052 with `#d0d0d0` Inter 11 px/600 labels and 14 px gaps. None was compared pixel-by-pixel with the reference screenshot, and no test covered more than three labels.
 - No real module ran in any spike: no D-Bus, no workspaces, no tray, no MPRIS, no per-output bars. Integration estimates come from the research reports, not working code.
 - Animation was checked as "it runs and costs N ms". No frame-time distribution was recorded, so smoothness is inferred from mechanism (GTK tick callback versus `wl_surface.frame`) and CPU, not measured.
 - Pointer input was live-tested only in the pure Go spike (`wlrctl`). The GTK gesture and the C++ hit test were compiled but toggled through SIGUSR1.
@@ -134,6 +134,6 @@ Mitigations:
 
 ## References
 
-- `docs/brief.md` - owner priorities and constraints
-- `docs/research/go-feasibility.md` - library API checks and code estimates
-- `docs/research/phase-0-spikes/REMEASURED.md` - authoritative numbers; per-spike notes and raw runs in `docs/research/phase-0-spikes/`
+- Owner priorities and constraints
+- Go feasibility research: library API checks and code estimates
+- Phase 0 spike measurements: authoritative numbers, per-spike notes and raw runs

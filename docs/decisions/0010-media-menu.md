@@ -4,7 +4,7 @@ Status: implemented on the `phase-10.4-media-menu` branch, merged as PR #32.
 
 Superseded (2026-11-28): `0011`/`0012` and the sharp-card pass removed the 18 px
 screen-facing media corners below; current cards are sharp `#121212` with a 10 px
-bar-side band (`AGENTS.md`).
+bar-side band.
 
 ## Context
 

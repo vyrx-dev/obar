@@ -138,6 +138,7 @@ func TestCLICommands(t *testing.T) {
 		"obar --wiki",
 		"obar --support",
 		"obar --osd brightness <percent>",
+		"-opacity opaque|dim",
 		"Ko-fi support page",
 		"documentation wiki",
 		"https://ko-fi.com/vyrxx",
@@ -167,6 +168,13 @@ func TestCLICommands(t *testing.T) {
 		{[]string{"--menu=wifi", "--osd", "brightness", "75"}, "cannot combine --menu and --osd"},
 		{[]string{"--bar", "--osd", "brightness", "75"}, "cannot combine --bar and --osd"},
 		{[]string{"--wiki", "--osd", "brightness", "75"}, "cannot combine --wiki and --osd"},
+		{[]string{"-opacity", "hazy"}, `invalid -opacity "hazy" (want "opaque" or "dim")`},
+		{[]string{"-opacity", "transparent"}, `invalid -opacity "transparent" (want "opaque" or "dim")`},
+		{[]string{"-opacity", "dim", "--menu", "wifi"}, "cannot combine --opacity and --menu"},
+		{[]string{"-opacity", "opaque", "--bar"}, "cannot combine --opacity and --bar"},
+		{[]string{"-opacity", "dim", "--wall", "next"}, "cannot combine --opacity and --wall"},
+		{[]string{"-opacity", "dim", "--notify", "history"}, "cannot combine --opacity and --notify"},
+		{[]string{"-opacity", "dim", "--osd", "brightness", "75"}, "cannot combine --opacity and --osd"},
 	} {
 		_, stderr, code, args := run(stubDir, tc.args...)
 		if code != 2 || !strings.Contains(stderr, tc.want) {

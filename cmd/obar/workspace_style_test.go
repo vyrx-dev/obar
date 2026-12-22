@@ -92,7 +92,7 @@ func TestWorkspaceStyleRestartRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() = %v", err)
 	}
-	state, _ := initialBarState(values, false, theme.BarBottom)
+	state, _, _ := initialBarState(values, false, theme.BarBottom, false, "")
 	if state.Style != settings.WorkspaceStylePills {
 		t.Fatalf("restart state = %+v, want the pill style", state)
 	}
@@ -107,7 +107,7 @@ func TestWorkspaceStyleRestartRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() = %v", err)
 	}
-	state, _ = initialBarState(values, false, theme.BarBottom)
+	state, _, _ = initialBarState(values, false, theme.BarBottom, false, "")
 	if state.Style != settings.WorkspaceStyleNumbers {
 		t.Fatalf("restart state = %+v, want the numbered style", state)
 	}

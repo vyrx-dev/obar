@@ -1,10 +1,10 @@
 # 0009 - Audio card
 
-Status: implemented and merged as PR #29. `AGENTS.md`, `PIPELINE.md` and
-`TODO.md` now describe the shipped card.
+Status: implemented and merged as PR #29. The shipped card is documented in the
+project reference.
 
 Superseded (2026-11-28): the `#181818` card below is historical; current cards
-are sharp `#121212` with a 10 px bar-side band (`0011`, `0012`, `AGENTS.md`).
+are sharp `#121212` with a 10 px bar-side band (`0011`, `0012`).
 
 ## Context
 
@@ -181,5 +181,5 @@ text only.
   pointer on this session, so some automated clicks landed on stale
   coordinates. Unit tests cover the hit zones; the screenshots were taken with
   the helper that worked at the time.
-- `AGENTS.md` and `PIPELINE.md` still describe the older volume row until the
+- The older volume row reference still describes the previous layout until the
   owner approves this UI.

@@ -35,8 +35,8 @@ func volumeLabel(percentage int, muted, ok bool) string {
 	return fmt.Sprintf("vol %d%%", percentage)
 }
 
-// VolumeIconFor follows Waybar's equal thirds for the three-icon array. A
-// muted sink uses the dedicated mute glyph instead of the level.
+// VolumeIconFor splits the three-icon array into equal thirds. A muted sink
+// uses the dedicated mute glyph instead of the level.
 func VolumeIconFor(percentage int, muted bool) rune {
 	if muted {
 		return volumeMuteIcon

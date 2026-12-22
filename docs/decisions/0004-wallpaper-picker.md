@@ -5,7 +5,7 @@
 | Status | Implemented on `phase-12-wallpaper-picker`, 2026-11-28; live visibility check pending |
 | Date | 2026-11-09 |
 | Phase | 12, after the AI usage bar in Phase 11 and before the module layout editor in Phase 13 |
-| Inputs | Owner request (2026-11-09), `AGENTS.md` Layout and Conventions, `docs/decisions/0002-module-layout-editor.md` |
+| Inputs | Owner request (2026-11-09), layout and visual conventions, `docs/decisions/0002-module-layout-editor.md` |
 
 ## Context
 
@@ -307,8 +307,7 @@ Out of scope for v1:
 
 - `docs/decisions/0002-module-layout-editor.md` - Phase 13, the next feature
 - `docs/decisions/0003-ai-usage-bar.md` - Phase 11, the preceding feature
-- `AGENTS.md` - layout, gesture regions, menu palette and safety rules
-- `PROGRESS.md` - performance ledger and known issues
+- Layout, gesture regions, menu palette and safety rules
 
 ## Addendum: commands, state and restore (2026-11-30)
 

@@ -79,7 +79,7 @@
     </header>
 
     <h2 id="missing-modules">The bar or a module is missing</h2>
-    <p>Confirm the binary and session environment, then check that the module is enabled in the <a href="configuration.html#layout-editor">layout editor</a> or listed in <code>modules.left</code>, <code>modules.center</code> or <code>modules.right</code> in <code>config.toml</code>. Stop any other bar such as Waybar; obar does not share a reserved strip with it. If the bar is not visible at all, inspect your compositor's layer list for a surface named <code>obar</code>.</p>
+    <p>Confirm the binary and session environment, then check that the module is enabled in the <a href="configuration.html#layout-editor">layout editor</a> or listed in <code>modules.left</code>, <code>modules.center</code> or <code>modules.right</code> in <code>config.toml</code>. Stop any other status bar; obar does not share a reserved strip with it. If the bar is not visible at all, inspect your compositor's layer list for a surface named <code>obar</code>.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">obar -version
@@ -116,8 +116,7 @@ niri msg workspaces</code></pre>
       <div class="code-head"><span>bash · who owns the name?</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">busctl --user status org.freedesktop.Notifications
 busctl --user list | grep -F org.freedesktop.Notifications
-systemctl --user status dunst.service 2&gt;/dev/null
-systemctl --user status mako.service 2&gt;/dev/null</code></pre>
+systemctl --user list-units --type=service --state=running</code></pre>
     </div>
     <p>Stop the other daemon and restart obar, or remove it from session autostart, then test with a generic client:</p>
     <div class="code">

@@ -64,7 +64,7 @@ type layoutReloadPlan struct {
 // surface, normal tray, full media label, timer progress on, automatic
 // overlays, sharp menus, default disk folders, icons and default modules.
 func layoutReloadSettingsState(values settings.Values) layoutReloadState {
-	state, _ := initialBarState(values, false, theme.BarBottom)
+	state, _, _ := initialBarState(values, false, theme.BarBottom, false, "")
 	radius := int32(0)
 	if values.BorderRadius != nil {
 		radius = int32(*values.BorderRadius)

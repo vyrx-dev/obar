@@ -50,5 +50,5 @@ existing actions stay. No timer is added.
   toggle, the 10.4b scroll-indicator sizing rules, and the `#B37070` critical
   replacement. The bar returned to the pre-10.4b `#6b3a3a` critical colour;
   that tone was later replaced by the readable `#d08a8a` on 2026-11-28.
-- `AGENTS.md`, `TODO.md` and `PIPELINE.md` no longer list 10.4b or the
+- The checklist and pipeline notes no longer list 10.4b or the
   CPU/memory/disk menus; the next planned menu is the 10.9 clock calendar.

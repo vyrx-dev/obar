@@ -6,9 +6,6 @@
 /result
 /result-*
 
-# Local design/research reference screenshots (not for public git history)
-/docs/research/references/
-
 # Environment
 .direnv/
 .cache/

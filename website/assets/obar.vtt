@@ -104,7 +104,7 @@ Right-click the clock to see notifications.
 Hold and drag the bar to either edge.
 
 01:39.500 --> 01:42.700
-Why so light? Native Go. No Quickshell, Qt, or GTK.
+Why so light? Native Go. No heavy widget framework or toolkit.
 
 01:42.750 --> 01:47.800
 I don't think functionality and optimization
