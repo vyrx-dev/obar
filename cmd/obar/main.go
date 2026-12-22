@@ -1510,7 +1510,7 @@ func main() {
 	}
 	mediaSeekResults := make(chan mediaSeekResult, 4)
 	wallpaperScans := make(chan wallpaperScanResult, 8)
-	wallpaperThumbs := make(chan wallpaperThumbResult, 32)
+	wallpaperThumbs := make(chan wallpaperThumbResult)
 	wallpaperApplies := make(chan wallpaperApplyResult, 4)
 	wallpaperCommandResults := make(chan wallpaperCommandResult, 4)
 	wallpaperWarmStarts := make(chan struct{}, 1)
@@ -2475,7 +2475,6 @@ func main() {
 				drain:
 					for {
 						select {
-						case <-wallpaperThumbs:
 						case <-wallpaperScans:
 						default:
 							break drain
@@ -2506,10 +2505,8 @@ func main() {
 			previous := wallpaper.LoadState(wallpaperStatePath).Path
 			go applyWallpaper(wallpaperManager, wallpaperStatePath, generation, outputs, path, previous, wallpaperApplies)
 		}
-		onVisible := func(needs []menu.WallpaperNeed) {
-			for _, need := range needs {
-				wallpaperWorker.request(generation, need)
-			}
+		onVisible := func(need menu.WallpaperNeed) {
+			wallpaperWorker.request(generation, need)
 		}
 		ensureWallpaperRoots()
 		if len(wallpaperRoots) == 0 {
@@ -4924,11 +4921,6 @@ func main() {
 		} else {
 			log.Printf("obar: media album font: %v (using 12 px)", err)
 		}
-		if smallBold, err := load(theme.ModuleFontPattern, 11); err == nil {
-			faces.SmallBold = smallBold
-		} else {
-			log.Printf("obar: wallpaper filename font: %v (using 12 px)", err)
-		}
 		if tiny, err := load(theme.WorkspaceFontPattern, 10); err == nil {
 			faces.Tiny = tiny
 		} else {
@@ -6006,9 +5998,9 @@ func main() {
 				wallpaperThumbFailureOnce.Do(func() {
 					log.Printf("obar: wallpaper preview: %v", result.err)
 				})
-				continue
+				result.image = nil
 			}
-			wallpaperMenu.SetWallpaperThumbnail(result.need.Path, result.need.Width, result.need.Height, result.image)
+			wallpaperMenu.SetWallpaperThumbnail(result.need, result.image)
 		case result := <-wallpaperApplies:
 			wallpaperApplyGate.finish()
 			if result.err != nil {

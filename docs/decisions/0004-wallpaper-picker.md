@@ -65,13 +65,13 @@ selects the output.
 
 | Element | Value |
 |---|---|
-| Card | 960 px wide, clamped to the output width minus 24 px, against the bar's inner edge; the owner matched the reference layout on 2026-11-28 |
-| Carousel | 5 preview cards in one horizontal row on a 187 px pitch, carousel-style |
-| Preview | 204×115 centre, 159×90 sides at 0.78 scale and 0.65 opacity |
-| Filename | 4 px under each preview, 22 px line: centre 11/600 `#d0d0d0`, sides 10/400 `#8a8a8a`, middle-elided |
-| Selected card | 2 px `#d0d0d0` border with a 1 px `#121212` inner gap; the reference `#60a5fa` blue is not copied |
-| Search | borderless 34 px row 8 px above the carousel; 14 px magnifier at x≈26, centred placeholder `search wallpapers...` at 11/400 `#8a8a8a`, left-aligned query after the glyph; whole picker auto-focuses, filename filter is case-insensitive, Backspace edits, Escape clears first |
-| Paging | wheel 1 card per notch, PageUp/PageDown 3 cards, ←/→ 1, all with wrap; held repeats continue one snap from the live offset |
+| Card | 960×243 px against the bar's inner edge, centred and clamped to the output width minus 24 px |
+| Carousel | Five square-cornered 16:9 images with 16 px gaps and 24 px outer margins at full width. Narrow outputs clip the sides symmetrically. |
+| Preview | Full-brightness 272×153 centre at y=54. The four 144×81 sides at y=90 have a 58% `#141414` wash and a 1 px half-opacity silver stroke on hover. |
+| Filename | 4 px below each image in a 22 px line, middle-ellipsized to the visible width with 2 px insets. Centre uses 12 px semibold `#e4e4e4` and sides use 10 px regular `#949494`. |
+| Selected card | 2 px silver `#d4d4d4` outline with a 1 px `#141414` inner gap |
+| Search | Borderless 34 px row at y=12 with 8 px below it, 14 px magnifier at x=26, centred placeholder `search wallpapers...` and left-aligned query. Typing immediately filters filenames case-insensitively. Backspace edits and Escape clears first. |
+| Paging | Wheel and horizontal touchpad move one card per notch, arrows move one and PageUp/PageDown move three. All wrap. Each single step starts a fresh 16 px, 200 ms cubic ease-out snap. Multi-step jumps settle immediately. |
 | Start | a uniformly random file per open (`math/rand/v2`, injected in tests) |
 | Scrollbar | none |
 | Apply row | every output connector obar knows; the card closes on success |
@@ -79,10 +79,10 @@ selects the output.
 The card shows no scrollbar because the carousel pages in fixed steps and wraps.
 Opening the picker does not start a slideshow, a shuffle or a timer.
 
-The measured layout facts are: card slot×1.15, 0.58 aspect, 200 ms
-OutCubic scale/opacity, a 2.5 px selected border, five visible and four cached
-cards, and a filename under each card. Obar keeps the layout idea, not the
-reference colours or animation code.
+The renderer and pointer hit test share the preview and caption rectangles,
+including the current snap offset. A short filtered list draws each match once.
+Only drawn slots accept clicks. The compositor drives both the reveal slide
+and carousel snap.
 
 ## Scan
 
@@ -152,17 +152,24 @@ is no inotify watch and no background rescan while the picker is closed.
 
 ## Thumbnails and cache
 
-Thumbnails are generated lazily for the five visible previews only. One optional
-ImageMagick child at a time (`magick`, then `convert`) renders a 204×115 q80 JPEG
-to stdout: `-limit memory 128MiB -limit map 256MiB -define jpeg:size=408x230
-<source> -auto-orient -thumbnail 204x115^ -gravity center -extent 204x115
--quality 80 jpg:-`. The bar decodes only that small JPEG; the 159×90 side cards
-are scaled from it with `x/image/draw`, so a source image is never decoded in the
-bar. One worker runs one child/request at a time and drops a request or a
-finished image whose generation a newer open replaced; only five previews are
-requested and the picker does not derive thumbnails for all 446 files. The
-in-memory previews are a 12-entry LRU. Closing destroys the menu, surfaces and
-buffers, clears the LRU and calls `debug.FreeOSMemory()` once.
+The picker and startup warm pass share one 272×153 q80 JPEG per source.
+ImageMagick (`magick`, then `convert`) uses `-define jpeg:size=544x306`,
+`-auto-orient -thumbnail 272x153^ -gravity center -extent 272x153 -quality 80 jpg:-`
+with the existing memory and map limits. The focal preview uses the native
+JPEG dimensions at 1×. Higher output scales and the smaller side images are
+derived in memory only. The warm pass pauses while the picker is open.
+
+The menu submits one decode at a time. On completion it rechecks the latest
+selection in order 0, −1, +1, −2, +2 and asks for the first missing preview.
+No list of scrolled-past work builds up. A failed path is skipped for the
+rest of that open. An offscreen result does not displace a visible image.
+Drawing and frame callbacks never request or scale images.
+
+The shared LRU holds at most 12 canonical previews. The menu retains at most
+12 display images as six focal/side pairs, promoting the visible paths
+together. Closing cancels the generation and clears the shared memory cache.
+The closing snapshot survives the slide-out, then the picker releases its
+buffers, images and surfaces and calls `debug.FreeOSMemory()` once.
 
 Without `magick` or `convert`, only sources up to 8 MP are decoded in-process
 (Go's standard image packages plus `x/image/webp`, `x/image/bmp` and
@@ -177,7 +184,7 @@ Previews are cached as q80 JPEGs under
 - the absolute source path;
 - the source mtime;
 - the source size;
-- the requested width and height.
+- the canonical width and height, independent of output scale.
 
 A changed source file therefore misses the old entry and is re-rendered. The
 cache holds only thumbnails; the original wallpaper is never modified or copied
@@ -243,7 +250,7 @@ Phase 12 must resolve the conflict as part of the feature:
 | Failure | Behaviour |
 |---|---|
 | No resolved scan directory exists, or it is unreadable | Empty card with one error row; one log line. |
-| A file fails to decode | Skip it, continue the page, one log line per distinct failure. |
+| A preview fails to decode | Keep its placeholder, continue with the next visible file and log the first failure. |
 | Image over 24 MP | Reject before decode, no preview card; the skipped count is logged once. |
 | Cache directory unwritable | In-memory previews only, one log line. |
 | `swaybg` missing | One error row and one log line; the picker stays open. |
@@ -299,9 +306,8 @@ Out of scope for v1:
 - **EXIF orientation:** resolved for the normal path: ImageMagick's
   `-auto-orient` applies the tag. The 8 MP in-process fallback still does not
   read it.
-- **Cache growth:** evict by total size, by age, or not at all in v1? Proposed:
-  no automatic eviction; the cache is small JPEGs and lives under the user cache
-  directory, so the owner can delete it.
+- **Cache growth:** the completed warm pass prunes old entries and enforces
+  a 128 MiB disk budget.
 
 ## References
 

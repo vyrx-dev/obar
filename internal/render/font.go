@@ -212,12 +212,10 @@ type FaceSet struct {
 	Large *Face
 	// Title is Inter semibold at 13 px, the media card's track title. Small is
 	// Inter regular at 11 px (album) and Tiny is Inter regular at 10 px (the
-	// card's elapsed and total times). SmallBold is the 11 px semibold face the
-	// wallpaper picker's centre filename uses.
+	// card's elapsed and total times).
 	Title        *Face
 	TitleRegular *Face
 	Small        *Face
-	SmallBold    *Face
 	Tiny         *Face
 	// Action is the Nerd Font at 14 px for a card's footer refresh glyph.
 	Action *Face

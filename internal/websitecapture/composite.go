@@ -236,9 +236,6 @@ func LoadFaces(scale int32) (*render.FaceSet, error) {
 	if faces.Small, err = load(theme.WorkspaceFontPattern, 11*s); err != nil {
 		return nil, err
 	}
-	if faces.SmallBold, err = load(theme.ModuleFontPattern, 11*s); err != nil {
-		return nil, err
-	}
 	if faces.Tiny, err = load(theme.WorkspaceFontPattern, 10*s); err != nil {
 		return nil, err
 	}

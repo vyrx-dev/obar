@@ -680,12 +680,10 @@ type pageAnimation struct {
 // once per compositor frame like every other card motion, so a closed picker
 // owns no timer.
 type wallpaperAnimation struct {
-	active     bool
-	start      time.Time
-	from       float64
-	to         float64
-	duration   time.Duration
-	generation uint64
+	active   bool
+	start    time.Time
+	from     float64
+	duration time.Duration
 }
 
 type promptAnimation struct {
@@ -2159,7 +2157,6 @@ func (m *Menu) frameStep() {
 		}
 	}
 	wallpaperActive := wallpaperAnim.active
-	wallpaperGeneration := wallpaperAnim.generation
 	wallpaperOffset := int32(0)
 	if wallpaperActive {
 		elapsed := time.Since(wallpaperAnim.start)
@@ -2168,8 +2165,9 @@ func (m *Menu) frameStep() {
 			m.wallpaperAnim = wallpaperAnim
 		} else {
 			t := render.EaseOutCubic(float64(elapsed) / float64(wallpaperAnim.duration))
-			wallpaperOffset = int32(math.Round(wallpaperAnim.from + (wallpaperAnim.to-wallpaperAnim.from)*t))
+			wallpaperOffset = int32(math.Round(wallpaperAnim.from * (1 - t)))
 		}
+		m.wallpaperOffset.Store(wallpaperOffset)
 	}
 	if promptAnim.active || promptFinished {
 		m.promptProgress.Store(int64(promptProgress*1000 + 0.5))
@@ -2190,15 +2188,7 @@ func (m *Menu) frameStep() {
 		}
 	}
 	if wallpaperActive {
-		m.animMu.Lock()
-		current := m.animGeneration == wallpaperGeneration
-		m.animMu.Unlock()
-		if current {
-			m.wallpaperOffset.Store(wallpaperOffset)
-			if popup := m.popupSurface(); popup != nil {
-				popup.Invalidate()
-			}
-		}
+		m.Invalidate()
 	}
 	if spinning {
 		// One continuous turn every spinTurnDuration, phased from the scan
@@ -2451,7 +2441,7 @@ func (m *Menu) storeDrawStateLocked() {
 	if m.wallpaper != nil {
 		// The picker carries its own 12/10 px bands, independent of the
 		// caller's bar inset.
-		topPad, bottomPad = m.wallpaperBandsLocked()
+		topPad, bottomPad = theme.WallpaperSearchTop-theme.MenuBorderWidth, theme.MenuBarSideInset
 	} else if m.layout != nil {
 		// The editor mirrors the bar-side band with a wider screen-facing one,
 		// so its label row never sits on the bottom-bar card's top edge.
@@ -2707,7 +2697,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	}
 
 	if state.wallpaper != nil {
-		m.drawWallpaper(canvas, state.wallpaper, card, top, scale, withContent)
+		m.drawWallpaper(canvas, state.wallpaper, card, scale, withContent)
 		drawCardBorder(canvas, card, position, state.borderLeft, state.borderRight, tl, tr, br, bl, border)
 		return
 	}
@@ -5262,10 +5252,10 @@ func (m *Menu) handleClick(x, y int32, button uint32, pressID uint64) {
 		return
 	}
 	if m.wallpaper != nil {
-		apply, path, needs, visible := m.wallpaperPressLocked(x, y, button)
+		apply, path, update := m.wallpaperPressLocked(x, y, button)
 		m.mu.Unlock()
-		if visible != nil && len(needs) > 0 {
-			visible(needs)
+		if update != nil {
+			update()
 		}
 		if apply != nil {
 			apply(path)
@@ -5652,6 +5642,23 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 	m.mu.Lock()
 	if !m.open || m.prompt != nil {
 		m.mu.Unlock()
+		return
+	}
+	if m.wallpaper != nil {
+		hover := int32(-1)
+		if inside {
+			if slot, ok := m.wallpaperSlotAtLocked(x, y); ok && slot != 0 {
+				hover = slot + wallpaperSlotRange
+			}
+		}
+		if hover == m.hover {
+			m.mu.Unlock()
+			return
+		}
+		m.hover = hover
+		m.publishDrawStateLocked()
+		m.mu.Unlock()
+		m.Invalidate()
 		return
 	}
 	if m.layout != nil {
@@ -6214,10 +6221,10 @@ func (m *Menu) handleAxisScroll(x, y int32, event wl.ScrollEvent) {
 			m.mu.Unlock()
 			return
 		}
-		needs, visible := m.wallpaperStepLocked(notches)
+		update := m.wallpaperStepLocked(notches)
 		m.mu.Unlock()
-		if visible != nil && len(needs) > 0 {
-			visible(needs)
+		if update != nil {
+			update()
 		}
 		return
 	}
@@ -6385,15 +6392,14 @@ func (m *Menu) handleKey(event wl.KeyEvent) {
 	if m.wallpaper != nil {
 		var apply func(string)
 		var path string
-		var needs []WallpaperNeed
-		var visible func([]WallpaperNeed)
+		var update func()
 		closeCard := false
 		query := m.wallpaper.query
 		switch event.Key {
 		case wl.KeyEscape:
 			if query != "" {
 				// The first Escape clears the filter; a second one dismisses.
-				needs, visible = m.wallpaperSetQueryLocked("")
+				update = m.wallpaperSetQueryLocked("")
 			} else {
 				closeCard = true
 			}
@@ -6402,27 +6408,27 @@ func (m *Menu) handleKey(event wl.KeyEvent) {
 		case wl.KeyBackspace:
 			if query != "" {
 				runes := []rune(query)
-				needs, visible = m.wallpaperSetQueryLocked(string(runes[:len(runes)-1]))
+				update = m.wallpaperSetQueryLocked(string(runes[:len(runes)-1]))
 			}
 		case wl.KeyLeft:
-			needs, visible = m.wallpaperStepLocked(-1)
+			update = m.wallpaperStepLocked(-1)
 		case wl.KeyRight:
-			needs, visible = m.wallpaperStepLocked(1)
+			update = m.wallpaperStepLocked(1)
 		case wl.KeyPageUp:
-			needs, visible = m.wallpaperStepLocked(-wallpaperPageStep)
+			update = m.wallpaperStepLocked(-wallpaperPageStep)
 		case wl.KeyPageDown:
-			needs, visible = m.wallpaperStepLocked(wallpaperPageStep)
+			update = m.wallpaperStepLocked(wallpaperPageStep)
 		default:
 			if event.Rune >= 0x20 && event.Rune != 0x7f {
 				runes := []rune(query)
 				if len(runes) < wallpaperSearchLimit {
-					needs, visible = m.wallpaperSetQueryLocked(string(append(runes, event.Rune)))
+					update = m.wallpaperSetQueryLocked(string(append(runes, event.Rune)))
 				}
 			}
 		}
 		m.mu.Unlock()
-		if visible != nil && len(needs) > 0 {
-			visible(needs)
+		if update != nil {
+			update()
 		}
 		if closeCard {
 			m.Close()
