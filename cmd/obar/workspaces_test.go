@@ -1,8 +1,10 @@
 package main
 
 import (
+	"slices"
 	"testing"
 
+	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
@@ -124,81 +126,91 @@ func TestWorkspaceStepID(t *testing.T) {
 }
 
 func TestClassifyBarScroll(t *testing.T) {
-	wsBar := &fakePressBar{hits: map[clickTarget]bool{targetWorkspaces: true}}
-	volBar := &fakePressBar{hits: map[clickTarget]bool{targetVolume: true}}
-	bothBar := &fakePressBar{hits: map[clickTarget]bool{targetVolume: true, targetWorkspaces: true}}
-	emptyBar := &fakePressBar{}
-
-	// Vertical: volume wins on overlap, workspace steps with signed notches, others ignored.
-	if target, step, ok := classifyBarScroll(volBar, 10, 10, -2); !ok || target != scrollVolume || step != -2 {
-		t.Fatalf("vertical volume = (%v, %d, %v), want (scrollVolume, -2, true)", target, step, ok)
-	}
-	if target, step, ok := classifyBarScroll(bothBar, 10, 10, 3); !ok || target != scrollVolume || step != 3 {
-		t.Fatalf("vertical overlap = (%v, %d, %v), want (scrollVolume, 3, true)", target, step, ok)
-	}
-	if target, step, ok := classifyBarScroll(wsBar, 10, 10, 2); !ok || target != scrollWorkspaces || step != 2 {
-		t.Fatalf("vertical workspace = (%v, %d, %v), want (scrollWorkspaces, 2, true)", target, step, ok)
-	}
-	if _, _, ok := classifyBarScroll(emptyBar, 10, 10, 1); ok {
-		t.Fatal("vertical empty bar classified a target")
-	}
-	if _, _, ok := classifyBarScroll(wsBar, 10, 10, 0); ok {
-		t.Fatal("vertical zero notches classified a target")
-	}
-
-	// Horizontal: first delivery only, ±1 sign over workspaces, volume/overlap/empty ignored.
-	if target, step, ok := classifyBarHorizontalScroll(wsBar, 10, 10, 3, true); !ok || target != scrollWorkspaces || step != 1 {
-		t.Fatalf("horizontal +3 first = (%v, %d, %v), want (scrollWorkspaces, 1, true)", target, step, ok)
-	}
-	if target, step, ok := classifyBarHorizontalScroll(wsBar, 10, 10, -4, true); !ok || target != scrollWorkspaces || step != -1 {
-		t.Fatalf("horizontal -4 first = (%v, %d, %v), want (scrollWorkspaces, -1, true)", target, step, ok)
-	}
-	if _, _, ok := classifyBarHorizontalScroll(wsBar, 10, 10, 1, false); ok {
-		t.Fatal("horizontal non-first delivery was not ignored")
-	}
-	if _, _, ok := classifyBarHorizontalScroll(volBar, 10, 10, 1, true); ok {
-		t.Fatal("horizontal over volume was not ignored")
-	}
-	if _, _, ok := classifyBarHorizontalScroll(bothBar, 10, 10, 1, true); ok {
-		t.Fatal("horizontal over volume+workspace overlap was not ignored")
-	}
-	if _, _, ok := classifyBarHorizontalScroll(emptyBar, 10, 10, 1, true); ok {
-		t.Fatal("horizontal over empty background was not ignored")
-	}
-	if _, _, ok := classifyBarHorizontalScroll(wsBar, 10, 10, 0, true); ok {
-		t.Fatal("horizontal zero notches was not ignored")
+	ws := &fakePressBar{hits: map[clickTarget]bool{targetWorkspaces: true}}
+	vol := &fakePressBar{hits: map[clickTarget]bool{targetVolume: true}}
+	both := &fakePressBar{hits: map[clickTarget]bool{targetVolume: true, targetWorkspaces: true}}
+	empty := &fakePressBar{}
+	swipe := wl.ScrollEvent{Horizontal: true, First: true, Notches: 3}
+	for _, tt := range []struct {
+		name   string
+		bar    *fakePressBar
+		event  wl.ScrollEvent
+		target scrollTarget
+		step   int
+	}{
+		{"volume", vol, wl.ScrollEvent{Notches: -2}, scrollVolume, -2},
+		{"volume wins overlap", both, wl.ScrollEvent{Notches: 3, Secondary: true}, scrollVolume, 3},
+		{"workspace", ws, wl.ScrollEvent{Notches: 2}, scrollWorkspaces, 2},
+		{"empty", empty, wl.ScrollEvent{Notches: 1}, scrollNone, 0},
+		{"zero", ws, wl.ScrollEvent{}, scrollNone, 0},
+		{"swipe", ws, swipe, scrollWorkspaces, 1},
+		{"reverse", ws, wl.ScrollEvent{Horizontal: true, First: true, Notches: -4}, scrollWorkspaces, -1},
+		{"tail", ws, wl.ScrollEvent{Horizontal: true, Notches: 1}, scrollNone, 0},
+		{"swipe volume", vol, swipe, scrollNone, 0},
+		{"swipe overlap", both, swipe, scrollNone, 0},
+		{"swipe empty", empty, swipe, scrollNone, 0},
+		{"swipe zero", ws, wl.ScrollEvent{Horizontal: true, First: true}, scrollNone, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			target, step := classifyBarScroll(tt.bar, 10, 10, tt.event)
+			if target != tt.target || step != tt.step {
+				t.Fatalf("got (%v, %d), want (%v, %d)", target, step, tt.target, tt.step)
+			}
+		})
 	}
 }
 
-func TestDispatchBarScrollAction(t *testing.T) {
+func TestWorkspaceDiagonalScroll(t *testing.T) {
+	ws := &fakePressBar{hits: map[clickTarget]bool{targetWorkspaces: true}}
 	list := []niri.Workspace{{ID: 1}, {ID: 2, IsActive: true}, {ID: 3}}
-	var focused []uint64
-	var volumeSteps []int
-	cleared := 0
+	for _, tt := range []struct {
+		x      float64
+		xFirst bool
+		want   uint64
+	}{
+		{15, false, 3}, {-15, false, 3},
+		{15, true, 3}, {-15, true, 1},
+	} {
+		var gesture wl.ScrollGesture
+		var focused []uint64
+		for _, horizontal := range []bool{tt.xFirst, !tt.xFirst} {
+			delta := 15.0
+			if horizontal {
+				delta = tt.x
+			}
+			event := gesture.Add(horizontal, delta, 100)
+			target, step := classifyBarScroll(ws, 10, 10, event)
+			if target == scrollWorkspaces {
+				id, ok := workspaceStepID(list, step)
+				if !ok {
+					t.Fatalf("no workspace for step %d", step)
+				}
+				focused = append(focused, id)
+			}
+		}
+		if !slices.Equal(focused, []uint64{tt.want}) {
+			t.Fatalf("x=%v xFirst=%t focused %v, want [%d]", tt.x, tt.xFirst, focused, tt.want)
+		}
+	}
+}
 
-	// Stale bar and hidden output are ignored.
-	if dispatchBarScrollAction(false, true, list, scrollWorkspaces, 1, func(id uint64) { focused = append(focused, id) }, nil, nil) {
-		t.Fatal("stale bar dispatched workspace scroll")
+func TestDispatchBarScroll(t *testing.T) {
+	current := &bar.Bar{}
+	bars := map[*wl.Output]*bar.Bar{current.Output(): current}
+	var steps []int
+	dispatch := func(b *bar.Bar, target scrollTarget) {
+		dispatchBarScroll(bars, barScroll{bar: b, target: target, notches: -2},
+			func(id uint64) { t.Fatalf("focused workspace %d without an active workspace", id) },
+			func(step int) { steps = append(steps, step) })
 	}
-	if dispatchBarScrollAction(true, false, list, scrollVolume, 1, nil, func() { cleared++ }, func(s int) { volumeSteps = append(volumeSteps, s) }) {
-		t.Fatal("hidden bar dispatched volume scroll")
-	}
-	// Missing active workspace does nothing.
-	if dispatchBarScrollAction(true, true, []niri.Workspace{{ID: 1}, {ID: 2}}, scrollWorkspaces, 1, func(id uint64) { focused = append(focused, id) }, nil, nil) {
-		t.Fatal("missing active workspace dispatched focus")
-	}
-	// Active bar focuses next workspace and clears volume interaction on volume step.
-	if !dispatchBarScrollAction(true, true, list, scrollWorkspaces, 1, func(id uint64) { focused = append(focused, id) }, nil, nil) {
-		t.Fatal("active bar failed to dispatch workspace step")
-	}
-	if !dispatchBarScrollAction(true, true, list, scrollVolume, -2, nil, func() { cleared++ }, func(s int) { volumeSteps = append(volumeSteps, s) }) {
-		t.Fatal("active bar failed to dispatch volume step")
-	}
-	if len(focused) != 1 || focused[0] != 3 {
-		t.Fatalf("focused = %v, want [3]", focused)
-	}
-	if cleared != 1 || len(volumeSteps) != 1 || volumeSteps[0] != 2 {
-		t.Fatalf("volume dispatch cleared=%d steps=%v, want cleared=1 steps=[2]", cleared, volumeSteps)
+	dispatch(&bar.Bar{}, scrollVolume)
+	current.SetVisible(false)
+	dispatch(current, scrollVolume)
+	current.SetVisible(true)
+	dispatch(current, scrollWorkspaces)
+	dispatch(current, scrollVolume)
+	if !slices.Equal(steps, []int{2}) {
+		t.Fatalf("volume steps = %v, want [2]", steps)
 	}
 }
 
@@ -208,14 +220,14 @@ func BenchmarkClassifyBarScroll(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			_, _, _ = classifyBarScroll(wsBar, 10, 10, 1)
+			_, _ = classifyBarScroll(wsBar, 10, 10, wl.ScrollEvent{Notches: 1})
 		}
 	})
 	b.Run("horizontal", func(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			_, _, _ = classifyBarHorizontalScroll(wsBar, 10, 10, 1, true)
+			_, _ = classifyBarScroll(wsBar, 10, 10, wl.ScrollEvent{Notches: 1, Horizontal: true, First: true})
 		}
 	})
 }

@@ -93,3 +93,20 @@ func TestScrollAccumulatorTenPlusFiveAndNegativeFractions(t *testing.T) {
 		t.Fatalf("reset first -45 = (%d, %v), want (-3, true)", got, first)
 	}
 }
+
+func TestScrollGesturePrimaryAxis(t *testing.T) {
+	var g ScrollGesture
+	g.Add(true, 10, 100)
+	if got := g.Add(false, 15, 110); got.Secondary || got.Notches != 1 {
+		t.Fatalf("first completed notch = %+v, want primary Y", got)
+	}
+	if got := g.Add(true, 5, 120); !got.Secondary || !got.First || got.Notches != 1 {
+		t.Fatalf("later crossing = %+v, want first secondary X", got)
+	}
+	if got := g.Add(true, -15, 150); !got.Secondary || got.First || got.Notches != -1 {
+		t.Fatalf("reversed tail = %+v, want secondary X", got)
+	}
+	if got := g.Add(true, 15, 330); got.Secondary || !got.First || got.Notches != 1 {
+		t.Fatalf("after idle = %+v, want new primary X", got)
+	}
+}

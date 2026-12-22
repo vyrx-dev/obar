@@ -1835,8 +1835,8 @@ func (m *Menu) createLocked(x, height int32) error {
 			Release: m.handleLevelRelease,
 			Cancel:  m.handleLevelCancel,
 		})
-		m.pointer.OnScroll(popup.Surface(), m.handleScroll)
-		m.pointer.OnHorizontalScroll(popup.Surface(), m.handleHorizontalScroll)
+		m.pointer.OnScroll(popup.Surface(), m.handleAxisScroll)
+		m.pointer.OnHorizontalScroll(popup.Surface(), m.handleAxisScroll)
 		m.pointer.OnHover(popup.Surface(), m.handleHover)
 	}
 	if m.keyboard != nil {
@@ -6202,21 +6202,18 @@ func (m *Menu) splitPercentAtLocked(index int32, side int, x int32) int {
 	return levelFromX(x, card.x+trackX, trackW)
 }
 
-func (m *Menu) handleScroll(x, y int32, notches int) {
-	m.handleAxisScroll(x, y, notches, false)
-}
-
-func (m *Menu) handleHorizontalScroll(x, y int32, notches int, _ bool) {
-	m.handleAxisScroll(x, y, notches, true)
-}
-
-func (m *Menu) handleAxisScroll(x, y int32, notches int, horizontal bool) {
+func (m *Menu) handleAxisScroll(x, y int32, event wl.ScrollEvent) {
+	notches := event.Notches
 	m.mu.Lock()
 	if !m.open || m.destroyed || notches == 0 || m.calendar != nil {
 		m.mu.Unlock()
 		return
 	}
 	if m.wallpaper != nil {
+		if event.Secondary {
+			m.mu.Unlock()
+			return
+		}
 		needs, visible := m.wallpaperStepLocked(notches)
 		m.mu.Unlock()
 		if visible != nil && len(needs) > 0 {
@@ -6224,7 +6221,7 @@ func (m *Menu) handleAxisScroll(x, y int32, notches int, horizontal bool) {
 		}
 		return
 	}
-	if horizontal {
+	if event.Horizontal {
 		m.mu.Unlock()
 		return
 	}

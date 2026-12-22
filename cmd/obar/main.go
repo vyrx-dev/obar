@@ -5032,20 +5032,18 @@ func main() {
 					pointerEvents <- pointerEvent{kind: pointerCancel, bar: b, pressID: pressID}
 				},
 			})
-			// The wheel steps volume over the volume module and moves through
-			// the workspace cells; horizontal swipes step one workspace per
-			// gesture over workspace cells only. Every other region keeps the
-			// compositor's own scroll behaviour.
-			pointer.OnScroll(surface, func(x, y int32, notches int) {
-				if target, step, ok := classifyBarScroll(b, x, y, notches); ok {
-					enqueueBarScroll(barScrolls, b, target, step)
+			onScroll := func(x, y int32, event wl.ScrollEvent) {
+				target, step := classifyBarScroll(b, x, y, event)
+				if target == scrollNone {
+					return
 				}
-			})
-			pointer.OnHorizontalScroll(surface, func(x, y int32, notches int, first bool) {
-				if target, step, ok := classifyBarHorizontalScroll(b, x, y, notches, first); ok {
-					enqueueBarScroll(barScrolls, b, target, step)
+				select {
+				case barScrolls <- barScroll{bar: b, target: target, notches: step}:
+				default:
 				}
-			})
+			}
+			pointer.OnScroll(surface, onScroll)
+			pointer.OnHorizontalScroll(surface, onScroll)
 			// Drawer mode expands only while the pointer is inside the group.
 			// Every motion is a cheap box check; the atomic and the repaint only
 			// change when the answer flips.
@@ -6712,12 +6710,12 @@ func main() {
 				bars,
 				scroll,
 				func(id uint64) { go func() { _ = niri.FocusWorkspace(id) }() },
-				func() {
+				func(steps int) {
 					if volumeMenu != nil {
 						volumeMenu.ClearInteraction()
 					}
+					audioClient.StepVolume(steps)
 				},
-				audioClient.StepVolume,
 			)
 		case action := <-batteryThresholdActions:
 			handleBatteryAction(action)

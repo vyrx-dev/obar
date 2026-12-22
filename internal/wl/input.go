@@ -53,20 +53,8 @@ type PointerHandlers struct {
 // button, and once with inside=false when the pointer leaves it.
 type HoverHandler func(x, y int32, inside bool)
 
-// AxisHandler is called when a vertical scroll gesture completes whole wheel
-// notches on a registered surface. notches is positive for a scroll toward the
-// end of the axis (down) and negative for a scroll toward the start (up).
-type AxisHandler func(x, y int32, notches int)
-
-// HorizontalAxisHandler is called when a horizontal scroll gesture completes
-// whole wheel notches on a registered surface. notches keeps the compositor's
-// signed direction; first is true only for the first nonzero delivery of the
-// current gesture.
-type HorizontalAxisHandler func(x, y int32, notches int, first bool)
-
-// horizontalScrollIdleResetMs re-arms a new horizontal gesture after 180 ms of
-// X inactivity for wheel or unmarked streams that send no axis_stop.
-const horizontalScrollIdleResetMs uint32 = 180
+// AxisHandler receives each completed axis independently.
+type AxisHandler func(x, y int32, event ScrollEvent)
 
 // PointerRouter routes wl_pointer presses, drags and scrolls to per-surface
 // handlers.
@@ -80,7 +68,7 @@ type PointerRouter struct {
 	lastY      int32
 	handlers   map[*client.Surface]PointerHandlers
 	scrollers  map[*client.Surface]AxisHandler
-	xScrollers map[*client.Surface]HorizontalAxisHandler
+	xScrollers map[*client.Surface]AxisHandler
 	hoverers   map[*client.Surface]HoverHandler
 
 	// dragSurface is the surface that received the left press. The implicit
@@ -91,26 +79,8 @@ type PointerRouter struct {
 	leftDown    bool
 	pressID     uint64
 
-	// Scroll state for the focused surface. A gesture can span many axis
-	// events; only whole notches are reported, and the leftover travel is
-	// dropped when the gesture ends or the pointer moves to another surface.
-	scroll           scrollAccumulator
-	scrollX          scrollAccumulator
-	scrollTarget     *client.Surface
-	scrollSource     uint32
-	scrollXLastTime  uint32
-	scrollXTimeKnown bool
-}
-
-func (r *PointerRouter) resetHorizontalScrollLocked() {
-	r.scrollX.reset()
-	r.scrollXLastTime = 0
-	r.scrollXTimeKnown = false
-}
-
-func (r *PointerRouter) resetScrollLocked() {
-	r.scroll.reset()
-	r.resetHorizontalScrollLocked()
+	// Only the focused surface owns a gesture.
+	gesture ScrollGesture
 }
 
 // enter records the focused surface and delivers the enter coordinates to the
@@ -130,8 +100,7 @@ func (r *PointerRouter) enter(surface *client.Surface, x, y int32) {
 	pressID := r.pressID
 	if prev != nil && prev != surface {
 		prevHover = r.hoverers[prev]
-		r.resetScrollLocked()
-		r.scrollTarget = nil
+		r.gesture = ScrollGesture{}
 		if r.leftDown && r.dragSurface == prev {
 			cancel = r.handlers[prev].Cancel
 			r.dragSurface = nil
@@ -156,11 +125,10 @@ func (r *PointerRouter) enter(surface *client.Surface, x, y int32) {
 func (r *PointerRouter) leave(surface *client.Surface) {
 	r.mu.Lock()
 	if r.focused == surface {
+		r.gesture = ScrollGesture{}
 		r.focused = nil
 	}
 	hover := r.hoverers[surface]
-	r.resetScrollLocked()
-	r.scrollTarget = nil
 	var cancel CancelHandler
 	pressID := r.pressID
 	if r.leftDown && r.dragSurface == surface {
@@ -192,7 +160,7 @@ func NewPointer(c *Client) (*PointerRouter, error) {
 		pointer:    pointer,
 		handlers:   make(map[*client.Surface]PointerHandlers),
 		scrollers:  make(map[*client.Surface]AxisHandler),
-		xScrollers: make(map[*client.Surface]HorizontalAxisHandler),
+		xScrollers: make(map[*client.Surface]AxisHandler),
 		hoverers:   make(map[*client.Surface]HoverHandler),
 	}
 	pointer.SetEnterHandler(func(e client.PointerEnterEvent) {
@@ -256,6 +224,8 @@ func NewPointer(c *Client) (*PointerRouter, error) {
 			handler(x, y, e.Button, pressID)
 		}
 	})
+	// axis_discrete describes the same motion as its paired axis event.
+	// Use only the continuous distance to preserve compositor wheel scaling.
 	pointer.SetAxisHandler(func(e client.PointerAxisEvent) {
 		r.handleAxisEvent(e.Axis, e.Value, e.Time)
 	})
@@ -274,96 +244,50 @@ func NewPointer(c *Client) (*PointerRouter, error) {
 
 func (r *PointerRouter) handleAxisSource(source uint32) {
 	r.mu.Lock()
-	if source != r.scrollSource {
-		r.resetScrollLocked()
-		r.scrollTarget = nil
-		r.scrollSource = source
+	if r.focused != nil {
+		r.gesture.setSource(source)
 	}
 	r.mu.Unlock()
 }
 
 func (r *PointerRouter) handleAxisStop(axis uint32) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	switch axis {
 	case uint32(client.PointerAxisVerticalScroll):
-		r.mu.Lock()
-		r.scroll.reset()
-		r.mu.Unlock()
+		r.gesture.stop(false)
 	case uint32(client.PointerAxisHorizontalScroll):
-		r.mu.Lock()
-		r.resetHorizontalScrollLocked()
-		r.mu.Unlock()
+		r.gesture.stop(true)
 	}
 }
 
-// handleAxisEvent routes one wheel axis value to the focused surface. Vertical
-// and horizontal scroll remain independent gestures on the same surface.
 func (r *PointerRouter) handleAxisEvent(axis uint32, value float64, eventTime uint32) {
-	if value == 0 {
-		return
-	}
-	horizontal := false
-	var acc *scrollAccumulator
-	switch axis {
-	case uint32(client.PointerAxisVerticalScroll):
-		acc = &r.scroll
-	case uint32(client.PointerAxisHorizontalScroll):
-		acc = &r.scrollX
-		horizontal = true
-	default:
+	horizontal := axis == uint32(client.PointerAxisHorizontalScroll)
+	if value == 0 || (!horizontal && axis != uint32(client.PointerAxisVerticalScroll)) {
 		return
 	}
 	r.mu.Lock()
-	focused := r.focused
-	x, y := r.lastX, r.lastY
-	var handler AxisHandler
-	var xHandler HorizontalAxisHandler
-	if focused != nil {
-		if horizontal {
-			xHandler = r.xScrollers[focused]
-		} else {
-			handler = r.scrollers[focused]
-		}
+	handlers := r.scrollers
+	if horizontal {
+		handlers = r.xScrollers
 	}
-	if handler == nil && xHandler == nil {
-		if horizontal {
-			r.resetHorizontalScrollLocked()
-		} else {
-			acc.reset()
-		}
+	handler := handlers[r.focused]
+	if handler == nil {
+		r.gesture.axis(horizontal).reset()
 		r.mu.Unlock()
 		return
 	}
-	if r.scrollTarget != focused {
-		r.resetScrollLocked()
-		r.scrollTarget = focused
-	}
-	if horizontal && r.scrollSource != uint32(client.PointerAxisSourceFinger) {
-		if r.scrollXTimeKnown && uint32(eventTime-r.scrollXLastTime) >= horizontalScrollIdleResetMs {
-			r.scrollX.reset()
-		}
-		r.scrollXLastTime = eventTime
-		r.scrollXTimeKnown = true
-	}
-	var notches int
-	var first bool
-	if horizontal {
-		notches, first = acc.addFirst(value)
-	} else {
-		notches = acc.add(value)
-	}
+	x, y := r.lastX, r.lastY
+	event := r.gesture.Add(horizontal, value, eventTime)
 	r.mu.Unlock()
-	if notches != 0 {
-		if horizontal {
-			xHandler(x, y, notches, first)
-		} else {
-			handler(x, y, notches)
-		}
+	if event.Notches != 0 {
+		handler(x, y, event)
 	}
 }
 
 // OnHorizontalScroll registers the horizontal wheel handler for a surface. A
 // nil handler removes it. Existing vertical wheel routing is untouched.
-func (r *PointerRouter) OnHorizontalScroll(surface *client.Surface, handler HorizontalAxisHandler) {
+func (r *PointerRouter) OnHorizontalScroll(surface *client.Surface, handler AxisHandler) {
 	if r == nil {
 		return
 	}
@@ -433,9 +357,8 @@ func (r *PointerRouter) Forget(surface *client.Surface) {
 	delete(r.scrollers, surface)
 	delete(r.xScrollers, surface)
 	delete(r.hoverers, surface)
-	r.resetScrollLocked()
-	r.scrollTarget = nil
 	if r.focused == surface {
+		r.gesture = ScrollGesture{}
 		r.focused = nil
 	}
 	if r.dragSurface == surface {

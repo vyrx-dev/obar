@@ -71,7 +71,7 @@ selects the output.
 | Filename | 4 px under each preview, 22 px line: centre 11/600 `#d0d0d0`, sides 10/400 `#8a8a8a`, middle-elided |
 | Selected card | 2 px `#d0d0d0` border with a 1 px `#121212` inner gap; the reference `#60a5fa` blue is not copied |
 | Search | borderless 34 px row 8 px above the carousel; 14 px magnifier at x≈26, centred placeholder `search wallpapers...` at 11/400 `#8a8a8a`, left-aligned query after the glyph; whole picker auto-focuses, filename filter is case-insensitive, Backspace edits, Escape clears first |
-| Paging | wheel 3 cards, PageUp/PageDown 3, ←/→ 1, all with wrap; held repeats continue one snap from the live offset |
+| Paging | wheel 1 card per notch, PageUp/PageDown 3 cards, ←/→ 1, all with wrap; held repeats continue one snap from the live offset |
 | Start | a uniformly random file per open (`math/rand/v2`, injected in tests) |
 | Scrollbar | none |
 | Apply row | every output connector obar knows; the card closes on success |

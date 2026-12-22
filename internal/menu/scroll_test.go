@@ -4,7 +4,17 @@ import (
 	"testing"
 
 	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/wl"
 )
+
+// Single-axis inputs for menu tests that do not need a gesture sequence.
+func (m *Menu) handleScroll(x, y int32, notches int) {
+	m.handleAxisScroll(x, y, wl.ScrollEvent{Notches: notches})
+}
+
+func (m *Menu) handleHorizontalScroll(x, y int32, notches int, first bool) {
+	m.handleAxisScroll(x, y, wl.ScrollEvent{Notches: notches, Horizontal: true, First: first})
+}
 
 // shortBatteryItems is the battery card: three 34 px power-profile rows and no
 // header. The card fits them, so it must never show a scrollbar.
@@ -130,7 +140,7 @@ func TestMenuAxisScrollRoutingTable(t *testing.T) {
 			t.Fatalf("horizontal scroll moved layout editor: scroll=%d", m.layout.scroll)
 		}
 		// Vertical down advances when layout overflows.
-		m.handleScroll(10, 10, 1)
+		m.handleAxisScroll(10, 10, wl.ScrollEvent{Notches: 1, Secondary: true})
 		if m.layout.scroll != 1 || m.drawState.Load() == before {
 			t.Fatalf("vertical down in layout editor = %d, want 1", m.layout.scroll)
 		}
@@ -155,7 +165,7 @@ func TestMenuAxisScrollRoutingTable(t *testing.T) {
 			t.Fatalf("horizontal scroll changed commit slider: %d calls", calls)
 		}
 		// Vertical up (-1) raises level by Step.
-		m.handleScroll(10, theme.MenuBorderWidth+8, -1)
+		m.handleAxisScroll(10, theme.MenuBorderWidth+8, wl.ScrollEvent{Notches: -1, Secondary: true})
 		if calls != 1 || gotID != "limit" || gotLevel != 85 {
 			t.Fatalf("vertical slider step = (%q, %d, calls=%d), want (limit, 85, 1)", gotID, gotLevel, calls)
 		}
@@ -183,7 +193,7 @@ func TestMenuAxisScrollRoutingTable(t *testing.T) {
 		}
 		// Ordinary slider: Y calls onLevelStep, X ignored.
 		m.handleHorizontalScroll(20, theme.MenuBorderWidth+8, 1, true)
-		m.handleScroll(20, theme.MenuBorderWidth+8, -2)
+		m.handleAxisScroll(20, theme.MenuBorderWidth+8, wl.ScrollEvent{Notches: -2, Secondary: true})
 		if len(steps) != 1 || steps[0] != (stepCall{"stream:1", -2}) {
 			t.Fatalf("ordinary slider steps = %+v, want [{stream:1 -2}]", steps)
 		}
@@ -192,7 +202,7 @@ func TestMenuAxisScrollRoutingTable(t *testing.T) {
 		levelY := splitTop + splitLevelY()
 		leftX := splitColumnX(m.cardWidth, 0) + 4
 		m.handleHorizontalScroll(leftX, levelY, 1, true)
-		m.handleScroll(leftX, levelY, 1)
+		m.handleAxisScroll(leftX, levelY, wl.ScrollEvent{Notches: 1, Secondary: true})
 		if len(steps) != 2 || steps[1] != (stepCall{"level:output", 1}) {
 			t.Fatalf("split mute zone steps = %+v, want second {level:output 1}", steps)
 		}
@@ -236,7 +246,7 @@ func TestMenuAxisScrollRoutingTable(t *testing.T) {
 			t.Fatalf("horizontal scroll moved list: scroll=%d", m.scroll)
 		}
 		// Vertical scroll moves list down and publishes.
-		m.handleScroll(10, 10, 2)
+		m.handleAxisScroll(10, 10, wl.ScrollEvent{Notches: 2, Secondary: true})
 		if m.scroll != 2 || m.drawState.Load() == before {
 			t.Fatalf("list vertical scroll = %d, want 2", m.scroll)
 		}

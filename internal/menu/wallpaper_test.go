@@ -321,6 +321,30 @@ func TestWallpaperKeysAndWheelPageTheCarousel(t *testing.T) {
 	}
 }
 
+func TestWallpaperDiagonalScroll(t *testing.T) {
+	for _, tt := range []struct {
+		x      float64
+		xFirst bool
+		want   int
+	}{
+		{15, false, 1}, {-15, false, 1},
+		{15, true, 1}, {-15, true, 8},
+	} {
+		m := newWallpaperTestMenu(t, wallpaperTestCards(9), "", false).menu
+		var gesture wl.ScrollGesture
+		for _, horizontal := range []bool{tt.xFirst, !tt.xFirst} {
+			delta := 15.0
+			if horizontal {
+				delta = tt.x
+			}
+			m.handleAxisScroll(0, 0, gesture.Add(horizontal, delta, 100))
+		}
+		if m.wallpaper.index != tt.want {
+			t.Fatalf("x=%v xFirst=%t index = %d, want %d", tt.x, tt.xFirst, m.wallpaper.index, tt.want)
+		}
+	}
+}
+
 func TestWallpaperTouchpadAndWheelScrolling(t *testing.T) {
 	// 0 and 1 matches stay stationary without firing thumbnail fetches.
 	for _, count := range []int{0, 1} {
@@ -371,10 +395,12 @@ func TestWallpaperTouchpadAndWheelScrolling(t *testing.T) {
 	for _, count := range []int{2, 6, 9} {
 		state := newWallpaperTestMenu(t, wallpaperTestCards(count), "", false)
 		m := state.menu
+		m.wallpaperRequestLocked() // The initial five slots have already been requested.
 		callbacks := 0
 		m.wallpaper.onVisible = func(needs []WallpaperNeed) {
-			if len(needs) > 0 {
-				callbacks++
+			callbacks++
+			if len(needs) == 0 {
+				t.Fatal("empty thumbnail request")
 			}
 		}
 		m.handleHorizontalScroll(0, 0, 2, false)
@@ -382,13 +408,20 @@ func TestWallpaperTouchpadAndWheelScrolling(t *testing.T) {
 		if m.wallpaper.index != want {
 			t.Fatalf("count=%d +2 horizontal = %d, want %d", count, m.wallpaper.index, want)
 		}
-		if callbacks > 1 {
-			t.Fatalf("count=%d fired %d visible callbacks for one step, want <= 1", count, callbacks)
+		wantCallbacks := 1
+		if count == 2 { // The step wraps back to the same card.
+			wantCallbacks = 0
+		}
+		if callbacks != wantCallbacks {
+			t.Fatalf("count=%d visible callbacks = %d, want %d", count, callbacks, wantCallbacks)
 		}
 		m.handleScroll(0, 0, -1)
 		wantBack := (want - 1 + count) % count
 		if m.wallpaper.index != wantBack {
 			t.Fatalf("count=%d -1 vertical = %d, want %d", count, m.wallpaper.index, wantBack)
+		}
+		if callbacks != wantCallbacks {
+			t.Fatalf("count=%d requested already visible thumbnails on reversal", count)
 		}
 	}
 
