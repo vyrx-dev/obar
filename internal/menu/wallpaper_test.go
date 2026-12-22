@@ -308,8 +308,103 @@ func TestWallpaperKeysAndWheelPageTheCarousel(t *testing.T) {
 		t.Fatalf("page up index = %d, want 0", m.wallpaper.index)
 	}
 	m.handleScroll(0, 0, 1)
-	if m.wallpaper.index != 3 {
-		t.Fatalf("wheel index = %d, want 3", m.wallpaper.index)
+	if m.wallpaper.index != 1 {
+		t.Fatalf("vertical wheel index = %d, want 1", m.wallpaper.index)
+	}
+	m.handleHorizontalScroll(0, 0, 1, true)
+	if m.wallpaper.index != 2 {
+		t.Fatalf("horizontal swipe index = %d, want 2", m.wallpaper.index)
+	}
+	m.handleHorizontalScroll(0, 0, -2, false)
+	if m.wallpaper.index != 0 {
+		t.Fatalf("horizontal multi-notch reverse index = %d, want 0", m.wallpaper.index)
+	}
+}
+
+func TestWallpaperTouchpadAndWheelScrolling(t *testing.T) {
+	// 0 and 1 matches stay stationary without firing thumbnail fetches.
+	for _, count := range []int{0, 1} {
+		state := newWallpaperTestMenu(t, wallpaperTestCards(count), "", false)
+		m := state.menu
+		calls := 0
+		m.wallpaper.onVisible = func([]WallpaperNeed) { calls++ }
+		m.handleScroll(0, 0, 1)
+		m.handleHorizontalScroll(0, 0, 1, true)
+		if m.wallpaper.index != 0 || calls != 0 {
+			t.Fatalf("count=%d scrolled: index=%d calls=%d", count, m.wallpaper.index, calls)
+		}
+	}
+
+	// Three entries must cycle cleanly through all three on single-notch steps
+	// (previously notches*3 wrapped back to the same index).
+	for _, axis := range []string{"vertical", "horizontal"} {
+		t.Run("three_entries_"+axis, func(t *testing.T) {
+			state := newWallpaperTestMenu(t, wallpaperTestCards(3), "", false)
+			m := state.menu
+			var visits []int
+			step := func(notches int, first bool) {
+				if axis == "vertical" {
+					m.handleScroll(0, 0, notches)
+				} else {
+					m.handleHorizontalScroll(0, 0, notches, first)
+				}
+				visits = append(visits, m.wallpaper.index)
+			}
+			step(1, true)
+			step(1, false)
+			step(1, false)
+			want := []int{1, 2, 0}
+			for i := range want {
+				if visits[i] != want[i] {
+					t.Fatalf("%s 3-entry visits = %v, want %v", axis, visits, want)
+				}
+			}
+			// Reverse wrap.
+			step(-1, true)
+			if m.wallpaper.index != 2 {
+				t.Fatalf("%s reverse wrap index = %d, want 2", axis, m.wallpaper.index)
+			}
+		})
+	}
+
+	// 2, 6, and 9 matches: multi-notch stepping, wraparound, and single callback per step.
+	for _, count := range []int{2, 6, 9} {
+		state := newWallpaperTestMenu(t, wallpaperTestCards(count), "", false)
+		m := state.menu
+		callbacks := 0
+		m.wallpaper.onVisible = func(needs []WallpaperNeed) {
+			if len(needs) > 0 {
+				callbacks++
+			}
+		}
+		m.handleHorizontalScroll(0, 0, 2, false)
+		want := 2 % count
+		if m.wallpaper.index != want {
+			t.Fatalf("count=%d +2 horizontal = %d, want %d", count, m.wallpaper.index, want)
+		}
+		if callbacks > 1 {
+			t.Fatalf("count=%d fired %d visible callbacks for one step, want <= 1", count, callbacks)
+		}
+		m.handleScroll(0, 0, -1)
+		wantBack := (want - 1 + count) % count
+		if m.wallpaper.index != wantBack {
+			t.Fatalf("count=%d -1 vertical = %d, want %d", count, m.wallpaper.index, wantBack)
+		}
+	}
+
+	// Closed or destroyed wallpaper menus ignore scroll without panicking.
+	state := newWallpaperTestMenu(t, wallpaperTestCards(5), "", false)
+	m := state.menu
+	m.open = false
+	m.handleHorizontalScroll(0, 0, 1, true)
+	if m.wallpaper.index != 0 {
+		t.Fatalf("closed menu scrolled to %d", m.wallpaper.index)
+	}
+	m.open = true
+	m.destroyed = true
+	m.handleScroll(0, 0, 1)
+	if m.wallpaper.index != 0 {
+		t.Fatalf("destroyed menu scrolled to %d", m.wallpaper.index)
 	}
 }
 

@@ -1,9 +1,30 @@
 package main
 
 import (
+	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
+
+type scrollTarget int
+
+const (
+	scrollNone scrollTarget = iota
+	scrollVolume
+	scrollWorkspaces
+)
+
+type barScroll struct {
+	bar     *bar.Bar
+	target  scrollTarget
+	notches int
+}
+
+// scrollBar is the hit-test subset needed to classify bar scroll events.
+type scrollBar interface {
+	VolumeContains(x, y int32) bool
+	WorkspaceAt(x, y int32) (niri.Workspace, bool)
+}
 
 // pressBar is the hit-test set a press is classified against. *bar.Bar is the
 // production implementation; the interface keeps the priority order testable
@@ -65,9 +86,113 @@ func pressTargetFor(b pressBar, x, y int32) clickTarget {
 	return targetElsewhere
 }
 
-func workspacePressAt(b pressBar, x, y int32) bool {
+func workspacePressAt(b interface {
+	WorkspaceAt(x, y int32) (niri.Workspace, bool)
+}, x, y int32) bool {
 	_, ok := b.WorkspaceAt(x, y)
 	return ok
+}
+
+// classifyBarScroll maps a vertical bar scroll event to a volume or workspace
+// action. Volume wins on overlap so scrolling over volume never switches workspaces.
+func classifyBarScroll(b scrollBar, x, y int32, notches int) (scrollTarget, int, bool) {
+	if b == nil || notches == 0 {
+		return scrollNone, 0, false
+	}
+	if b.VolumeContains(x, y) {
+		return scrollVolume, notches, true
+	}
+	if workspacePressAt(b, x, y) {
+		return scrollWorkspaces, notches, true
+	}
+	return scrollNone, 0, false
+}
+
+// classifyBarHorizontalScroll maps the first delivery of a horizontal bar
+// scroll gesture over a workspace cell to a single ±1 workspace step. Volume
+// overlaps and non-workspace areas are ignored so horizontal gestures never
+// cause incidental audio changes.
+func classifyBarHorizontalScroll(b scrollBar, x, y int32, notches int, first bool) (scrollTarget, int, bool) {
+	if b == nil || !first || notches == 0 {
+		return scrollNone, 0, false
+	}
+	if b.VolumeContains(x, y) {
+		return scrollNone, 0, false
+	}
+	if !workspacePressAt(b, x, y) {
+		return scrollNone, 0, false
+	}
+	step := 1
+	if notches < 0 {
+		step = -1
+	}
+	return scrollWorkspaces, step, true
+}
+
+func enqueueBarScroll(ch chan<- barScroll, b *bar.Bar, target scrollTarget, notches int) bool {
+	select {
+	case ch <- barScroll{bar: b, target: target, notches: notches}:
+		return true
+	default:
+		return false
+	}
+}
+
+func dispatchBarScroll(
+	bars map[*wl.Output]*bar.Bar,
+	scroll barScroll,
+	focusWorkspace func(uint64),
+	clearVolumeMenu func(),
+	stepVolume func(int),
+) bool {
+	if scroll.bar == nil {
+		return false
+	}
+	return dispatchBarScrollAction(
+		bars[scroll.bar.Output()] == scroll.bar,
+		scroll.bar.Visible(),
+		scroll.bar.Workspaces(),
+		scroll.target,
+		scroll.notches,
+		focusWorkspace,
+		clearVolumeMenu,
+		stepVolume,
+	)
+}
+
+func dispatchBarScrollAction(
+	current bool,
+	visible bool,
+	workspaces []niri.Workspace,
+	target scrollTarget,
+	notches int,
+	focusWorkspace func(uint64),
+	clearVolumeMenu func(),
+	stepVolume func(int),
+) bool {
+	if !current || !visible {
+		return false
+	}
+	switch target {
+	case scrollWorkspaces:
+		if id, ok := workspaceStepID(workspaces, notches); ok {
+			if focusWorkspace != nil {
+				focusWorkspace(id)
+			}
+			return true
+		}
+	case scrollVolume:
+		if clearVolumeMenu != nil {
+			clearVolumeMenu()
+		}
+		if stepVolume != nil {
+			// Axis notches are positive towards the end of the bar (down);
+			// scrolling up turns the volume up.
+			stepVolume(-notches)
+		}
+		return true
+	}
+	return false
 }
 
 // workspaceStepID picks the target workspace ID for a scroll wheel step

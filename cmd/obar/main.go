@@ -1395,16 +1395,6 @@ func main() {
 		button  uint32
 		target  clickTarget
 	}
-	type scrollTarget int
-	const (
-		scrollVolume scrollTarget = iota
-		scrollWorkspaces
-	)
-	type barScroll struct {
-		bar     *bar.Bar
-		target  scrollTarget
-		notches int
-	}
 	type profilesResult struct {
 		generation uint64
 		profiles   []string
@@ -5043,21 +5033,17 @@ func main() {
 				},
 			})
 			// The wheel steps volume over the volume module and moves through
-			// the workspace cells. Every other region keeps the compositor's
-			// own scroll behaviour.
+			// the workspace cells; horizontal swipes step one workspace per
+			// gesture over workspace cells only. Every other region keeps the
+			// compositor's own scroll behaviour.
 			pointer.OnScroll(surface, func(x, y int32, notches int) {
-				var target scrollTarget
-				switch {
-				case b.VolumeContains(x, y):
-					target = scrollVolume
-				case workspacePressAt(b, x, y):
-					target = scrollWorkspaces
-				default:
-					return
+				if target, step, ok := classifyBarScroll(b, x, y, notches); ok {
+					enqueueBarScroll(barScrolls, b, target, step)
 				}
-				select {
-				case barScrolls <- barScroll{bar: b, target: target, notches: notches}:
-				default:
+			})
+			pointer.OnHorizontalScroll(surface, func(x, y int32, notches int, first bool) {
+				if target, step, ok := classifyBarHorizontalScroll(b, x, y, notches, first); ok {
+					enqueueBarScroll(barScrolls, b, target, step)
 				}
 			})
 			// Drawer mode expands only while the pointer is inside the group.
@@ -6722,22 +6708,17 @@ func main() {
 				drag.Cancel()
 			}
 		case scroll := <-barScrolls:
-			if bars[scroll.bar.Output()] != scroll.bar || !scroll.bar.Visible() {
-				continue
-			}
-			switch scroll.target {
-			case scrollWorkspaces:
-				if id, ok := workspaceStepID(scroll.bar.Workspaces(), scroll.notches); ok {
-					go func() { _ = niri.FocusWorkspace(id) }()
-				}
-			case scrollVolume:
-				if volumeMenu != nil {
-					volumeMenu.ClearInteraction()
-				}
-				// Axis notches are positive towards the end of the bar (down);
-				// scrolling up turns the volume up.
-				audioClient.StepVolume(-scroll.notches)
-			}
+			dispatchBarScroll(
+				bars,
+				scroll,
+				func(id uint64) { go func() { _ = niri.FocusWorkspace(id) }() },
+				func() {
+					if volumeMenu != nil {
+						volumeMenu.ClearInteraction()
+					}
+				},
+				audioClient.StepVolume,
+			)
 		case action := <-batteryThresholdActions:
 			handleBatteryAction(action)
 		case action := <-batteryActions:

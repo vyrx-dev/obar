@@ -335,3 +335,118 @@ func TestKeyboardOnDemandCapabilityAndModifierGroupSignature(t *testing.T) {
 		t.Fatalf("nil XKB state resolved key: %q %v %v %v", r, ctrl, alt, logo)
 	}
 }
+
+func TestPointerRouterFingerBoundariesAndDiagonalCrossing(t *testing.T) {
+	surface := &client.Surface{}
+	r := newTestPointerRouter(surface)
+	type hEvent struct {
+		notches int
+		first   bool
+	}
+	var vertical []int
+	var horizontal []hEvent
+	r.OnScroll(surface, func(_, _ int32, notches int) {
+		vertical = append(vertical, notches)
+	})
+	r.OnHorizontalScroll(surface, func(_, _ int32, notches int, first bool) {
+		horizontal = append(horizontal, hEvent{notches, first})
+	})
+
+	// Finger 5+5+5 delivers one notch on both X and Y.
+	r.handleAxisSource(uint32(client.PointerAxisSourceFinger))
+	for i := 0; i < 3; i++ {
+		r.handleAxisEvent(uint32(client.PointerAxisVerticalScroll), 5, uint32(100+i*10))
+		r.handleAxisEvent(uint32(client.PointerAxisHorizontalScroll), 5, uint32(100+i*10))
+	}
+	if len(vertical) != 1 || vertical[0] != 1 {
+		t.Fatalf("finger Y 5+5+5 = %v, want [1]", vertical)
+	}
+	if len(horizontal) != 1 || horizontal[0] != (hEvent{1, true}) {
+		t.Fatalf("finger X 5+5+5 = %v, want [{1 true}]", horizontal)
+	}
+
+	// Repeated same source keeps partial travel intact.
+	r.handleAxisEvent(uint32(client.PointerAxisVerticalScroll), 10, 140)
+	r.handleAxisSource(uint32(client.PointerAxisSourceFinger))
+	r.handleAxisEvent(uint32(client.PointerAxisVerticalScroll), 5, 150)
+	if len(vertical) != 2 || vertical[1] != 1 {
+		t.Fatalf("same-source Y 10+5 = %v, want [1 1]", vertical)
+	}
+
+	// +14 then axis_stop then +1 must emit nothing on either axis.
+	r.handleAxisEvent(uint32(client.PointerAxisVerticalScroll), 14, 160)
+	r.handleAxisStop(uint32(client.PointerAxisVerticalScroll))
+	r.handleAxisEvent(uint32(client.PointerAxisVerticalScroll), 1, 170)
+	r.handleAxisEvent(uint32(client.PointerAxisHorizontalScroll), 14, 160)
+	r.handleAxisStop(uint32(client.PointerAxisHorizontalScroll))
+	r.handleAxisEvent(uint32(client.PointerAxisHorizontalScroll), 1, 170)
+	if len(vertical) != 2 || len(horizontal) != 1 {
+		t.Fatalf("subthreshold stop leaked notch: vertical=%v horizontal=%v", vertical, horizontal)
+	}
+
+	// Negative -5-5-5 and ±45 deliveries.
+	r.handleAxisStop(uint32(client.PointerAxisVerticalScroll))
+	r.handleAxisStop(uint32(client.PointerAxisHorizontalScroll))
+	for i := 0; i < 3; i++ {
+		r.handleAxisEvent(uint32(client.PointerAxisVerticalScroll), -5, uint32(200+i*10))
+		r.handleAxisEvent(uint32(client.PointerAxisHorizontalScroll), -5, uint32(200+i*10))
+	}
+	if len(vertical) != 3 || vertical[2] != -1 {
+		t.Fatalf("finger Y -5-5-5 = %v, want last -1", vertical)
+	}
+	if len(horizontal) != 2 || horizontal[1] != (hEvent{-1, true}) {
+		t.Fatalf("finger X -5-5-5 = %v, want last {-1 true}", horizontal)
+	}
+	r.handleAxisEvent(uint32(client.PointerAxisVerticalScroll), -45, 240)
+	r.handleAxisEvent(uint32(client.PointerAxisVerticalScroll), 45, 250)
+	if len(vertical) != 5 || vertical[3] != -3 || vertical[4] != 3 {
+		t.Fatalf("Y ±45 = %v, want trailing [-3 3]", vertical)
+	}
+
+	// Diagonal threshold crossing fires both Y and X independently.
+	r.handleAxisStop(uint32(client.PointerAxisVerticalScroll))
+	r.handleAxisStop(uint32(client.PointerAxisHorizontalScroll))
+	beforeV, beforeH := len(vertical), len(horizontal)
+	r.handleAxisEvent(uint32(client.PointerAxisVerticalScroll), 15, 300)
+	r.handleAxisEvent(uint32(client.PointerAxisHorizontalScroll), -15, 300)
+	if len(vertical) != beforeV+1 || len(horizontal) != beforeH+1 {
+		t.Fatalf("diagonal crossing dropped an axis: vertical=%d->%d horizontal=%d->%d",
+			beforeV, len(vertical), beforeH, len(horizontal))
+	}
+
+	// Non-finger X idle boundary: 179 ms keeps first=false, 180 ms re-arms first=true.
+	r.handleAxisSource(uint32(client.PointerAxisSourceWheel))
+	r.handleAxisEvent(uint32(client.PointerAxisHorizontalScroll), 15, 1000)
+	r.handleAxisEvent(uint32(client.PointerAxisHorizontalScroll), 15, 1179)
+	r.handleAxisEvent(uint32(client.PointerAxisHorizontalScroll), 15, 1359)
+	tail := horizontal[len(horizontal)-3:]
+	wantTail := []hEvent{{1, true}, {1, false}, {1, true}}
+	for i := range wantTail {
+		if tail[i] != wantTail[i] {
+			t.Fatalf("non-finger 179/180 ms sequence = %v, want %v", tail, wantTail)
+		}
+	}
+}
+
+func BenchmarkPointerRouterHandleAxisEvent(b *testing.B) {
+	surface := &client.Surface{}
+	r := newTestPointerRouter(surface)
+	r.OnScroll(surface, func(_, _ int32, _ int) {})
+	r.OnHorizontalScroll(surface, func(_, _ int32, _ int, _ bool) {})
+	r.handleAxisSource(uint32(client.PointerAxisSourceFinger))
+
+	b.Run("vertical", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			r.handleAxisEvent(uint32(client.PointerAxisVerticalScroll), 5, uint32(i))
+		}
+	})
+	b.Run("horizontal", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			r.handleAxisEvent(uint32(client.PointerAxisHorizontalScroll), 5, uint32(i))
+		}
+	})
+}

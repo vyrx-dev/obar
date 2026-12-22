@@ -111,3 +111,142 @@ func TestScrollableCardEndsAtItsLastFullRow(t *testing.T) {
 		t.Fatalf("height = %d leaves room for another %d px row", height, next)
 	}
 }
+
+func TestMenuAxisScrollRoutingTable(t *testing.T) {
+	t.Run("layout_editor_clamps_and_ignores_horizontal", func(t *testing.T) {
+		m := layoutTestMenu(t, theme.BarTop)
+		m.height = 180
+		m.surfaceH = m.height
+		m.publishDrawStateLocked()
+		before := m.drawState.Load()
+		// Scrolling up at top is clamped and must not republish.
+		m.handleScroll(10, 10, -1)
+		if m.layout.scroll != 0 || m.drawState.Load() != before {
+			t.Fatalf("clamped layout scroll republished: scroll=%d", m.layout.scroll)
+		}
+		// Horizontal scroll is ignored in layout editor.
+		m.handleHorizontalScroll(10, 10, 2, true)
+		if m.layout.scroll != 0 || m.drawState.Load() != before {
+			t.Fatalf("horizontal scroll moved layout editor: scroll=%d", m.layout.scroll)
+		}
+		// Vertical down advances when layout overflows.
+		m.handleScroll(10, 10, 1)
+		if m.layout.scroll != 1 || m.drawState.Load() == before {
+			t.Fatalf("vertical down in layout editor = %d, want 1", m.layout.scroll)
+		}
+	})
+
+	t.Run("commit_on_release_slider_and_disabled_slider", func(t *testing.T) {
+		items := []Item{
+			{ID: "limit", Label: "Charge limit", Slider: true, SliderCommitOnRelease: true, Level: 80, SliderStep: 5, SliderMin: 50, SliderMax: 100},
+			{ID: "disabled", Label: "Locked", Slider: true, SliderCommitOnRelease: true, Disabled: true, Level: 80, SliderStep: 5, SliderMin: 50, SliderMax: 100},
+		}
+		m := sliderTestMenu(items)
+		var gotID string
+		var gotLevel int
+		calls := 0
+		m.onLevel = func(id string, level int) {
+			calls++
+			gotID, gotLevel = id, level
+		}
+		// Horizontal scroll over slider is ignored.
+		m.handleHorizontalScroll(10, theme.MenuBorderWidth+8, -1, true)
+		if calls != 0 {
+			t.Fatalf("horizontal scroll changed commit slider: %d calls", calls)
+		}
+		// Vertical up (-1) raises level by Step.
+		m.handleScroll(10, theme.MenuBorderWidth+8, -1)
+		if calls != 1 || gotID != "limit" || gotLevel != 85 {
+			t.Fatalf("vertical slider step = (%q, %d, calls=%d), want (limit, 85, 1)", gotID, gotLevel, calls)
+		}
+		// Disabled slider does not fire onLevel.
+		secondY := theme.MenuBorderWidth + itemHeight(items[0]) + 8
+		m.handleScroll(10, secondY, -1)
+		if calls != 1 {
+			t.Fatalf("disabled slider fired onLevel (%d calls)", calls)
+		}
+	})
+
+	t.Run("ordinary_slider_and_split_rows", func(t *testing.T) {
+		items := []Item{
+			{ID: "stream:1", Label: "Music", Slider: true, Level: 50},
+			splitTestItem(),
+		}
+		m := sliderTestMenu(items)
+		type stepCall struct {
+			id      string
+			notches int
+		}
+		var steps []stepCall
+		m.onLevelStep = func(id string, notches int) {
+			steps = append(steps, stepCall{id, notches})
+		}
+		// Ordinary slider: Y calls onLevelStep, X ignored.
+		m.handleHorizontalScroll(20, theme.MenuBorderWidth+8, 1, true)
+		m.handleScroll(20, theme.MenuBorderWidth+8, -2)
+		if len(steps) != 1 || steps[0] != (stepCall{"stream:1", -2}) {
+			t.Fatalf("ordinary slider steps = %+v, want [{stream:1 -2}]", steps)
+		}
+		// Split row level track & mute zone call onLevelStep; X ignored; disabled ignored.
+		splitTop := itemHeight(items[0])
+		levelY := splitTop + splitLevelY()
+		leftX := splitColumnX(m.cardWidth, 0) + 4
+		m.handleHorizontalScroll(leftX, levelY, 1, true)
+		m.handleScroll(leftX, levelY, 1)
+		if len(steps) != 2 || steps[1] != (stepCall{"level:output", 1}) {
+			t.Fatalf("split mute zone steps = %+v, want second {level:output 1}", steps)
+		}
+		trackX, _ := m.splitTrackX(m.cardWidth, 1, items[1].Right.Percent)
+		m.handleScroll(m.cardRectLocked().x+trackX+4, levelY, -1)
+		if len(steps) != 3 || steps[2] != (stepCall{"level:input", -1}) {
+			t.Fatalf("split track zone steps = %+v, want third {level:input -1}", steps)
+		}
+		// Disabled split level ignores step.
+		m.items[1].Left.LevelDisabled = true
+		m.handleScroll(leftX, levelY, 1)
+		if len(steps) != 3 {
+			t.Fatalf("disabled split column stepped: %+v", steps)
+		}
+	})
+
+	t.Run("list_body_scroll_and_calendar_rejection", func(t *testing.T) {
+		items := wifiItems(12)
+		m := &Menu{
+			open:      true,
+			scale:     1,
+			header:    Header{Title: "wifi"},
+			items:     items,
+			cardWidth: theme.MenuWidth,
+			maxHeight: theme.WifiMenuMaxHeight,
+		}
+		m.height = m.clampedCardHeightLocked(m.header, m.items)
+		m.surfaceW, m.surfaceH = m.cardWidth, m.height
+		m.publishDrawStateLocked()
+		before := m.drawState.Load()
+
+		// Zero notches and clamped top scroll do not republish.
+		m.handleScroll(10, 10, 0)
+		m.handleScroll(10, 10, -1)
+		if m.scroll != 0 || m.drawState.Load() != before {
+			t.Fatalf("clamped list scroll republished: scroll=%d", m.scroll)
+		}
+		// Horizontal scroll is ignored on lists.
+		m.handleHorizontalScroll(10, 10, 1, true)
+		if m.scroll != 0 || m.drawState.Load() != before {
+			t.Fatalf("horizontal scroll moved list: scroll=%d", m.scroll)
+		}
+		// Vertical scroll moves list down and publishes.
+		m.handleScroll(10, 10, 2)
+		if m.scroll != 2 || m.drawState.Load() == before {
+			t.Fatalf("list vertical scroll = %d, want 2", m.scroll)
+		}
+		// Calendar rejects both axes.
+		m.calendar = &calendarState{}
+		afterList := m.drawState.Load()
+		m.handleScroll(10, 10, 1)
+		m.handleHorizontalScroll(10, 10, 1, true)
+		if m.scroll != 2 || m.drawState.Load() != afterList {
+			t.Fatalf("calendar allowed scroll: scroll=%d", m.scroll)
+		}
+	})
+}
