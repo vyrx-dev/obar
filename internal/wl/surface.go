@@ -81,6 +81,8 @@ type LayerSurface struct {
 
 	// OnFirstFrame fires once, after this surface's first successful commit.
 	OnFirstFrame func()
+	// OnConfigure reports the resolved logical size outside the Wayland lock.
+	OnConfigure func(width, height int32)
 	// OnFrame fires after each committed frame callback, outside the Wayland
 	// lock. An animated menu uses it to advance one step per compositor frame.
 	OnFrame func()
@@ -233,7 +235,6 @@ func NewLayerSurface(c *Client, opts SurfaceOptions) (*LayerSurface, error) {
 
 	layer.SetConfigureHandler(func(e layershell.LayerSurfaceConfigureEvent) {
 		c.WlLock()
-		defer c.WlUnlock()
 		_ = layer.AckConfigure(e.Serial)
 
 		w, h := int32(e.Width), int32(e.Height)
@@ -255,6 +256,10 @@ func NewLayerSurface(c *Client, opts SurfaceOptions) (*LayerSurface, error) {
 		if !b.hidden {
 			b.setInputLocked(true)
 			b.resizeLocked()
+		}
+		c.WlUnlock()
+		if b.OnConfigure != nil {
+			b.OnConfigure(w, h)
 		}
 	})
 	layer.SetClosedHandler(func(layershell.LayerSurfaceClosedEvent) {

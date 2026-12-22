@@ -20,8 +20,8 @@ The owner made three choices explicit:
 - the picker opens on middle-click over empty bar background.
 
 The picker is implemented on `phase-12-wallpaper-picker` (2026-11-28): a 960 px
-card (clamped to the output width minus 24 px) centred on the output with five
-visible previews, a borderless search row, a uniformly random initial file, a
+card (clamped to the output width minus 24 px) centred on the output with up to
+five visible previews, a borderless search row, a uniformly random initial file, a
 bounded memory and disk preview cache, and an apply-on-result flow that closes
 only after swaybg starts. This decision records the trigger, the card, the scan
 and cache limits, the apply path, the multi-output behaviour and the known
@@ -65,13 +65,13 @@ selects the output.
 
 | Element | Value |
 |---|---|
-| Card | 960×243 px against the bar's inner edge, centred and clamped to the output width minus 24 px |
+| Card | Up to 960×243 logical px against the bar's inner edge, centred with at least 12 px on each side and 8 px clear of the opposite edge |
 | Carousel | Five square-cornered 16:9 images with 16 px gaps and 24 px outer margins at full width. Narrow outputs clip the sides symmetrically. |
-| Preview | Full-brightness 272×153 centre at y=54. The four 144×81 sides at y=90 have a 58% `#141414` wash and a 1 px half-opacity silver stroke on hover. |
+| Preview | At full size, a full-brightness 272×153 centre at y=54. The four 144×81 sides at y=90 have a 58% `#141414` wash and a 1 px half-opacity silver stroke on hover. |
 | Filename | 4 px below each image in a 22 px line, middle-ellipsized to the visible width with 2 px insets. Centre uses 12 px semibold `#e4e4e4` and sides use 10 px regular `#949494`. |
 | Selected card | 2 px silver `#d4d4d4` outline with a 1 px `#141414` inner gap |
 | Search | Borderless 34 px row at y=12 with 8 px below it, 14 px magnifier at x=26, centred placeholder `search wallpapers...` and left-aligned query. Typing immediately filters filenames case-insensitively. Backspace edits and Escape clears first. |
-| Paging | Wheel and horizontal touchpad move one card per notch, arrows move one and PageUp/PageDown move three. All wrap. Each single step starts a fresh 16 px, 200 ms cubic ease-out snap. Multi-step jumps settle immediately. |
+| Paging | Wheel and horizontal touchpad move one card per notch, arrows move one and PageUp/PageDown move three. All wrap. Each single step starts a fresh 200 ms cubic ease-out snap of up to 16 px. Multi-step jumps settle immediately. |
 | Start | a uniformly random file per open (`math/rand/v2`, injected in tests) |
 | Scrollbar | none |
 | Apply row | every output connector obar knows; the card closes on success |
@@ -79,8 +79,17 @@ selects the output.
 The card shows no scrollbar because the carousel pages in fixed steps and wraps.
 Opening the picker does not start a slideshow, a shuffle or a timer.
 
+The height budget excludes the bar, its margin and the 8 px screen inset.
+A smaller compositor configuration further limits the card. The search and
+caption rows keep their normal size while the previews shrink in whole 16:9
+units. The snap leaves room for the 1 px card border, 2 px outline and 1 px
+inner gap on either side of the focal preview. With no spare room it settles
+immediately.
+
 The renderer and pointer hit test share the preview and caption rectangles,
-including the current snap offset. A short filtered list draws each match once.
+including the current snap offset. Hover follows the last pointer position
+as the row moves. A slot needs at least one logical pixel inside the border
+to draw or accept input. A short filtered list draws each match once.
 Only drawn slots accept clicks. The compositor drives both the reveal slide
 and carousel snap.
 
@@ -149,6 +158,8 @@ The scan runs off the Wayland dispatch path and is cancelled when the card
 closes. It publishes the completed list in one step so the random initial
 centre is uniform over every file; the search row is usable while it runs. There
 is no inotify watch and no background rescan while the picker is closed.
+Only the main loop receives scan pages and completion signals. It ignores
+old generations even if the picker reopens before the previous slide ends.
 
 ## Thumbnails and cache
 
@@ -156,13 +167,15 @@ The picker and startup warm pass share one 272×153 q80 JPEG per source.
 ImageMagick (`magick`, then `convert`) uses `-define jpeg:size=544x306`,
 `-auto-orient -thumbnail 272x153^ -gravity center -extent 272x153 -quality 80 jpg:-`
 with the existing memory and map limits. The focal preview uses the native
-JPEG dimensions at 1×. Higher output scales and the smaller side images are
+JPEG dimensions at full size and 1×. Higher output scales and the smaller side images are
 derived in memory only. The warm pass pauses while the picker is open.
 
 The menu submits one decode at a time. On completion it rechecks the latest
 selection in order 0, −1, +1, −2, +2 and asks for the first missing preview.
 No list of scrolled-past work builds up. A failed path is skipped for the
-rest of that open. An offscreen result does not displace a visible image.
+rest of that open. The worker checks the settled row inside the card border
+before scaling a side image outside the menu lock. Delivery checks visibility
+and dimensions again so a filter, resize or scroll cannot insert a stale pair.
 Drawing and frame callbacks never request or scale images.
 
 The shared LRU holds at most 12 canonical previews. The menu retains at most

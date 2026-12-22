@@ -5,10 +5,12 @@ import (
 	"image"
 	"log"
 	"math/rand/v2"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/wallpaper"
 	"github.com/vyrx-dev/obar/internal/wl"
@@ -31,6 +33,47 @@ func (d *wallpaperDirs) Set(value string) error {
 // mode, the right-click editor and the left-hold bar drag keep their gestures.
 func wallpaperPickerPress(button uint32, emptyBackground bool) bool {
 	return button == wl.BtnMiddle && emptyBackground
+}
+
+// Closing pickers keep their surfaces until the slide ends or the output
+// goes away. Settlement runs off the main loop and owns only the old picker.
+// The main loop alone consumes scan results, including stale generations.
+type closingWallpaperPickers struct {
+	mu    sync.Mutex
+	menus map[*bar.Bar]map[*menu.Menu]struct{}
+}
+
+func (c *closingWallpaperPickers) add(b *bar.Bar, m *menu.Menu) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.menus == nil {
+		c.menus = make(map[*bar.Bar]map[*menu.Menu]struct{})
+	}
+	if c.menus[b] == nil {
+		c.menus[b] = make(map[*menu.Menu]struct{})
+	}
+	c.menus[b][m] = struct{}{}
+}
+
+func (c *closingWallpaperPickers) onSettled(b *bar.Bar, m *menu.Menu) func() {
+	return func() {
+		c.mu.Lock()
+		delete(c.menus[b], m)
+		if len(c.menus[b]) == 0 {
+			delete(c.menus, b)
+		}
+		c.mu.Unlock()
+		m.Destroy()
+		debug.FreeOSMemory()
+	}
+}
+
+func (c *closingWallpaperPickers) take(b *bar.Bar) map[*menu.Menu]struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	closing := c.menus[b]
+	delete(c.menus, b)
+	return closing
 }
 
 // wallpaperMenuCards maps a scan page onto the card rows the picker draws.
@@ -92,10 +135,10 @@ type wallpaperScanResult struct {
 
 // wallpaperThumbResult is one decoded preview crossing to the main loop.
 type wallpaperThumbResult struct {
-	generation uint64
-	need       menu.WallpaperNeed
-	image      *image.NRGBA
-	err        error
+	generation  uint64
+	need        menu.WallpaperNeed
+	image, side *image.NRGBA
+	err         error
 }
 
 // randomWallpaperIndex is the uniformly random initial centre. menu takes the
@@ -105,6 +148,17 @@ func randomWallpaperIndex(count int) int {
 		return 0
 	}
 	return rand.IntN(count)
+}
+
+func deliverWallpaperScan(ctx context.Context, roots []string, generation uint64, out chan<- wallpaperScanResult) {
+	scanWallpapers(ctx, roots, generation, func(result wallpaperScanResult) bool {
+		select {
+		case out <- result:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	})
 }
 
 const wallpaperScanPageSize = 24
@@ -207,8 +261,9 @@ func (w *wallpaperPreviewWorker) run() {
 		if ctx.Err() != nil {
 			continue
 		}
+		side := need.SideThumbnail(thumb)
 		select {
-		case w.results <- wallpaperThumbResult{generation: generation, need: need, image: thumb, err: err}:
+		case w.results <- wallpaperThumbResult{generation: generation, need: need, image: thumb, side: side, err: err}:
 		case <-ctx.Done():
 		}
 	}

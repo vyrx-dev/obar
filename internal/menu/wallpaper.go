@@ -42,6 +42,7 @@ type WallpaperNeed struct {
 	Path   string
 	Width  int32
 	Height int32
+	picker *Menu
 }
 
 type wallpaperThumb struct {
@@ -52,20 +53,22 @@ type wallpaperThumb struct {
 // The menu owns exactly one outstanding decode. Every completion rechecks
 // the current selection, so scrolling cannot build a backlog of old jobs.
 type wallpaperState struct {
-	cards         []WallpaperCard
-	matches       []WallpaperCard
-	query         string
-	index         int
-	random        func(int) int
-	randomPending bool
-	errorText     string
-	emptyText     string
-	scanning      bool
-	thumbs        []wallpaperThumb // most recently visible first, both sizes together
-	inFlight      WallpaperNeed
-	failed        map[string]bool
-	onApply       func(path string)
-	onVisible     func(WallpaperNeed)
+	cards              []WallpaperCard
+	matches            []WallpaperCard
+	query              string
+	index              int
+	random             func(int) int
+	randomPending      bool
+	errorText          string
+	emptyText          string
+	scanning           bool
+	pointerX, pointerY int32
+	inside             bool
+	thumbs             []wallpaperThumb // most recently visible first, both sizes together
+	inFlight           WallpaperNeed
+	failed             map[string]bool
+	onApply            func(path string)
+	onVisible          func(WallpaperNeed)
 }
 
 type wallpaperCardDraw struct {
@@ -189,7 +192,7 @@ func wallpaperCardWidthFor(screenWidth int32) int32 {
 	if screenWidth <= 0 {
 		return theme.WallpaperMenuWidth
 	}
-	return wallpaperLayoutFor(screenWidth-2*theme.WallpaperScreenMargin, 1, 0).width
+	return wallpaperLayoutFor(screenWidth-2*theme.WallpaperScreenMargin, theme.MenuMaxCardHeight, 1, 0).width
 }
 
 // AddWallpaperCards appends one scan page without resetting the centred card.
@@ -278,7 +281,7 @@ func (m *Menu) wallpaperSetQueryLocked(query string) func() {
 // wallpaperChangedLocked publishes the new row before requesting its first
 // missing image. The caller runs the returned work after releasing m.mu.
 func (m *Menu) wallpaperChangedLocked() func() {
-	m.hover = -1
+	m.refreshWallpaperHoverLocked()
 	m.publishDrawStateLocked()
 	request := m.wallpaperRequestLocked()
 	return func() {
@@ -289,26 +292,49 @@ func (m *Menu) wallpaperChangedLocked() func() {
 	}
 }
 
-// SetWallpaperThumbnail completes one request. A nil image records a real
-// failure for this open, so the next missing neighbour can still make progress.
-func (m *Menu) SetWallpaperThumbnail(need WallpaperNeed, thumb *image.NRGBA) {
+// SideThumbnail runs on the decode worker. Check the settled row before
+// spending time scaling, then release the menu lock for the entire resize.
+func (need WallpaperNeed) SideThumbnail(thumb *image.NRGBA) *image.NRGBA {
+	m := need.picker
+	if m == nil || thumb == nil {
+		return nil
+	}
+	m.mu.Lock()
+	layout := m.wallpaperLayoutLocked(0)
+	wanted := m.wallpaperWantedLocked(need, layout)
+	m.mu.Unlock()
+	if !wanted {
+		return nil
+	}
+	p := layout.slots[wallpaperSlotRange+1].preview
+	side := image.NewNRGBA(image.Rect(0, 0, int(p.w), int(p.h)))
+	xdraw.ApproxBiLinear.Scale(side, side.Bounds(), thumb, thumb.Bounds(), xdraw.Src, nil)
+	return side
+}
+
+func (m *Menu) wallpaperWantedLocked(need WallpaperNeed, layout wallpaperLayout) bool {
+	state := m.wallpaper
+	if m.destroyed || !m.open || state == nil || state.inFlight != need {
+		return false
+	}
+	focal := layout.slots[wallpaperSlotRange].preview
+	return focal.w == need.Width && focal.h == need.Height && state.visible(need.Path, layout)
+}
+
+// SetWallpaperThumbnail rechecks visibility after scaling and delivery.
+// Only a missing focal image indicates a decode failure.
+func (m *Menu) SetWallpaperThumbnail(need WallpaperNeed, thumb, side *image.NRGBA) {
 	m.mu.Lock()
 	state := m.wallpaper
 	if m.destroyed || !m.open || state == nil || state.inFlight != need {
 		m.mu.Unlock()
 		return
 	}
+	repaint := side != nil && thumb != nil && m.wallpaperWantedLocked(need, m.wallpaperLayoutLocked(0))
 	state.inFlight = WallpaperNeed{}
-	// Keep stale completions in the shared canonical cache only. They
-	// should neither spend time scaling nor evict a visible pair.
-	repaint := thumb != nil && state.visible(need.Path)
 	if thumb == nil {
 		state.failed[need.Path] = true
 	} else if repaint {
-		width := int(theme.WallpaperSidePreviewWidth * m.scale)
-		height := int(theme.WallpaperSidePreviewHeight * m.scale)
-		side := image.NewNRGBA(image.Rect(0, 0, width, height))
-		xdraw.ApproxBiLinear.Scale(side, side.Bounds(), thumb, thumb.Bounds(), xdraw.Src, nil)
 		state.thumbs = slices.Insert(state.thumbs, 0, wallpaperThumb{need.Path, thumb, side})
 		const capacity = theme.WallpaperThumbLimit / 2
 		if len(state.thumbs) > capacity {
@@ -354,24 +380,40 @@ func wallpaperWrap(index, count int) int {
 }
 
 // wallpaperLayout is card-local, in physical pixels at the given scale.
-// A clipped preview keeps its native size. Its caption uses the visible span.
+// A preview retains its full image bounds. Only the part inside the card
+// border contributes to hit testing, captions and thumbnail demand.
 type wallpaperLayout struct {
 	width, height int32
 	search        rect
-	slots         [wallpaperVisibleCards]struct{ preview, label rect }
+	snap          int32
+	slots         [wallpaperVisibleCards]struct{ preview, label, hit rect }
 }
 
-// available is the logical width after output margins, or the actual
-// clamped width on an already opened surface. Offset is in physical pixels.
-func wallpaperLayoutFor(available, scale, offset int32) wallpaperLayout {
-	width := min(theme.WallpaperMenuWidth, max(1, available)) * scale
-	search := rect{0, theme.WallpaperSearchTop * scale, width, theme.WallpaperSearchHeight * scale}
-	top := search.y + search.h + theme.WallpaperSearchGap*scale
-	focalW, focalH := theme.WallpaperPreviewWidth*scale, theme.WallpaperPreviewHeight*scale
-	sideW, sideH := theme.WallpaperSidePreviewWidth*scale, theme.WallpaperSidePreviewHeight*scale
+// Limits are logical pixels after output margins or compositor configuration.
+// Offset and all returned rectangles are physical pixels.
+func wallpaperLayoutFor(availableW, availableH, scale, offset int32) wallpaperLayout {
+	width := min(theme.WallpaperMenuWidth, max(1, availableW))
+	top := theme.WallpaperSearchTop + theme.WallpaperSearchHeight + theme.WallpaperSearchGap
+	bottom := theme.WallpaperLabelGap + theme.WallpaperLabelHeight + theme.MenuBarSideInset
+	height := min(top+theme.WallpaperPreviewHeight+bottom, max(1, availableH))
+
+	// Keep text at its normal size. Use whole 16:9 units so every scale
+	// has identical logical edges, centring any remaining vertical space.
+	units := max(0, min((height-top-bottom)/9, (width-2*theme.MenuBorderWidth)/16))
+	sideUnits := (units*theme.WallpaperSidePreviewWidth + theme.WallpaperPreviewWidth/2) / theme.WallpaperPreviewWidth
+	focalW, focalH := units*16*scale, units*9*scale
+	sideW, sideH := sideUnits*16*scale, sideUnits*9*scale
+	top = (top + max(0, height-top-bottom-units*9)/2) * scale
+	width *= scale
+	border := theme.MenuBorderWidth * scale
 	gap := theme.WallpaperPreviewGap * scale
-	centre := width/2 + offset
-	layout := wallpaperLayout{width: width, search: search}
+	margin := border + (theme.WallpaperSelectionWidth+theme.WallpaperSelectionGap)*scale
+	snap := min(gap, max(0, (width-focalW)/2-margin))
+	centre := width/2 + max(-snap, min(offset, snap))
+	layout := wallpaperLayout{
+		width: width, height: height * scale, snap: snap,
+		search: rect{0, theme.WallpaperSearchTop * scale, width, theme.WallpaperSearchHeight * scale},
+	}
 	for i := range layout.slots {
 		slot := int32(i) - wallpaperSlotRange
 		p := rect{centre - focalW/2, top, focalW, focalH}
@@ -382,18 +424,43 @@ func wallpaperLayoutFor(available, scale, offset int32) wallpaperLayout {
 			}
 			p = rect{x, top + (focalH-sideH)/2, sideW, sideH}
 		}
+		left, right := max(p.x, border), min(p.x+p.w, width-border)
 		inset := theme.WallpaperLabelInset * scale
-		left, right := max(p.x, 0)+inset, min(p.x+p.w, width)-inset
-		layout.slots[i].preview = p
-		layout.slots[i].label = rect{left, p.y + p.h + theme.WallpaperLabelGap*scale, max(0, right-left), theme.WallpaperLabelHeight * scale}
+		label := rect{left + inset, p.y + p.h + theme.WallpaperLabelGap*scale, max(0, right-left-2*inset), theme.WallpaperLabelHeight * scale}
+		box := &layout.slots[i]
+		box.preview, box.label = p, label
+		if right-left >= scale && p.h > 0 {
+			box.hit = rect{left, p.y, right - left, label.y + label.h - p.y}
+		}
 	}
-	label := layout.slots[wallpaperSlotRange].label
-	layout.height = label.y + label.h + theme.MenuBarSideInset*scale
 	return layout
 }
 
 func (m *Menu) wallpaperCardHeightLocked() int32 {
-	return wallpaperLayoutFor(m.cardWidth, 1, 0).height
+	return wallpaperLayoutFor(m.cardWidth, m.cardHeightLimitLocked(), 1, 0).height
+}
+
+func (m *Menu) wallpaperLayoutLocked(offset int32) wallpaperLayout {
+	return wallpaperLayoutFor(min(m.cardWidth, m.surfaceW), min(m.height, m.surfaceH), m.scale, offset)
+}
+
+// A compositor may grant less space than requested. The first paint already
+// clips to the buffer. Reconcile input and any pre-configure decodes here.
+func (m *Menu) wallpaperConfigured(width, height int32) {
+	m.mu.Lock()
+	if !m.open || m.wallpaper == nil || (width == m.surfaceW && height == m.surfaceH) {
+		m.mu.Unlock()
+		return
+	}
+	before := m.wallpaperLayoutLocked(0).slots[wallpaperSlotRange].preview
+	m.surfaceW, m.surfaceH = width, height
+	after := m.wallpaperLayoutLocked(0).slots[wallpaperSlotRange].preview
+	if before.w != after.w || before.h != after.h {
+		m.wallpaper.thumbs = nil
+	}
+	update := m.wallpaperChangedLocked()
+	m.mu.Unlock()
+	update()
 }
 
 // Each successive offset adds a distinct index until the list is exhausted.
@@ -407,9 +474,9 @@ func (s *wallpaperState) card(slot int32) WallpaperCard {
 	return s.matches[wallpaperWrap(s.index+int(slot), len(s.matches))]
 }
 
-func (s *wallpaperState) visible(path string) bool {
+func (s *wallpaperState) visible(path string, layout wallpaperLayout) bool {
 	for _, slot := range s.slots() {
-		if s.card(slot).Path == path {
+		if layout.slots[slot+wallpaperSlotRange].hit.w > 0 && s.card(slot).Path == path {
 			return true
 		}
 	}
@@ -436,17 +503,17 @@ func (m *Menu) wallpaperRequestLocked() func() {
 	}
 	// Request for the settled row. A partial snap must never leave a
 	// missing card waiting for a frame callback to schedule its decode.
-	layout := wallpaperLayoutFor(m.cardWidth, m.scale, 0)
+	layout := m.wallpaperLayoutLocked(0)
+	focal := layout.slots[wallpaperSlotRange].preview
 	for _, slot := range state.slots() {
-		p := layout.slots[slot+wallpaperSlotRange].preview
-		if p.x >= layout.width || p.x+p.w <= 0 {
+		if layout.slots[slot+wallpaperSlotRange].hit.w == 0 {
 			continue
 		}
 		path := state.card(slot).Path
 		if state.failed[path] || state.thumbnail(path).large != nil {
 			continue
 		}
-		need := WallpaperNeed{path, theme.WallpaperPreviewWidth * m.scale, theme.WallpaperPreviewHeight * m.scale}
+		need := WallpaperNeed{Path: path, Width: focal.w, Height: focal.h, picker: m}
 		state.inFlight = need
 		request := state.onVisible
 		return func() { request(need) }
@@ -489,12 +556,17 @@ func (m *Menu) wallpaperStepLocked(steps int) func() {
 	}
 	next := wallpaperWrap(state.index+steps, len(state.matches))
 	if next == state.index {
-		return nil
+		m.animMu.Lock()
+		active := m.wallpaperAnim.active
+		m.animMu.Unlock()
+		if !active {
+			return nil
+		}
 	}
 	state.index = next
 	state.errorText = ""
-	if steps == 1 || steps == -1 {
-		m.startWallpaperSnapLocked(int32(steps) * theme.WallpaperPreviewGap * m.scale)
+	if snap := m.wallpaperLayoutLocked(0).snap; snap > 0 && (steps == 1 || steps == -1) {
+		m.startWallpaperSnapLocked(int32(steps) * snap)
 	} else {
 		m.stopWallpaperAnimationLocked()
 	}
@@ -545,15 +617,28 @@ func (m *Menu) wallpaperSlotAtLocked(x, y int32) (int32, bool) {
 		return 0, false
 	}
 	x, y = x-card.x, y-card.y
-	layout := wallpaperLayoutFor(frame.cardWidth, m.scale, m.wallpaperOffset.Load())
+	layout := m.wallpaperLayoutLocked(m.wallpaperOffset.Load())
 	for _, slot := range m.wallpaper.slots() {
 		box := layout.slots[slot+wallpaperSlotRange]
-		p := box.preview
-		if x >= p.x && x < p.x+p.w && y >= p.y && y < box.label.y+box.label.h {
+		p := box.hit
+		if x >= p.x && x < p.x+p.w && y >= p.y && y < p.y+p.h {
 			return slot, true
 		}
 	}
 	return 0, false
+}
+
+func (m *Menu) refreshWallpaperHoverLocked() bool {
+	state := m.wallpaper
+	hover := int32(-1)
+	if state.inside {
+		if slot, ok := m.wallpaperSlotAtLocked(state.pointerX, state.pointerY); ok && slot != 0 {
+			hover = slot + wallpaperSlotRange
+		}
+	}
+	changed := hover != m.hover
+	m.hover = hover
+	return changed
 }
 
 func (m *Menu) startWallpaperSnapLocked(from int32) {
@@ -609,7 +694,7 @@ func (m *Menu) drawWallpaperSearch(canvas *render.Canvas, query string, card rec
 // overlay, the selected centre border and the filenames. Nothing scales at
 // draw time: the cache already rendered both preview sizes.
 func (m *Menu) drawWallpaper(canvas *render.Canvas, state *wallpaperDraw, card rect, scale int32, withContent func(color.RGBA) color.RGBA) {
-	layout := wallpaperLayoutFor(card.w/scale, scale, m.wallpaperOffset.Load())
+	layout := wallpaperLayoutFor(card.w/scale, card.h/scale, scale, m.wallpaperOffset.Load())
 	search := layout.search
 	search.x += card.x
 	search.y += card.y
@@ -645,7 +730,7 @@ func (m *Menu) drawWallpaper(canvas *render.Canvas, state *wallpaperDraw, card r
 	for _, entry := range state.cards {
 		box := layout.slots[entry.slot+wallpaperSlotRange]
 		p := box.preview
-		if p.x >= card.w || p.x+p.w <= 0 {
+		if box.hit.w == 0 {
 			continue
 		}
 		x, y := card.x+p.x, card.y+p.y
@@ -657,7 +742,7 @@ func (m *Menu) drawWallpaper(canvas *render.Canvas, state *wallpaperDraw, card r
 			face = m.cardFace(m.faces.Tiny)
 			colour = theme.MenuSecondaryForeground
 		}
-		if thumb == nil {
+		if thumb == nil || thumb.Rect.Dx() != int(p.w) || thumb.Rect.Dy() != int(p.h) {
 			canvas.FillRect(x, y, p.w, p.h, theme.MenuArtPlaceholder)
 		} else {
 			canvas.DrawImage(thumb, x, y)

@@ -901,6 +901,9 @@ func (m *Menu) ResetScroll() {
 // stale row from staying brightened or active.
 func (m *Menu) ClearHover() {
 	m.mu.Lock()
+	if m.wallpaper != nil {
+		m.wallpaper.inside = false
+	}
 	if m.hover == -1 && !m.actionHover && m.actionHoverID == "" && m.transportHover == -1 && !m.cornerHover &&
 		m.headerHover == 0 && m.calendarHover == -1 && m.segmentHoverRow == 0 && m.segmentHover == 0 {
 		m.mu.Unlock()
@@ -921,6 +924,9 @@ func (m *Menu) ClearHover() {
 // volume refresh cannot keep the slider frozen at the dragged value.
 func (m *Menu) ClearInteraction() {
 	m.mu.Lock()
+	if m.wallpaper != nil {
+		m.wallpaper.inside = false
+	}
 	if m.hover == -1 && !m.actionHover && m.actionHoverID == "" && !m.levelDrag && m.segmentPressRow == 0 && m.segmentHoverRow == 0 {
 		m.mu.Unlock()
 		return
@@ -1818,6 +1824,9 @@ func (m *Menu) createLocked(x, height int32) error {
 	popup.Draw = m.draw
 	popup.BlurRegion = m.blurRegion
 	popup.OnFrame = m.frameStep
+	if m.wallpaper != nil {
+		popup.OnConfigure = m.wallpaperConfigured
+	}
 
 	m.catcher, m.popup = catcher, popup
 	if m.pointer != nil {
@@ -2186,6 +2195,13 @@ func (m *Menu) frameStep() {
 			m.pageW.Store(int64(pageWidth))
 			m.pageH.Store(int64(pageHeight))
 		}
+	}
+	if wallpaperActive || menuActive {
+		m.mu.Lock()
+		if m.wallpaper != nil && m.refreshWallpaperHoverLocked() {
+			m.publishDrawStateLocked()
+		}
+		m.mu.Unlock()
 	}
 	if wallpaperActive {
 		m.Invalidate()
@@ -5645,17 +5661,11 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 		return
 	}
 	if m.wallpaper != nil {
-		hover := int32(-1)
-		if inside {
-			if slot, ok := m.wallpaperSlotAtLocked(x, y); ok && slot != 0 {
-				hover = slot + wallpaperSlotRange
-			}
-		}
-		if hover == m.hover {
+		m.wallpaper.pointerX, m.wallpaper.pointerY, m.wallpaper.inside = x, y, inside
+		if !m.refreshWallpaperHoverLocked() {
 			m.mu.Unlock()
 			return
 		}
-		m.hover = hover
 		m.publishDrawStateLocked()
 		m.mu.Unlock()
 		m.Invalidate()
@@ -6761,6 +6771,20 @@ func scrollCardHeight(header Header, items []Item, limit, topPad, bottomPad int3
 	return height
 }
 
+func (m *Menu) cardHeightLimitLocked() int32 {
+	if m.output == nil {
+		return m.maxHeight
+	}
+	return cardHeightLimit(m.maxHeight, m.output.Snapshot().Height, m.scale, m.placement)
+}
+
+func cardHeightLimit(limit, outputHeight, scale int32, placement theme.BarPlacement) int32 {
+	if outputHeight <= 0 || scale <= 0 {
+		return limit
+	}
+	return min(limit, max(1, outputHeight/scale-placement.Offset()-theme.MenuScreenSideInset))
+}
+
 // clampedCardHeight keeps a long list on screen and caps it at the menu's own
 // maximum; body rows past the cap scroll. A clamped card is sized to its last
 // fully visible row instead of to the arbitrary cap.
@@ -6775,14 +6799,7 @@ func (m *Menu) clampedCardHeightLocked(header Header, items []Item) int32 {
 		return m.wallpaperCardHeightLocked()
 	}
 	height := cardHeight(header, items) + m.contentPadsLocked()
-	limit := m.maxHeight
-	if m.output != nil {
-		if info := m.output.Snapshot(); info.Height > 0 && m.scale > 0 {
-			if available := info.Height/m.scale - m.placement.Offset() - 8; available > 0 && available < limit {
-				limit = available
-			}
-		}
-	}
+	limit := m.cardHeightLimitLocked()
 	if height > limit {
 		top, bottom := m.barInsetPads()
 		return scrollCardHeight(header, items, limit, top, bottom)
@@ -6890,6 +6907,9 @@ func slideDelta(progress float64, position theme.BarPosition, height int32) int3
 // frost can never drift from the card it belongs to.
 func (m *Menu) cardRects(state *drawState, width, height, scale int32, progress float64) (rect, rect, bool) {
 	contentWidth, contentHeight := state.cardWidth*scale, state.cardHeight*scale
+	if state.wallpaper != nil {
+		contentWidth, contentHeight = min(contentWidth, width), min(contentHeight, height)
+	}
 	if contentWidth <= 0 || contentHeight <= 0 {
 		return rect{}, rect{}, false
 	}

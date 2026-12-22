@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/notify"
 	"github.com/vyrx-dev/obar/internal/theme"
@@ -477,4 +479,73 @@ func TestWallpaperDecodeUsesOneNativeJPEGAcrossScales(t *testing.T) {
 	if err != nil || cfg.Width != wallpaper.WarmWidth || cfg.Height != wallpaper.WarmHeight {
 		t.Fatalf("canonical JPEG %+v, err %v", cfg, err)
 	}
+}
+
+func TestWallpaperSettledCloseLeavesReopenedScanIntact(t *testing.T) {
+	var closing closingWallpaperPickers
+	b, old := new(bar.Bar), new(menu.Menu)
+	settled := closing.onSettled(b, old)
+	closing.add(b, old)
+
+	// The main loop is busy while the old picker slides out. Both a stale
+	// result and all pages from the new open are waiting when it settles.
+	scans := make(chan wallpaperScanResult, 8)
+	scans <- wallpaperScanResult{generation: 1, done: true}
+	dir := t.TempDir()
+	for i := 0; i <= wallpaperScanPageSize; i++ {
+		writeTestWallpaper(t, dir, string(rune('a'+i))+".png")
+	}
+	deliverWallpaperScan(context.Background(), []string{dir}, 3, scans)
+	settled()
+	if len(closing.take(b)) != 0 {
+		t.Fatal("old picker still registered")
+	}
+	close(scans)
+	var pages, files int
+	done := false
+	for result := range scans {
+		if result.generation != 3 {
+			continue
+		}
+		if done || result.err != nil {
+			t.Fatalf("unexpected scan result %+v", result)
+		}
+		if result.done {
+			done = true
+			continue
+		}
+		pages++
+		files += len(result.files)
+	}
+	if !done || pages != 2 || files != wallpaperScanPageSize+1 {
+		t.Fatalf("new scan delivered %d pages, %d files, done=%v", pages, files, done)
+	}
+}
+
+func TestWallpaperPreviewWorkerCancelWhileDelivering(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		out := make(chan wallpaperThumbResult)
+		var decoded []string
+		worker := newWallpaperPreviewWorker(func(_ context.Context, need menu.WallpaperNeed) (*image.NRGBA, error) {
+			decoded = append(decoded, need.Path)
+			return image.NewNRGBA(image.Rect(0, 0, 1, 1)), nil
+		}, out)
+		worker.setGeneration(1)
+		worker.request(1, menu.WallpaperNeed{Path: "old"})
+		// With no receiver, the worker is durably blocked after decode.
+		synctest.Wait()
+		if len(decoded) != 1 || !worker.running {
+			t.Fatal("old result did not block on delivery")
+		}
+		worker.setGeneration(2)
+		worker.request(2, menu.WallpaperNeed{Path: "new"})
+		synctest.Wait()
+		if len(decoded) != 2 || decoded[1] != "new" {
+			t.Fatalf("old delivery blocked next decode: %v", decoded)
+		}
+		if got := <-out; got.generation != 2 || got.need.Path != "new" {
+			t.Fatalf("unexpected delivery %+v", got)
+		}
+		worker.setGeneration(3)
+	})
 }
