@@ -9,8 +9,8 @@ item in Section 1 is checked off.
 
 1. [ ] **Push and merge the `release/v0.1.0` PR**
    - Push and merge branch `release/v0.1.0` (includes `.github/workflows/ci.yml`
-     and `.github/workflows/release.yml`, shared IPC/wallpaper/shellswitch
-     hardening, `opill` IPC, TOML configuration, and public documentation).
+     and `.github/workflows/release.yml`, IPC and wallpaper hardening,
+     TOML configuration, and public documentation).
    - Confirm a green GitHub Actions CI run on `main` (formatting, vet, build,
      `go test -race -count=1 ./...`, `golangci-lint`, and website validation).
 
@@ -18,8 +18,8 @@ item in Section 1 is checked off.
    - First check any personal NixOS flake/script pins to old tags (`0.8.x` /
      `v0.8.4`) and migrate them to `main` or `v0.1.0` before deleting anything.
    - Version strings are aligned to the public launch version `0.1.0` in
-     `cmd/obar/main.go` (`var version`), `cmd/opill/main.go` (`var version`),
-     `flake.nix` (`version`), and `.goreleaser.yaml` package metadata. Confirm
+     `cmd/obar/main.go` (`var version`), `flake.nix` (`version`), and
+     `.goreleaser.yaml` package metadata. Confirm
      they stay aligned when tagging (Go modules require the `v` prefix for tags).
    - Once approved, delete the **18** pre-release GitHub releases and pre-release
      tags (`0.1.0`..`0.8.3`, `v0.8.4`), plus any stale `archive/*` tags you no
@@ -53,8 +53,7 @@ item in Section 1 is checked off.
 6. [x] **Benchmark the exact release candidate**
    - Ran `nix develop --command scripts/measure-idle.sh` on the `v0.1.0` release
      candidate with isolated `XDG_CONFIG_HOME` / `XDG_CACHE_HOME` and recorded
-     the results in [PROGRESS.md](PROGRESS.md) (`obar` `24.06 MiB` PSS, `opill`
-     `15.66 MiB` PSS / `0.25%` CPU).
+     the results in [PROGRESS.md](PROGRESS.md) (`obar` `24.06 MiB` PSS).
    - Idle PSS stays **< 25 MiB**.
 
 7. [ ] **Tag `v0.1.0` and verify release automation**

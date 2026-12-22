@@ -306,7 +306,6 @@ const (
 	// other way); only a page swap tweens the card rectangle.
 	// The slider track is 6 px so it stays readable in the 440 px card.
 	MenuSliderTrackHeight int32 = 6
-	MenuPromptRowHeight   int32 = 48
 	// Border + name + field + action row; the action row ends at the
 	// screen-facing edge with no bottom padding.
 	MenuPromptCompactHeight int32 = 117
@@ -363,19 +362,18 @@ const (
 	NotifyMaxWidth int32 = 340
 	// Floating notification popups keep the same crisp 0 px corners as the
 	// Notification Center's inset history cards and the menus.
-	// settings.borderRadius overrides both through the *Value getters.
-	NotifyCornerRadius      int32 = 0
-	NotifyHistoryCardRadius int32 = 0
-	NotifyEdgeInset         int32 = 16
-	NotifyGap               int32 = 10
-	NotifyMaxVisible        int   = 4
-	NotifyMaxTotal          int   = 20
-	NotifyHistoryLimit      int   = 30
-	NotifyOverflowHeight    int32 = 28
-	NotifyOverflowGap       int32 = 6
-	NotifyPadding           int32 = 14
-	NotifyImageSize         int32 = 28
-	NotifyImageGap          int32 = 10
+	// settings.borderRadius overrides it through the *Value getter.
+	NotifyCornerRadius   int32 = 0
+	NotifyEdgeInset      int32 = 16
+	NotifyGap            int32 = 10
+	NotifyMaxVisible     int   = 4
+	NotifyMaxTotal       int   = 20
+	NotifyHistoryLimit   int   = 30
+	NotifyOverflowHeight int32 = 28
+	NotifyOverflowGap    int32 = 6
+	NotifyPadding        int32 = 14
+	NotifyImageSize      int32 = 28
+	NotifyImageGap       int32 = 10
 	// Notification images and app icons are decoded once at 40 px per 1x of the
 	// largest live output scale, then drawn at 28 px logical.
 	NotifyImageBaseSize int32 = 40
@@ -396,7 +394,6 @@ const (
 	NotifyHistoryWidth       int32 = 380
 	NotifyHistoryMaxHeight   int32 = 378
 	NotifyHistoryRowHeight   int32 = 64
-	NotifyHistoryVisible     int   = 5
 	NotifyHistoryDeleteSize  int32 = 22
 	NotifyHistoryCloseGlyph        = '\U000F0156'
 	NotifyHistoryCloseLegacy       = '\uf00d'
@@ -520,14 +517,6 @@ func MenuButtonRadiusValue() int32 {
 	return value
 }
 
-var (
-	// IslandEQPeriods and IslandEQPhases are the per-bar secondary equalizer
-	// periods and phases.
-	IslandEQPeriods        = [5]float64{0.73, 0.91, 0.67, 0.83, 1.03}
-	IslandEQPhases         = [5]float64{0.10, 1.55, 3.05, 4.25, 5.80}
-	IslandEQPausedExpanded = [5]float64{4, 6, 4, 6, 4}
-)
-
 // WithSurfaceOpacity scales a base fill's alpha by the global surface opacity.
 // It is applied only to the bar, card and OSD base fills, never to text,
 // icons, borders, dividers or content panels, so translucent fills never stack.
@@ -549,12 +538,8 @@ var (
 	// wallpapers, while ActiveGreen, WarningForeground and DangerForeground stay
 	// strictly semantic (charging/connected, warning, danger/recording/boost).
 	AccentForeground = color.RGBA{R: 0xd4, G: 0xd4, B: 0xd4, A: 0xff}
-	// IslandWallpaperAccent is the slightly brighter silver reserved for the
-	// expanded island wallpaper picker chrome, without changing the rest of
-	// OBAR's shared accent.
-	IslandWallpaperAccent = color.RGBA{R: 0xe2, G: 0xe2, B: 0xe6, A: 0xff}
-	AccentSurface         = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1a}
-	AccentOnStrong        = BarBackground
+	AccentSurface    = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1a}
+	AccentOnStrong   = BarBackground
 
 	// The bar surface and every neutral token are pure neutral obsidian / graphite:
 	// R, G and B stay equal so no cool-blue cast leaks into the chrome. The
@@ -590,7 +575,6 @@ var (
 	NetworkDisconnectedForeground = DangerForeground
 	CPUCriticalForeground         = DangerForeground
 	RecordingForeground           = DangerForeground
-	RecordingDot                  = DangerForeground
 	NixUpdateForeground           = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
 	NixUpdateWarningForeground    = WarningForeground
 	NixUpdateCriticalForeground   = DangerForeground
@@ -722,215 +706,4 @@ var (
 	// WallpaperDimOverlay fades a side preview towards the card surface without
 	// copying the image, so the carousel keeps its 0.65 opacity rhythm.
 	WallpaperDimOverlay = color.RGBA{R: 0x14, G: 0x14, B: 0x14, A: 0x73}
-
-	// Island timer tones. Idle and running use the clock foreground, paused
-	// steps down to secondary, and completion uses the shared warning amber.
-	IslandTimerIdleForeground      = ClockForeground
-	IslandTimerRunningForeground   = ClockForeground
-	IslandTimerPausedForeground    = MenuSecondaryForeground
-	IslandTimerDoneForeground      = WarningForeground
-	IslandTimerButtonFill          = MenuPanelBackground
-	IslandTimerButtonHoverFill     = AccentSurface
-	IslandTimerButtonForeground    = MenuForeground
-	IslandTimerButtonHoverText     = MenuHoverForeground
-	IslandTimerPauseBarsForeground = MenuSecondaryForeground
-)
-
-// Opill panel logical dimensions and gutter bounds, shared between geometry,
-// tier sizing, and panel renderers.
-const (
-	IslandMediaWidth  int32 = 352
-	IslandMediaHeight int32 = 148
-	IslandPanelWidth  int32 = 344
-	IslandPanelHeight int32 = 216
-	IslandWideWidth   int32 = 584
-	IslandWideHeight  int32 = 216
-	IslandWideGutter  int32 = 8
-	IslandTierPadX    int32 = 16
-	IslandTierPadY    int32 = 12
-	IslandPanelRadius int32 = 28
-
-	// Compact media pill (220x28) and expanded media card (352x148) layout.
-	// All values are logical pixels relative to the pill's top-left corner.
-	IslandCompactMediaWidth    int32 = 220
-	IslandCompactMediaHeight   int32 = 28
-	IslandCompactMediaRadius   int32 = 14
-	IslandCompactArtX          int32 = 8
-	IslandCompactArtY          int32 = 5
-	IslandCompactArtSize       int32 = 18
-	IslandCompactArtRadius     int32 = 4
-	IslandCompactTitleX        int32 = 34
-	IslandCompactTitleWidth    int32 = 152
-	IslandCompactTitleHeight   int32 = 28
-	IslandCompactEQX           int32 = 194
-	IslandCompactEQY           int32 = 7
-	IslandCompactEQWidth       int32 = 18
-	IslandCompactEQHeight      int32 = 14
-	IslandMediaArtX            int32 = 16
-	IslandMediaArtY            int32 = 14
-	IslandMediaArtSize         int32 = 52
-	IslandMediaArtRadius       int32 = 10
-	IslandMediaTitleX          int32 = 80
-	IslandMediaTitleY          int32 = 20
-	IslandMediaTitleWidth      int32 = 220
-	IslandMediaTitleHeight     int32 = 20
-	IslandMediaSubtitleY       int32 = 40
-	IslandMediaSubtitleHeight  int32 = 18
-	IslandMediaEQX             int32 = 314
-	IslandMediaEQY             int32 = 32
-	IslandMediaEQWidth         int32 = 22
-	IslandMediaEQHeight        int32 = 16
-	IslandMediaElapsedX        int32 = 16
-	IslandMediaTimeY           int32 = 72
-	IslandMediaTimeWidth       int32 = 44
-	IslandMediaTimeHeight      int32 = 24
-	IslandMediaTrackX          int32 = 64
-	IslandMediaTrackY          int32 = 81
-	IslandMediaTrackWidth      int32 = 224
-	IslandMediaTrackHeight     int32 = 6
-	IslandMediaSeekY           int32 = 72
-	IslandMediaSeekHeight      int32 = 24
-	IslandMediaTotalX          int32 = 292
-	IslandMediaPrevX           int32 = 100
-	IslandMediaPlayPauseX      int32 = 156
-	IslandMediaNextX           int32 = 212
-	IslandMediaTransportY      int32 = 102
-	IslandMediaTransportWidth  int32 = 40
-	IslandMediaTransportHeight int32 = 36
-	IslandEQBarWidth           int32 = 2
-	IslandEQBarGapCompact      int32 = 2
-	IslandEQBarGapExpanded     int32 = 3
-	IslandEQBarRadius          int32 = 1
-	IslandMediaThumbRadius     int32 = 4
-	IslandMediaTimestampGap    int32 = 4
-	IslandMediaTrackMinWidth   int32 = 120
-	IslandEQInterval                 = time.Second / 30
-
-	// Continuous five-bar synthetic equalizer motion (island section). The
-	// primary travelling wave keeps the bars coherent left to right while each
-	// bar adds a slower independent secondary wave.
-	IslandEQPrimaryPeriod  = 0.50
-	IslandEQPrimaryOffset  = 0.35
-	IslandEQPrimarySlope   = 1.08
-	IslandEQPrimaryAmp     = 3.5
-	IslandEQSecondaryAmp   = 1.5
-	IslandEQBaseHeight     = 9.0
-	IslandEQExpandedOffset = 2.0
-
-	// Compact recording dot geometry (logical pill-local px).
-	IslandCompactRecordingSlot      int32 = 18 // legacy +18 reserve, superseded below
-	IslandCompactRecordingInset     int32 = 12
-	IslandCompactRecordingDotRadius int32 = 3
-	IslandCompactRecordingHitSize   int32 = 20
-	// Unified compact layout: primary ink always ends at W-PrimaryClearance so
-	// the red dot keeps at least 7 px of clear gap.
-	IslandCompactPrimaryClearance int32 = 22
-
-	IslandCompactClockWidth       int32 = 76
-	IslandCompactClockTimeRight   int32 = 54
-	IslandCompactElapsedWidth     int32 = 128
-	IslandCompactElapsedHourWidth int32 = 152
-	IslandCompactElapsedClockCX   int32 = 32
-	IslandCompactElapsedDividerX  int32 = 59
-	IslandCompactElapsedDividerY  int32 = 8
-	IslandCompactElapsedDividerH  int32 = 12
-	IslandCompactElapsedRight     int32 = 106
-	IslandCompactElapsedHourRight int32 = 130
-	IslandCompactMediaRecWidth    int32 = 234
-	IslandCompactOSDWidth         int32 = 232
-	IslandCompactOSDRecWidth      int32 = 242
-	IslandCompactMaxElapsedIndexW int32 = 30
-
-	// Compact workspace row geometry (logical px). Normal rows use a 14x6
-	// active capsule, 4x4 dots and 6 px gaps; overflow rows (>11 workspaces)
-	// use a numbered 34x16 active capsule with 4 px dots/gaps so both full
-	// rows measure 114 px inside 12 px side padding.
-	IslandWorkspaceActiveWidth     = 14.0
-	IslandWorkspaceActiveHeight    = 6.0
-	IslandWorkspaceDotDiameter     = 4.0
-	IslandWorkspaceGap             = 6.0
-	IslandWorkspaceOverflowActiveW = 34.0
-	IslandWorkspaceOverflowActiveH = 16.0
-	IslandWorkspaceOverflowRadius  = 8.0
-	IslandWorkspaceOverflowGap     = 4.0
-	IslandWorkspaceOverflowDot     = 2.0
-	IslandWorkspacePadX            = 12.0
-
-	IslandDateInfoTimeX      int32 = 20
-	IslandDateInfoTimeY      int32 = 25
-	IslandDateInfoTimeWidth  int32 = 312
-	IslandDateInfoTimeHeight int32 = 28
-	IslandDateInfoDateY      int32 = 55
-	IslandDateInfoDateHeight int32 = 22
-	IslandDateInfoSubtitleY  int32 = 83
-	IslandDateInfoSubtitleH  int32 = 18
-
-	// Expanded island wallpaper carousel geometry, in logical pill-local
-	// pixels (584x216 at rest; narrower outputs keep the same vertical
-	// anchors around the resolved pill centre).
-	IslandWallpaperSnapDuration                  = 180 * time.Millisecond
-	IslandWallpaperSearchToggleX           int32 = 16
-	IslandWallpaperSearchToggleY           int32 = 12
-	IslandWallpaperSearchToggleSize        int32 = 32
-	IslandWallpaperSearchToggleRadius      int32 = 16
-	IslandWallpaperSearchFieldMaxWidth     int32 = 296
-	IslandWallpaperSearchFieldHeight       int32 = 32
-	IslandWallpaperSearchFieldRadius       int32 = 16
-	IslandWallpaperSearchHorizontalReserve int32 = 120
-	IslandWallpaperClearHitInsetRight      int32 = 4
-	IslandWallpaperClearHitInsetY          int32 = 2
-	IslandWallpaperClearHitSize            int32 = 28
-	IslandWallpaperClearHitRadius          int32 = 14
-	IslandWallpaperCarouselInsetX          int32 = 12
-	IslandWallpaperCarouselTop             int32 = 54
-	IslandWallpaperCarouselHeight          int32 = 150
-	IslandWallpaperCardCenterY             int32 = 118
-	IslandWallpaperSideOffset              int32 = 172
-	IslandWallpaperOuterOffset             int32 = 312
-	IslandWallpaperFocalWidth              int32 = 192
-	IslandWallpaperFocalHeight             int32 = 108
-	IslandWallpaperFocalRadius             int32 = 12
-	IslandWallpaperSideWidth               int32 = 128
-	IslandWallpaperSideHeight              int32 = 72
-	IslandWallpaperSideRadius              int32 = 8
-	IslandWallpaperCaptionGap              int32 = 6
-	IslandWallpaperFocalCaptionHeight      int32 = 20
-	IslandWallpaperSideCaptionHeight       int32 = 18
-	IslandWallpaperFocusOutline            int32 = 2
-	IslandWallpaperFocusSeparation         int32 = 1
-	IslandWallpaperHoverOutline            int32 = 1
-	IslandWallpaperAppliedBadgeSize        int32 = 20
-	IslandWallpaperAppliedBadgeInset       int32 = 6
-	IslandWallpaperAppliedBadgeRadius      int32 = 10
-	IslandWallpaperErrorClipInset          int32 = 10
-	IslandWallpaperErrorPillHeight         int32 = 26
-	IslandWallpaperErrorPillRadius         int32 = 13
-	IslandWallpaperErrorTextInset          int32 = 10
-
-	// Compact timer pill (124x28, 138x28 with recording dot) and expanded
-	// timer control card (252x108, r28). All values are logical pixels relative
-	// to the pill's top-left corner unless noted.
-	IslandCompactTimerWidth      int32 = 124
-	IslandCompactTimerRecWidth   int32 = 138
-	IslandTimerTextInsetX        int32 = 4
-	IslandTimerCardWidth         int32 = 252
-	IslandTimerCardHeight        int32 = 108
-	IslandTimerHeaderCenterY     int32 = 30
-	IslandTimerHeaderHeight      int32 = 24
-	IslandTimerButtonY           int32 = 56
-	IslandTimerButtonHeight      int32 = 34
-	IslandTimerButtonMarginX     int32 = 16
-	IslandTimerButtonGap         int32 = 8
-	IslandTimerButtonPresetWidth int32 = 68
-	IslandTimerButtonActionWidth int32 = 106
-	IslandTimerButtonRadius      int32 = 17
-	IslandTimerPauseBarWidth     int32 = 2
-	IslandTimerPauseBarHeight    int32 = 8
-	IslandTimerPauseBarGap       int32 = 2
-	IslandTimerPauseBarRadius    int32 = 1
-	IslandTimerPauseTextGap      int32 = 4
-	IslandTimerDoneCueWidth      int32 = 18
-	IslandTimerDoneCueHeight     int32 = 2
-	IslandTimerDoneCueBottom     int32 = 6
-	IslandTimerDoneCueRadius     int32 = 1
 )

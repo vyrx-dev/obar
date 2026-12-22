@@ -105,14 +105,14 @@ func TestManagerDetachesAcrossCloseAndSharesReplacement(t *testing.T) {
 		t.Fatalf("second invocation = %v, want %v", got, want)
 	}
 
-	// Close() must leave detached swaybg running so switching between obar and
-	// opill never drops or flickers the wallpaper.
+	// Close() must leave detached swaybg running so a restart never drops or
+	// flickers the wallpaper.
 	manager1.Close()
 	if !processAlive(pids[1]) {
 		t.Fatalf("detached swaybg %d was killed by Close()", pids[1])
 	}
 
-	// A second Manager (e.g. opill or restarted obar) recognizes the live
+	// A second Manager (e.g. a restarted bar) recognizes the live
 	// detached wallpaper and can replace it cleanly without leaks.
 	manager2 := NewManager()
 	t.Cleanup(manager2.StopAll)

@@ -1,6 +1,6 @@
 # Website & Documentation Redesign Brief (Queued)
 
-> **Execution Gate:** Do **not** begin website implementation until (1) `opill` island work (floating pill + attached notch + multi-resolution verification) is complete and (2) the final `obar` + `opill` TOML configuration architecture (`docs/decisions/0017-config-architecture.md`) is finalized.
+> **Execution Gate:** Do **not** begin website implementation until the final `obar` TOML configuration architecture (`docs/decisions/0017-config-architecture.md`) is finalized.
 
 ---
 
@@ -8,7 +8,7 @@
 
 **Priority order:** **Practicality > Readability > Aesthetics**
 
-Establish **OBAR** (and sibling **opill**) as a recognizable, craft-driven brand — not another generic open-source landing page. Every page, diagram, example, and product screenshot should feel intentional, quiet, cohesive, and immediately useful.
+Establish **OBAR** as a recognizable, craft-driven brand — not another generic open-source landing page. Every page, diagram, example, and product screenshot should feel intentional, quiet, cohesive, and immediately useful.
 
 ### Explicit Non-Goals / Anti-Patterns
 - **No generic AI-generated layouts** (no SaaS hero cards, feature grids with glowing icons, fake testimonials, or marketing fluff).
@@ -35,7 +35,7 @@ Remove both the web Layout Editor and the hoverable Menu Previews workbench comp
 ### Reference: Pond (`https://www.butterfly.so/pond`, `/pond/docs`, `/pond/design`)
 Local reference screenshot: `docs/research/references/pond-annotated-diagram-inspiration.png` (kept locally, gitignored).
 
-What to take from Pond (adapted to OBAR's smaller, focused scope as a Wayland bar + Dynamic Island suite — not a full OS):
+What to take from Pond (adapted to OBAR's smaller, focused scope as a Wayland status bar, not a full OS):
 
 1. **Annotated Real-UI Diagrams (Signature Documentation Pattern)**:
    - Place crisp dark obsidian UI captures/diagrams (`#141414` / `#181818` surface with restrained `#7da680` sage accents) inside a calm, warm-neutral editorial frame.
@@ -45,16 +45,15 @@ What to take from Pond (adapted to OBAR's smaller, focused scope as a Wayland ba
    - Apply this annotated-anatomy format to:
      - The `obar` bar anatomy (left/center/right modules + gestures)
      - Key interactive menus (real captures or clean static diagrams, never brittle JS mockups)
-     - The `opill` island anatomy (Floating Pill & Attached Notch states: Clock → OSD → Workspace → Media → Expanded)
 2. **Documentation First, Not Conventional Wiki Clutter**:
-   - Clear, task-oriented guide structure (Install → First Run → Anatomy & Interaction → Configuration (`config.toml`) → Modules & Backends → `opill` Island → Compositor Integration → Commands/IPC → Troubleshooting → Architecture/Contributing).
+   - Clear, task-oriented guide structure (Install → First Run → Anatomy & Interaction → Configuration (`config.toml`) → Modules & Backends → Compositor Integration → Commands/IPC → Troubleshooting → Architecture/Contributing).
    - Concise numbered steps with exact commands and copy-pasteable `config.toml` snippets (with inline `#` comments).
    - Consider a clean **"View as Markdown"** (`docs.md` / raw markdown export) for LLM/terminal/offline readers, inspired by Pond's `/pond/docs.md`.
    - Quiet, scannable left navigation index without heavy borders or noisy badges.
 3. **Consistent Visual Identity Across Everything**:
-   - The website, documentation diagrams, real product screenshots, `obar`, and `opill` share one unmistakable palette & material language:
+   - The website, documentation diagrams, real product screenshots, and `obar` share one unmistakable palette & material language:
      - Editorial paper/neutral light canvas paired with real obsidian (`#141414`) product frames and OBAR's restrained sage (`#7da680`) accent (plus clean dark mode support consistent with obsidian `#141414`).
-   - Show real engineering craft concisely (like Pond's *Design* / *Engineering* sensibility): honest resource numbers (`22.46 MiB` `obar` idle PSS, `13.60 MiB` `opill` idle PSS, sub-millisecond frame draws across 1×/2×/3× and 60/144/240 Hz), architectural clarity, and zero buzzwords.
+   - Show real engineering craft concisely (like Pond's *Design* / *Engineering* sensibility): honest resource numbers (`22.46 MiB` `obar` idle PSS, sub-millisecond frame draws across 1×/2×/3× and 60/144/240 Hz), architectural clarity, and zero buzzwords.
 
 ---
 
@@ -73,7 +72,7 @@ What to take from Pond (adapted to OBAR's smaller, focused scope as a Wayland ba
 ## 5. Required Content Alignment (At Time of Implementation)
 
 When website work begins, ensure every page reflects the finalized implementation:
-- Final TOML configuration format (`~/.config/obar/config.toml` and `~/.config/opill/config.toml`) and migration note from legacy `layout.json`.
-- Both `obar` and `opill` (including `floating` pill and `notch` attached-to-top styles).
-- Real screenshots captured from the finished `obar` + `opill` builds (sage accent, no bottom selection rails, `Automatic` media picker row, floating pill + attached notch).
+- Final TOML configuration format (`~/.config/obar/config.toml`) and migration note from legacy `layout.json`.
+- The finalized `obar` status bar behavior and interactions.
+- Real screenshots captured from the finished `obar` build (sage accent, no bottom selection rails, `Automatic` media picker row).
 - Cross-distro installation (GitHub Releases `.tar.gz`/`.deb`/`.rpm`/Arch `.pkg.tar.zst`, AUR `obar-bin`, Nix flake, build from source) and `OBAR_RECORD_CMD` / native `pidfd` recording stop.

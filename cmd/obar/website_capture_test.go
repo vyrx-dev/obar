@@ -15,7 +15,6 @@ import (
 	"github.com/vyrx-dev/obar/internal/audio"
 	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/battery"
-	"github.com/vyrx-dev/obar/internal/island"
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/mpris"
 	"github.com/vyrx-dev/obar/internal/network"
@@ -609,44 +608,6 @@ func TestWebsiteCaptures(t *testing.T) {
 			288-24, float64(y)+float64(theme.OSDHeight)/2, 288, float64(osdHeight)))
 	}
 	writer.save(t, "osd-states.png", "osd-states", osdBase, 288, osdHeight, osdOrigin, osdAnchors)
-
-	// Compact playing media pill on the same wallpaper without a bar rail.
-	compactFrame := island.Frame{
-		Mode:       island.ModeMedia,
-		Now:        now,
-		Media:      island.MediaInfo{Title: bar.WebsiteMediaTitle, Artist: bar.WebsiteMediaArtist, Playing: true, Visible: true},
-		PillW:      220,
-		PillH:      28,
-		PillRadius: 14,
-	}
-	compactPill := island.RenderWebsitePill(websiteCaptureScale, faces, compactFrame)
-	compactOrigin := int32(360)
-	compactHeight := int32(6) + 28 + 16
-	compactBase := writer.scene.Crop(compactOrigin, 288, compactHeight)
-	compactOffsetX := int32(34) - compactPill.Pill.X
-	if compactOffsetX+compactPill.Pill.X != 34 {
-		t.Fatalf("compact pill offset = %d, want left 34", compactOffsetX+compactPill.Pill.X)
-	}
-	compactPill.Surface.Composite(compactBase, compactOffsetX, 0)
-	writer.save(t, "pill-media.png", "pill-media", compactBase, 288, compactHeight, compactOrigin, nil)
-
-	// Expanded media controls in the native expanded tier.
-	expandedFrame := island.Frame{
-		Mode:       island.ModeExpanded,
-		Panel:      island.PanelMedia,
-		Now:        now,
-		Media:      island.MediaInfo{Title: bar.WebsiteMediaTitle, Artist: bar.WebsiteMediaArtist, Playing: true, Visible: true},
-		PillW:      float64(theme.IslandMediaWidth),
-		PillH:      float64(theme.IslandMediaHeight),
-		PillRadius: float64(theme.IslandPanelRadius),
-	}
-	expandedPill := island.RenderWebsitePill(websiteCaptureScale, faces, expandedFrame)
-	expandedOrigin := int32(300)
-	expandedHeight := int32(6) + int32(theme.IslandMediaHeight) + 16
-	expandedBase := writer.scene.Crop(expandedOrigin, 376, expandedHeight)
-	expandedOffsetX := int32(16) - expandedPill.Pill.X
-	expandedPill.Surface.Composite(expandedBase, expandedOffsetX, 0)
-	writer.save(t, "pill-expanded.png", "pill-expanded", expandedBase, 376, expandedHeight, expandedOrigin, nil)
 
 	if err := websitecapture.WriteManifest(filepath.Join(outDir, "screenshots", "manifest.json"), writer.manifest); err != nil {
 		t.Fatalf("write manifest: %v", err)

@@ -171,9 +171,9 @@ func newCountingClient(t *testing.T) (*Client, *readCounts) {
 			counts.disk.Add(1)
 			return unix.Statfs_t{Blocks: 100, Bfree: 40}, nil
 		},
-		recording: func(string, int) (RecordingInfo, bool, error) {
+		recording: func(string, int) (bool, error) {
 			counts.recording.Add(1)
-			return RecordingInfo{PID: 42, StartTicks: 99}, true, nil
+			return true, nil
 		},
 	}
 	return c, counts

@@ -320,7 +320,7 @@ func (g *commandGate) begin() bool { return g.busy.CompareAndSwap(false, true) }
 func (g *commandGate) finish()     { g.busy.Store(false) }
 
 // commandConflict rejects combining two one-shot CLI commands in one call.
-func commandConflict(menu, bar, wallpaper, notifications, wiki, support, osd, switchCmd bool) string {
+func commandConflict(menu, bar, wallpaper, notifications, wiki, support, osd bool) string {
 	var first string
 	for _, command := range []struct {
 		name string
@@ -328,7 +328,6 @@ func commandConflict(menu, bar, wallpaper, notifications, wiki, support, osd, sw
 	}{
 		{"--wiki", wiki},
 		{"--support", support},
-		{"--switch", switchCmd},
 		{"--notify", notifications},
 		{"--menu", menu},
 		{"--bar", bar},
@@ -368,7 +367,6 @@ func writeUsage() {
 	fmt.Fprint(out, "\nCommands:\n")
 	fmt.Fprintln(out, "  obar --wiki                           open the documentation wiki (vyrx-dev.github.io/obar) in your browser and exit")
 	fmt.Fprintln(out, "  obar --support                        open the Ko-fi support page (ko-fi.com/vyrxx) in your browser and exit")
-	fmt.Fprintln(out, "  obar --switch [toggle|obar|opill]     seamlessly switch between obar and opill and exit")
 	fmt.Fprintln(out, "  obar --menu [name]                    open a card on the focused output; bare --menu or `list` prints the names")
 	fmt.Fprintln(out, "  obar --bar [toggle|show|hide]         show, hide or toggle the bar on every output; bare --bar toggles")
 	fmt.Fprintln(out, "  obar --notify [dismiss-all|restore|history|dnd [toggle|on|off]]  control the notification daemon")

@@ -29,6 +29,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/brightness"
 	"github.com/vyrx-dev/obar/internal/clock"
 	"github.com/vyrx-dev/obar/internal/github"
+	"github.com/vyrx-dev/obar/internal/ipc"
 	"github.com/vyrx-dev/obar/internal/lastupdate"
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/modules"
@@ -40,7 +41,6 @@ import (
 	"github.com/vyrx-dev/obar/internal/powerprofile"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/settings"
-	"github.com/vyrx-dev/obar/internal/shellswitch"
 	"github.com/vyrx-dev/obar/internal/system"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/timer"
@@ -936,8 +936,6 @@ func main() {
 	githubEnabled := flag.Bool("github", true, "show the read-only GitHub notifications module when gh is available")
 	var wallpaperDirFlags wallpaperDirs
 	flag.Var(&wallpaperDirFlags, "wallpaper-dir", "directory to scan for wallpapers (repeatable; overrides wallpaper.dir in config.toml)")
-	var switchCommand shellswitch.Flag
-	flag.Var(&switchCommand, "switch", "seamlessly switch between obar and opill: toggle (default), obar, or opill")
 	wall := registerWallpaperFlags(flag.CommandLine)
 	menuCommand := registerMenuFlags(flag.CommandLine)
 	barCommand := registerBarFlags(flag.CommandLine)
@@ -958,21 +956,9 @@ func main() {
 		fmt.Println("obar", version)
 		return
 	}
-	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set, notifyCommand.set, *openDocumentation, *openSupportPage, osdSet, switchCommand.SetFlag); conflict != "" {
+	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set, notifyCommand.set, *openDocumentation, *openSupportPage, osdSet); conflict != "" {
 		fmt.Fprintf(os.Stderr, "obar: %s\n", conflict)
 		os.Exit(2)
-	}
-	if switchCommand.SetFlag {
-		target, err := switchCommand.ResolveTarget(flag.Args())
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "obar: switch: %v\n", err)
-			os.Exit(2)
-		}
-		if _, err := shellswitch.Switch(shellswitch.ShellObar, target); err != nil {
-			fmt.Fprintf(os.Stderr, "obar: switch: %v\n", err)
-			os.Exit(1)
-		}
-		return
 	}
 	if *openDocumentation || *openSupportPage {
 		if len(flag.Args()) > 0 {
@@ -1048,8 +1034,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "obar: wallpaper: %v\n", err)
 			os.Exit(1)
 		}
-		fallbackPath, _ := opillCommandSocketPath()
-		os.Exit(runWallpaperCommandWithFallback(path, fallbackPath, verb, arg, os.Stdout, os.Stderr))
+		os.Exit(runWallpaperCommand(path, verb, arg, os.Stdout, os.Stderr))
 	}
 	if osdSet {
 		percent, err := osdCommandFromArgs(append([]string{*osdCommand}, flag.Args()...))
@@ -1062,8 +1047,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "obar: osd: %v\n", err)
 			os.Exit(1)
 		}
-		fallbackPath, _ := opillCommandSocketPath()
-		os.Exit(runOSDCommandWithFallback(path, fallbackPath, percent, os.Stdout, os.Stderr))
+		os.Exit(runOSDCommand(path, percent, os.Stdout, os.Stderr))
 	}
 	if *margin < 0 {
 		log.Fatalf("obar: -margin must not be negative, got %d", *margin)
@@ -1077,15 +1061,16 @@ func main() {
 		log.Fatalf("obar: -position must be top or bottom, got %q", *position)
 	}
 
-	switchHandle, lockErr := shellswitch.Register(shellswitch.ShellObar)
-	if errors.Is(lockErr, shellswitch.ErrAlreadyRunning) {
+	instanceSocket, instancePathErr := commandSocketPath()
+	if instancePathErr != nil {
+		log.Printf("obar: session lock: %v", instancePathErr)
+	} else if instanceLock, lockErr := ipc.AcquireInstance(instanceSocket); errors.Is(lockErr, ipc.ErrAlreadyRunning) {
 		fmt.Fprintf(os.Stderr, "obar: another instance is already running\n")
 		os.Exit(1)
-	}
-	if lockErr != nil {
+	} else if lockErr != nil {
 		log.Printf("obar: session lock: %v", lockErr)
 	} else {
-		defer switchHandle.Close()
+		defer instanceLock.Close()
 	}
 
 	// Register the directory watch before the startup read so an edit that
@@ -1136,8 +1121,9 @@ func main() {
 		Margin:   int32(*margin),
 	}
 
-	// The CLI socket is display-scoped. A second bar on the same session logs
-	// once and runs without it, so no invocation becomes illegal.
+	// The CLI socket is display-scoped. A duplicate bar on the same display
+	// already exited 1 when AcquireInstance failed; recoverable listener setup
+	// failures log once so the bar still runs without IPC.
 	ipcDisplay := filepath.Base(os.Getenv("WAYLAND_DISPLAY"))
 	var ipcCommands <-chan ipcRequest
 	closeIPC := func() {}
@@ -4847,17 +4833,14 @@ func main() {
 	onFirstFrame := func() {
 		firstFrameOnce.Do(func() {
 			fmt.Printf("first-frame-us=%d\n", time.Since(startedAt).Microseconds())
-			// A replacement launched by shellswitch waits on this readiness
-			// acknowledgement before the switch mutex is released.
-			shellswitch.NotifyReady()
 			// Brightness starts only after the first frame, so a cold start
 			// never waits on the sysfs scan.
 			select {
 			case osdBrightnessStarts <- struct{}{}:
 			default:
 			}
-			// The remembered wallpaper is re-applied now, because the manager
-			// killed the previous bar's swaybg children on shutdown.
+			// The remembered wallpaper is re-applied now so a restarted bar
+			// restores its saved selection.
 			select {
 			case wallpaperRestoreStarts <- struct{}{}:
 			default:

@@ -3,7 +3,6 @@ package mpris
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"errors"
 	"os/exec"
 	"path/filepath"
@@ -148,10 +147,6 @@ type fakePlayer struct {
 	trackID        string
 	lengthMicros   int64
 	positionMicros int64
-	extra          map[string]dbus.Variant
-	positionReads  int
-	setPositions   []int64
-	seekOffsets    []int64
 	calls          []string
 	conn           *dbus.Conn
 }
@@ -202,9 +197,6 @@ func (f *fakePlayer) GetAll(interfaceName string) (map[string]dbus.Variant, *dbu
 		"PlaybackStatus": dbus.MakeVariant(f.status),
 		"Metadata":       dbus.MakeVariant(f.metadataLocked()),
 	}
-	for key, value := range f.extra {
-		properties[key] = value
-	}
 	return properties, nil
 }
 
@@ -216,14 +208,10 @@ func (f *fakePlayer) Get(interfaceName, propertyName string) (dbus.Variant, *dbu
 	}
 	switch propertyName {
 	case "Position":
-		f.positionReads++
 		return dbus.MakeVariant(f.positionMicros), nil
 	case "PlaybackStatus":
 		return dbus.MakeVariant(f.status), nil
 	default:
-		if value, ok := f.extra[propertyName]; ok {
-			return value, nil
-		}
 		return dbus.MakeVariant(""), dbus.NewError("org.freedesktop.DBus.Error.UnknownProperty", nil)
 	}
 }
@@ -259,7 +247,6 @@ func (f *fakePlayer) Next() *dbus.Error {
 func (f *fakePlayer) SetPosition(trackID dbus.ObjectPath, position int64) *dbus.Error {
 	f.mu.Lock()
 	f.calls = append(f.calls, "SetPosition:"+string(trackID))
-	f.setPositions = append(f.setPositions, position)
 	f.positionMicros = position
 	f.mu.Unlock()
 	return nil
@@ -268,28 +255,9 @@ func (f *fakePlayer) SetPosition(trackID dbus.ObjectPath, position int64) *dbus.
 func (f *fakePlayer) seekOffset(offset int64) *dbus.Error {
 	f.mu.Lock()
 	f.calls = append(f.calls, "Seek")
-	f.seekOffsets = append(f.seekOffsets, offset)
 	f.positionMicros += offset
 	f.mu.Unlock()
 	return nil
-}
-
-func (f *fakePlayer) positionReadCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.positionReads
-}
-
-func (f *fakePlayer) setPositionCalls() []int64 {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]int64(nil), f.setPositions...)
-}
-
-func (f *fakePlayer) seekCalls() []int64 {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]int64(nil), f.seekOffsets...)
 }
 
 func (f *fakePlayer) called() []string {
@@ -487,111 +455,6 @@ func TestManualPlayerSelectionOnPrivateBus(t *testing.T) {
 	restarted.identity = "mpd"
 	restarted.mu.Unlock()
 	waitForState(t, client, State{Text: "kensuke ushio • Bomb", Title: "Bomb", Visible: true})
-}
-
-func TestGenerationBoundOperationsAndOwnerReplacementOnPrivateBus(t *testing.T) {
-	startPrivateSessionBus(t)
-
-	fake := startFakePlayer(t, "org.mpris.MediaPlayer2.mpd", "Playing", []string{"kensuke ushio"}, "in the pool")
-	fake.mu.Lock()
-	fake.trackID = "/org/mpd/Track/7"
-	fake.lengthMicros = int64((2 * time.Minute) / time.Microsecond)
-	fake.positionMicros = int64((30 * time.Second) / time.Microsecond)
-	fake.extra = map[string]dbus.Variant{
-		"CanControl":    dbus.MakeVariant(true),
-		"CanPlay":       dbus.MakeVariant(true),
-		"CanPause":      dbus.MakeVariant(true),
-		"CanGoNext":     dbus.MakeVariant(true),
-		"CanGoPrevious": dbus.MakeVariant(true),
-		"CanSeek":       dbus.MakeVariant(true),
-		"Rate":          dbus.MakeVariant(1.25),
-	}
-	fake.mu.Unlock()
-
-	client := New()
-	t.Cleanup(client.Close)
-	waitForState(t, client, State{Text: "kensuke ushio • in the pool", Title: "in the pool", Visible: true})
-
-	track, ok := client.NowPlaying()
-	if !ok || track.TrackGeneration == 0 || !track.CanSeek || track.Rate != 1.25 {
-		t.Fatalf("NowPlaying = %+v (ok=%v)", track, ok)
-	}
-	generation := track.TrackGeneration
-	selected, owner, err := client.SelectedForGeneration(generation)
-	if err != nil || owner == "" || selected.TrackID != track.TrackID {
-		t.Fatalf("SelectedForGeneration = (%+v, %q, %v)", selected, owner, err)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if err := client.CallOwner(ctx, owner, "SetPosition", dbus.ObjectPath(track.TrackID), int64(45*time.Second/time.Microsecond)); err != nil {
-		t.Fatalf("CallOwner SetPosition: %v", err)
-	}
-	if err := client.CallOwner(ctx, owner, "Seek", int64(10*time.Second/time.Microsecond)); err != nil {
-		t.Fatalf("CallOwner Seek: %v", err)
-	}
-	if got := fake.setPositionCalls(); !slices.Equal(got, []int64{45_000_000}) {
-		t.Fatalf("SetPosition arguments = %v, want [45000000]", got)
-	}
-	if got := fake.seekCalls(); !slices.Equal(got, []int64{10_000_000}) {
-		t.Fatalf("Seek arguments = %v, want [10000000]", got)
-	}
-
-	if err := fake.conn.Emit(mprisPath, playerInterface+".Seeked", int64(50_000_000)); err != nil {
-		t.Fatalf("emit Seeked: %v", err)
-	}
-	select {
-	case <-client.Seeked():
-	case <-time.After(2 * time.Second):
-		t.Fatal("Seeked signal was not delivered")
-	}
-	if pos, _, ok := client.LastSeek(); !ok || pos != 50*time.Second {
-		t.Fatalf("LastSeek = (%v, ok=%v), want 50s", pos, ok)
-	}
-
-	// Replace the unique owner behind the same well-known name with identical
-	// metadata. The old generation must be rejected without reading Position
-	// from the new owner.
-	fake.conn.Close()
-	restarted := startFakePlayer(t, "org.mpris.MediaPlayer2.mpd", "Playing", []string{"kensuke ushio"}, "in the pool")
-	restarted.mu.Lock()
-	restarted.trackID = "/org/mpd/Track/7"
-	restarted.lengthMicros = int64((2 * time.Minute) / time.Microsecond)
-	restarted.positionMicros = int64((60 * time.Second) / time.Microsecond)
-	restarted.extra = map[string]dbus.Variant{
-		"CanControl": dbus.MakeVariant(true),
-		"CanPlay":    dbus.MakeVariant(true),
-		"CanPause":   dbus.MakeVariant(true),
-		"CanSeek":    dbus.MakeVariant(true),
-	}
-	restarted.mu.Unlock()
-
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if current, ok := client.NowPlaying(); ok && current.TrackGeneration > generation {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("owner replacement did not publish a newer generation")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if _, _, err := client.SelectedForGeneration(generation); !errors.Is(err, ErrStaleTrack) {
-		t.Fatalf("stale generation after owner replacement = %v, want ErrStaleTrack", err)
-	}
-	if _, ok := client.PositionForGeneration(context.Background(), generation); ok {
-		t.Fatal("stale PositionForGeneration returned a position")
-	}
-	if reads := restarted.positionReadCount(); reads != 0 {
-		t.Fatalf("stale position request read the replaced owner %d times", reads)
-	}
-	current, _ := client.NowPlaying()
-	if pos, ok := client.PositionForGeneration(context.Background(), current.TrackGeneration); !ok || pos != 60*time.Second {
-		t.Fatalf("current PositionForGeneration = (%v, ok=%v), want 60s", pos, ok)
-	}
-	if reads := restarted.positionReadCount(); reads != 1 {
-		t.Fatalf("current position reads = %d, want 1", reads)
-	}
 }
 
 func TestControlsWithoutPlayerReturnErrNoPlayer(t *testing.T) {

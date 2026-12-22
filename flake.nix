@@ -12,7 +12,7 @@
         version = "0.1.0";
         src = ./.;
         vendorHash = "sha256-keQczICBSB4olUSf7bPUcGWdDBfe9ZFeBEBc6Zin61M=";
-        subPackages = [ "cmd/obar" "cmd/opill" ];
+        subPackages = [ "cmd/obar" ];
         nativeBuildInputs = with pkgs; [ pkg-config ];
         buildInputs = with pkgs; [
           freetype
@@ -23,7 +23,7 @@
         env.CGO_ENABLED = 1;
         ldflags = [ "-s" "-w" "-X" "main.version=${finalAttrs.version}" ];
         meta = {
-          description = "Lightweight native Wayland status bar and Dynamic Island companion";
+          description = "Lightweight native Wayland status bar";
           homepage = "https://github.com/vyrx-dev/obar";
           license = pkgs.lib.licenses.mit;
           mainProgram = "obar";

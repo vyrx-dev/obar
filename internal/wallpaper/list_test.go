@@ -36,36 +36,6 @@ func TestListMissingDirectory(t *testing.T) {
 	}
 }
 
-func TestValidateSourceRejectsChangedMetadataAndSymlinks(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "a.png")
-	writeTestPNG(t, path, 2, 2, color.White)
-	info, err := os.Lstat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := ValidateSource(path, []string{dir}, info.Size(), info.ModTime().UnixNano()); err != nil {
-		t.Fatalf("valid source rejected: %v", err)
-	}
-	if err := ValidateSource(path, []string{dir}, info.Size()+1, info.ModTime().UnixNano()); err == nil {
-		t.Fatal("size mismatch accepted")
-	}
-	if err := ValidateSource(path, []string{dir}, info.Size(), info.ModTime().UnixNano()+1); err == nil {
-		t.Fatal("mtime mismatch accepted")
-	}
-	link := filepath.Join(dir, "link.png")
-	if err := os.Symlink(path, link); err != nil {
-		t.Fatal(err)
-	}
-	linkInfo, err := os.Lstat(link)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := ValidateSource(link, []string{dir}, linkInfo.Size(), linkInfo.ModTime().UnixNano()); err == nil {
-		t.Fatal("symlink accepted as a wallpaper source")
-	}
-}
-
 func TestInRoots(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "a.png")

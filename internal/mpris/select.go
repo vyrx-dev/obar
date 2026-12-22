@@ -29,25 +29,18 @@ func parsePlaybackStatus(value string) playbackStatus {
 // player is the in-memory cache for one bus name. The timestamps exist only for
 // selection and are never written to disk.
 type player struct {
-	busName       string
-	key           string
-	identity      string
-	owner         string
-	status        playbackStatus
-	artists       []string
-	title         string
-	album         string
-	artURL        string
-	trackID       string
-	length        time.Duration
-	kdeConnect    bool
-	canControl    bool
-	canPlay       bool
-	canPause      bool
-	canGoNext     bool
-	canGoPrevious bool
-	canSeek       bool
-	rate          float64
+	busName    string
+	key        string
+	identity   string
+	owner      string
+	status     playbackStatus
+	artists    []string
+	title      string
+	album      string
+	artURL     string
+	trackID    string
+	length     time.Duration
+	kdeConnect bool
 
 	lastActivity time.Time
 	playingSince time.Time

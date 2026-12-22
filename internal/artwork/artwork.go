@@ -1,5 +1,5 @@
 // Package artwork turns an MPRIS mpris:artUrl into one square album cover for
-// the media card and opill. It accepts local file:// paths, data: URIs and
+// the media card. It accepts local file:// paths, data: URIs and
 // secure public HTTPS artwork (including legacy Spotify image URLs rewritten
 // to the public CDN), decodes JPEG/PNG/GIF/WebP with the standard library and
 // golang.org/x/image/webp, centre-crops and scales to the requested thumbnail

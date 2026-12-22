@@ -2,30 +2,33 @@
 
 Active roadmap for **OBAR**. Current architecture, invariants, and benchmark baseline live in [PROGRESS.md](PROGRESS.md); deferred release, packaging, and repository operations live in [check-later.md](check-later.md).
 
-## Active Priority 1: `opill` Companion
+## Active Priority 1: Performance Verification & Configuration Architecture
 
-- Companion-specific roadmap, IPC contract, visual polish, and architectural decisions live in [OPILL_TODO.md](OPILL_TODO.md).
-- [ ] **Cross-resolution & refresh-rate performance verification (`obar` + `opill`)**
-  - Ensure both `obar` and `opill` perform smoothly across common display scales and resolutions (`1080p 1×`, `1440p 1×/1.5×`, `4K 2×`, `3×`, ultrawide) and refresh rates (`60`, `120`, `144`, `240 Hz`), measuring PSS/RSS, CPU, and draw-time headroom after every meaningful addition.
-
-## Active Priority 2: Configuration Architecture & Wallpaper
-
-- [x] **Migrate configuration to TOML (`config.toml`), shared detached wallpaper management & seamless switching**
+- [ ] **Cross-resolution & refresh-rate performance verification**
+  - Ensure `obar` performs smoothly across common display scales and resolutions (`1080p 1×`, `1440p 1×/1.5×`, `4K 2×`, `3×`, ultrawide) and refresh rates (`60`, `120`, `144`, `240 Hz`), measuring PSS/RSS, CPU, and draw-time headroom after every meaningful addition.
+- [x] **Migrate configuration to TOML (`config.toml`) and restart-safe detached wallpaper management**
   - See [docs/decisions/0017-config-architecture.md](docs/decisions/0017-config-architecture.md).
-  - Separate sibling XDG configs with shared conventions: `~/.config/obar/config.toml` and `~/.config/opill/config.toml`.
-  - Comment-preserving surgical TOML key patcher for `obar` interactive saves + automatic backward-compatible import from legacy `layout.json`.
-  - Detached `swaybg` wallpaper management (`internal/wallpaper`, `Setsid` + shared display-scoped `pidfd`-verified runtime registry) so switching shells preserves the desktop wallpaper.
-  - Built-in managed shell switcher (`obar --switch` / `opill --switch` via `internal/shellswitch`, display-scoped flock session locks + race-free `pidfd` shutdown + startup readiness acknowledgement) so managed transitions cleanly release the outgoing shell's exclusive zone before starting the replacement.
+  - Single XDG config `${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml` with a comment-preserving surgical TOML key patcher for interactive saves and automatic backward-compatible import from legacy `layout.json`.
+  - Detached `swaybg` wallpaper management (`internal/wallpaper`, `Setsid` + shared display-scoped `pidfd`-verified runtime registry) with restart-safe state so a restarted bar preserves the desktop wallpaper.
 - [ ] **Configurable wallpaper provider**
   - Keep `swaybg` as the default wallpaper provider (avoiding unnecessary fallback chains).
   - Allow users to explicitly select a wallpaper provider in `[wallpaper]` config (e.g. `swaybg`, `awww`/`swww`, `hyprpaper`, `wpaperd`, `mpvpaper`, `wbg`) once a second provider is implemented in `internal/wallpaper`.
 
-## Queued Priority 3: Website & Documentation Redesign (After Island + Config)
+## Queued Priority 2: Website & Documentation Redesign (After TOML Config)
 
-- [ ] **Redesign `website/` into structured brand documentation (gated until `opill` + TOML config are finalized)**
+- [ ] **Redesign `website/` into structured brand documentation (gated until TOML config is finalized)**
   - See [docs/research/website-redesign.md](docs/research/website-redesign.md) and local references in `docs/research/references/` (gitignored).
   - Completely remove the web Layout Editor (`builder.html`/`builder.js`/`builder.css`) and interactive Menu Previews (`modules.html` workbench + `site.js`/`style.css` rules) with zero dead code or stale links.
-  - Adopt annotated real-UI anatomy diagrams with dashed leader callouts (inspired by `https://www.butterfly.so/pond` docs), clear task-oriented documentation, `npx skills add Leonxlnx/taste-skill`, consistent visual identity across site/docs/screenshots/`obar`/`opill`, and **Practicality > Readability > Aesthetics** with zero generic AI layouts or marketing fluff.
+  - Adopt annotated real-UI anatomy diagrams with dashed leader callouts (inspired by `https://www.butterfly.so/pond` docs), clear task-oriented documentation, `npx skills add Leonxlnx/taste-skill`, consistent visual identity across site/docs/screenshots/`obar`, and **Practicality > Readability > Aesthetics** with zero generic AI layouts or marketing fluff.
+
+## Bar Follow-ups (After Standalone Split)
+
+- [ ] **Re-apply `1293720` horizontal touchpad routing**
+  - Rebase and verify the single-commit `feat/obar-touchpad-scroll` branch (`1293720`) onto the standalone bar: horizontal axis routing in `internal/wl`, single-step menu and wallpaper scroll consumers, workspace scroll integration, and regression tests. Preserve finger `axis_stop` rearm and non-finger `180 ms` idle rearm.
+- [ ] **Wallpaper preview hierarchy within the existing 960 px width**
+  - Refine the picker's preview hierarchy inside the existing `960 px` `WallpaperMenuWidth` card without widening it. The revised design note supersedes the earlier `1136 px` proposal; do not widen the menu.
+- [ ] **Investigate fast-scroll blanking**
+  - Diagnose blank previews during fast wallpaper scrolling by checking preview offset growth, LRU eviction, and worker queue starvation; address with bounded retention and scheduling rather than idle timers.
 
 ## Compositors & Wayland
 
@@ -63,4 +66,4 @@ Active roadmap for **OBAR**. Current architecture, invariants, and benchmark bas
 
 - **Client-side wallpaper blur fallback**: Compositors without `xray` blur (`niri` 26.04 and Hyprland support `xray`; stock Sway/labwc/river lack blur and KWin lacks `xray`) keep opaque `1.0` as the clean default rather than taking heavy client-side wallpaper snapshots.
 - **Remote HTTP(S) cover art fetching**: MPRIS cover art stays local `file://` and `data:` only to avoid pulling `net/http` + TLS (~4.9 MB binary growth) into the bar.
-- **Plugin API, config DSL, or separate theme files**: OBAR and `opill` stay compiled native binaries with one declarative config file each (`config.toml`, see ADR 0017) and theme tokens compiled in `internal/theme/theme.go`.
+- **Plugin API, config DSL, or separate theme files**: OBAR stays a compiled native binary with one declarative config file (`config.toml`, see ADR 0017) and theme tokens compiled in `internal/theme/theme.go`.

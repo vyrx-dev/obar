@@ -2,7 +2,7 @@
 
 OBAR is a lightweight, native Go Wayland status bar (`wl_shm` ARGB8888 + FreeType + `zwlr_layer_shell_v1`). It has zero GTK, Qt, QML, EGL, or web runtime dependencies.
 
-Read [PROGRESS.md](PROGRESS.md) for current status and invariants, [TODO.md](TODO.md) for active `obar` roadmap work, [OPILL_TODO.md](OPILL_TODO.md) for the `opill` companion roadmap and current limitations, and [check-later.md](check-later.md) for deferred release, packaging, and ops items.
+Read [PROGRESS.md](PROGRESS.md) for current status and invariants, [TODO.md](TODO.md) for active `obar` roadmap work, and [check-later.md](check-later.md) for deferred release, packaging, and ops items.
 
 ## Priorities
 
@@ -14,11 +14,8 @@ Read [PROGRESS.md](PROGRESS.md) for current status and invariants, [TODO.md](TOD
 
 | Path | Responsibility |
 |---|---|
-| `cmd/obar/` | Entry point, CLI flags, IPC server (`--menu`, `--bar`, `--notify`, `--wall`, `--osd`, `--switch`), event loop, module & card wiring |
-| `cmd/opill/` | Floating pill / dynamic island companion entry point, flags, and `--switch` handling |
-| `internal/island/` | `opill` island state, rendering, pill config loader (`opill/config.toml`), gestures, and shell transitions |
-| `internal/ipc/` | Shared Unix socket client/server transport with line bounds and one-shot command delivery |
-| `internal/shellswitch/` | Advisory display locks and graceful `obar` ↔ `opill` switching |
+| `cmd/obar/` | Entry point, CLI flags, IPC server (`--menu`, `--bar`, `--notify`, `--wall`, `--osd`), event loop, module & card wiring |
+| `internal/ipc/` | Unix socket client/server transport with line bounds, one-shot command delivery, and the display-scoped instance lock |
 | `internal/wl/` | Wayland client, `wl_shm` buffers, `LayerSurface`, seat/pointer/keyboard routing, `RoundedBlurRects` (`ext_background_effect_v1`) |
 | `internal/wl/proto/` | Committed generated bindings: `layershell` (`zwlr_layer_shell_v1`) and `backgroundeffect` (`ext_background_effect_v1`) |
 | `internal/render/` | ARGB8888 software canvas, FreeType + fontconfig text, supersampled rounded rects/strokes, easing, `Ellipsize` |
@@ -53,7 +50,7 @@ Read [PROGRESS.md](PROGRESS.md) for current status and invariants, [TODO.md](TOD
 
 ## Core Invariants
 
-- **No config DSL or theme file**: `obar` reads `${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml` with sections `[bar]` (`position`, `surface_opacity`, `border_radius`, `workspace_style`, `tray_mode`), `[overlays]` (`notify_position`, `osd_position`), `[modules]` (`left`, `center`, `right`, `text`, optional `hidden`), `[media]` (`player`, `compact`), `[timer]` (`progress`), `[disk]` (`paths`), and `[wallpaper]` (`dir`). Legacy `layout.json` is automatically imported once into `config.toml` when `config.toml` is missing, with the legacy file kept intact. `opill` reads `${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml` (`[island]` `surface_opacity` / `exclusive_zone` / `output`, `[media]` `player`, `[wallpaper]` `dir`) and requires a restart to apply edits. `wallpaper.dir` defaults to `<XDG Pictures>/Wallpapers` (`~/Pictures/Wallpapers`) and scans only that configured directory (overridden by `-wallpaper-dir`). `timer.progress` defaults to true; setting it to false hides the timer line without disabling alarms. Machine-specific overrides use CLI flags; visual tokens belong in `internal/theme/theme.go`.
+- **No config DSL or theme file**: `obar` reads `${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml` with sections `[bar]` (`position`, `surface_opacity`, `border_radius`, `workspace_style`, `tray_mode`), `[overlays]` (`notify_position`, `osd_position`), `[modules]` (`left`, `center`, `right`, `text`, optional `hidden`), `[media]` (`player`, `compact`), `[timer]` (`progress`), `[disk]` (`paths`), and `[wallpaper]` (`dir`). Legacy `layout.json` is automatically imported once into `config.toml` when `config.toml` is missing, with the legacy file kept intact. `wallpaper.dir` defaults to `<XDG Pictures>/Wallpapers` (`~/Pictures/Wallpapers`) and scans only that configured directory (overridden by `-wallpaper-dir`). `timer.progress` defaults to true; setting it to false hides the timer line without disabling alarms. Machine-specific overrides use CLI flags; visual tokens belong in `internal/theme/theme.go`.
 - **Placement**: Only top and bottom are valid bar edges. Keep left, center and right as module sections. Resolve notifications and OSD independently through `theme.OverlayPlacement`. Auto follows the opposite edge on every move. A pinned overlay on the bar edge clears its height and margin.
 - **Backend demand**: Check `cmd/obar/lifecycle.go` before adding a backend. A hidden module may still have an open IPC card. Preserve shared services such as volume OSD when hiding their module.
 - **Theme is the single source of truth**: Never hardcode colors, radii, paddings, or durations in renderers or cards.
@@ -61,17 +58,11 @@ Read [PROGRESS.md](PROGRESS.md) for current status and invariants, [TODO.md](TOD
 - **Event-driven idle contract**: Use D-Bus signals, inotify, `poll(2)`, or compositor events. Never add per-module polling loops or idle timers. Closed cards, hidden OSDs, and empty notification strips must hold zero timers and zero buffers. Unchanged snapshots must skip repaints.
 - **Resilience**: A failing backend shows a placeholder (or hides cleanly) and logs once (`sync.Once`/`sync.Map`). Never crash the bar.
 - **Security & durability bounds**:
-  - IPC sockets (`$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock` and `$XDG_RUNTIME_DIR/opill-$WAYLAND_DISPLAY.sock`): 4096 B max line, max 16 concurrent handlers, read/write deadlines.
-  - `config.toml` (`obar` and `opill`): 1 MiB read/write cap; `obar` saves via surgical comment-preserving TOML patch, temp file + `fsync` + rename + parent-dir sync, serialized via `updateMu` and save sequencers; legacy `layout.json` is read-only fallback/import input and is never removed.
+  - IPC socket (`$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock`): 4096 B max line, max 16 concurrent handlers, read/write deadlines.
+  - Instance lock: acquire a nonblocking exclusive `flock` on `$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock.instance` with mode `0600`, held via `defer instanceLock.Close()` for the full process lifetime. A second bar on the same display exits `1`; the lock is never unlinked or written to, and different displays do not contend.
+  - `config.toml`: 1 MiB read/write cap; `obar` saves via surgical comment-preserving TOML patch, temp file + `fsync` + rename + parent-dir sync, serialized via `updateMu` and save sequencers; legacy `layout.json` is read-only fallback/import input and is never removed.
   - Subprocesses: always pass `exec.CommandContext` with timeouts/deadlines (never poll via shell-out), validate external URLs (`https://github.com/...`), pass absolute paths to ImageMagick, and bound concurrent image decodes and caches (tray cache cap: 128).
-- **Decoupled `opill` UX & interaction invariants**:
-  - `cmd/opill` and `internal/island` must never import `internal/bar` or `internal/menu`.
-  - **Instant press-to-expand**: Left-clicking compact Clock/Media/Timer expands immediately on `BtnLeft` press (Timer opens `PanelTimer`; Clock/Media open `PanelMedia`/Date/Info); do not add release-deferred pointer click-and-drag gestures on the 28 px pill.
-  - **Single-flick horizontal scroll**: Compact Media ↔ Clock ↔ Timer switching uses `OnHorizontalScroll` (`first bool`, finger `axis_stop` rearm, non-finger `180 ms` idle rearm) with one adjacent step and no wrap: positive X moves Media → Clock → Timer (Timer stays), negative X moves Timer → Clock and Clock → Media only when eligible playing labeled media exists (Media stays). It requires matching painted compact hits and is exposed via IPC (`--pill clock`, `--pill media`, `--pill timer`, `--pill player`). Keep every user-facing pill action IPC-accessible.
-  - **Timer**: Compact `124×28` (`138×28` with recording dot, text clears through `x=116` before the dot at `W-12`) shows `Timer`, `Timer 05:00`, `Paused 05:00`, or `Timer done` with tabular digits; expanded `PanelTimer` is `252×108` (`r28`) reusing `TierExpanded`, with `y=30` header, `y=56` `34 px` buttons (`5m/15m/25m` presets or `Pause/Resume` + `Cancel`), interior clip, matched press/release arm safety, consumed background/scroll, no exclusive keyboard focus, and 8 s idle expiry refreshed only by explicit pointer interaction. Completion latches once: `Timer done` on compact Timer or an `18×2` amber cue on Clock/Media, deferred under covers; opening `PanelTimer` acknowledges a prior latch, while a latch occurring while open shows `Done` until acknowledged/closed/restarted. Explicit Timer selection sits below OSD/panel/Workspace and above Clock/Media, cleared only by explicit Clock or accepted Media. `cmd/opill/timer.go` wraps one standard `internal/timer.Controller` and one absolute `CLOCK_BOOTTIME` `timerfd`: next visible second boundary when visible, completion-only when hidden, zero timerfds/reader goroutines when idle/paused/completed/closed, serialized IPC/pointer intents, rollback on arm failure, and session-local state (`--timer open|start <duration>|pause|resume|cancel`).
-  - **Recording indicator**: Compact red dot (`7 px` clearance) plus passive Clock elapsed time (`HH:MM | mm:ss ●`, `128×28` / `152×28` at `≥1h` / `Nh` at `≥100h`, dot-only `76×28` fallback when boot timing is invalid, never auto-switching views, no expanded Stop button); settled press on the dot arms stop and matching release inside the unchanged dot commits with `(PID, StartTicks)` pidfd identity verification.
-  - **Workspace dots**: 11-slot active-centered sliding window (`58..138 px`, `≤148 px` with recording dot) using physical-pixel capacity fitting, with a `34×16` numbered active capsule and `2×2` overflow edge cues above 11 workspaces so the active capsule never flickers or disappears.
-  - **30 FPS EQ**: Lively continuous 5-bar harmonic EQ (`0.50 s` primary / `0.67–1.03 s` per-bar secondary, `3.5/1.5 px` amplitudes) maintaining `0 B/op`, `0 allocs/op` on warmed renders.
+- **Horizontal-scroll helper**: `internal/wl` exposes `OnHorizontalScroll` (`first bool`) with finger `axis_stop` rearm and non-finger `180 ms` idle rearm. Keep `HorizontalAxisHandler` and its tests intact for bar scroll gestures.
 - **Licensing policy**: Root `LICENSE` is OBAR's own MIT (`Copyright (c) 2026 vyrx-dev`). Adapted third-party code gets its own verbatim `LICENSES/<project>-<license>.txt` indexed in `NOTICE`; never fold upstream notices into `LICENSE`. Never copy GPL-3.0 code — architectural reference only.
 
 ## Skill Dispatch Table

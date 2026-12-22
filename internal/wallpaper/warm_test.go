@@ -333,7 +333,7 @@ func TestWarmWithoutToolIsSilentAndMissingDirectoryLogsOnce(t *testing.T) {
 	}
 }
 
-func TestWarmPreservesSharedCompanionDirectoryEntries(t *testing.T) {
+func TestWarmPreservesRecentOtherDirectoryEntries(t *testing.T) {
 	shim, _ := warmShim(t, "fake-jpeg-bytes")
 	dirA := t.TempDir()
 	dirB := t.TempDir()
@@ -364,14 +364,14 @@ func TestWarmPreservesSharedCompanionDirectoryEntries(t *testing.T) {
 	keyA := cacheKey(sourceA, infoA.ModTime().UnixNano(), infoA.Size(), WarmWidth, WarmHeight)
 	keyB := cacheKey(sourceB, infoB.ModTime().UnixNano(), infoB.Size(), WarmWidth, WarmHeight)
 	if _, err := os.Stat(filepath.Join(cacheDir, keyA+".jpg")); err != nil {
-		t.Fatalf("second directory warm pruned companion entry: %v", err)
+		t.Fatalf("second directory warm pruned earlier directory entry: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(cacheDir, keyB+".jpg")); err != nil {
 		t.Fatalf("second directory entry missing: %v", err)
 	}
 	entries := cacheEntries(t, cacheDir)
 	if len(entries) != 2 {
-		t.Fatalf("shared cache entries = %v, want both companion entries", entries)
+		t.Fatalf("cache entries = %v, want both directory entries", entries)
 	}
 }
 

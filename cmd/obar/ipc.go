@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -65,29 +63,9 @@ func ipcSocketPath(runtimeDir, waylandDisplay string) (string, error) {
 	return ipc.SocketPath(runtimeDir, "obar", waylandDisplay)
 }
 
-// appCommandSocketPath resolves one shell's runtime socket from the session.
-func appCommandSocketPath(app string) (string, error) {
-	return ipc.SocketPath(os.Getenv("XDG_RUNTIME_DIR"), app, os.Getenv("WAYLAND_DISPLAY"))
-}
-
 // wallpaperCommandPath is the CLI's view of the same path the bar listens on.
 func wallpaperCommandPath() (string, error) {
-	return ipcSocketPath(os.Getenv("XDG_RUNTIME_DIR"), os.Getenv("WAYLAND_DISPLAY"))
-}
-
-// opillCommandSocketPath is the shared-command fallback socket.
-func opillCommandSocketPath() (string, error) {
-	return appCommandSocketPath("opill")
-}
-
-// companionSocketPath maps the obar socket path to the same display's socket
-// for another shell. Explicit test paths keep the same obar-/opill- convention.
-func companionSocketPath(primaryPath, app string) string {
-	base := filepath.Base(primaryPath)
-	if !strings.HasPrefix(base, "obar-") {
-		return ""
-	}
-	return filepath.Join(filepath.Dir(primaryPath), app+"-"+strings.TrimPrefix(base, "obar-"))
+	return ipc.EnvSocketPath("obar")
 }
 
 // commandSocketPath is the shared socket for every CLI command: the wallpaper
@@ -377,35 +355,15 @@ func sendIPCCommand(path, line string, timeout time.Duration) (string, error) {
 	return ipcAck(detail), nil
 }
 
-// sendIPCCommandWithFallback retries on the companion shell's socket only when
-// no server owned the primary socket, so a sent command is never replayed.
-func sendIPCCommandWithFallback(primaryPath, fallbackPath, line string, timeout time.Duration) (string, error) {
-	detail, usedFallback, err := ipc.SendWithFallback(primaryPath, fallbackPath, line, timeout)
-	if err != nil {
-		if usedFallback && errors.Is(err, ipc.ErrNotRunning) {
-			return "", errors.New("neither obar nor opill is running")
-		}
-		return "", formatIPCError(err)
-	}
-	return ipcAck(detail), nil
-}
-
-// sendWallpaperCommandWithFallback sends one wallpaper action. Open and change
-// verbs share the companion fallback, and the open command stays on the bare
-// wallpaper wire form for older bars.
-func sendWallpaperCommandWithFallback(primaryPath, fallbackPath, verb, arg string) (string, error) {
+// sendWallpaperCommand sends one wallpaper action. The open command stays on
+// the bare wallpaper wire form, and change verbs get the longer timeout.
+func sendWallpaperCommand(path, verb, arg string) (string, error) {
 	timeout := ipcReplyTimeout
 	if verb != "" && verb != "open" {
 		timeout = ipcChangeTimeout
 	}
 	line := wallpaperIPCCommand(verb, arg)
-	return sendIPCCommandWithFallback(primaryPath, fallbackPath, line, timeout)
-}
-
-// sendWallpaperCommand asks the running bar for one wallpaper action and
-// returns its acknowledgement line.
-func sendWallpaperCommand(path, verb, arg string) (string, error) {
-	return sendWallpaperCommandWithFallback(path, companionSocketPath(path, "opill"), verb, arg)
+	return sendIPCCommand(path, line, timeout)
 }
 
 // menuIPCCommand builds the line for one card open. The bar resolves the name
@@ -474,13 +432,7 @@ func runBarCommand(path, action string, stdout, stderr io.Writer) int {
 // runWallpaperCommand is the CLI branch: the ack goes to stdout, failures to
 // stderr, and the return value is the process exit code.
 func runWallpaperCommand(path, verb, arg string, stdout, stderr io.Writer) int {
-	return runWallpaperCommandWithFallback(path, companionSocketPath(path, "opill"), verb, arg, stdout, stderr)
-}
-
-// runWallpaperCommandWithFallback lets the entry point pass the opill socket
-// resolved from the session environment while tests keep explicit paths.
-func runWallpaperCommandWithFallback(primaryPath, fallbackPath, verb, arg string, stdout, stderr io.Writer) int {
-	ack, err := sendWallpaperCommandWithFallback(primaryPath, fallbackPath, verb, arg)
+	ack, err := sendWallpaperCommand(path, verb, arg)
 	if err != nil {
 		fmt.Fprintf(stderr, "obar: wallpaper: %v\n", err)
 		return 1
@@ -490,12 +442,8 @@ func runWallpaperCommandWithFallback(primaryPath, fallbackPath, verb, arg string
 }
 
 func runOSDCommand(path string, percent int, stdout, stderr io.Writer) int {
-	return runOSDCommandWithFallback(path, companionSocketPath(path, "opill"), percent, stdout, stderr)
-}
-
-func runOSDCommandWithFallback(primaryPath, fallbackPath string, percent int, stdout, stderr io.Writer) int {
 	line := ipcOSDVerb + " " + ipcOSDBrightness + " " + strconv.Itoa(percent)
-	ack, err := sendIPCCommandWithFallback(primaryPath, fallbackPath, line, ipcReplyTimeout)
+	ack, err := sendIPCCommand(path, line, ipcReplyTimeout)
 	if err != nil {
 		fmt.Fprintf(stderr, "obar: osd: %v\n", err)
 		return 1

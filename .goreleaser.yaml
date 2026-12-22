@@ -16,25 +16,11 @@ builds:
       - -trimpath
     ldflags:
       - -s -w -X main.version={{.Version}}
-  - id: opill
-    main: ./cmd/opill
-    binary: opill
-    env:
-      - CGO_ENABLED=1
-    goos:
-      - linux
-    goarch:
-      - amd64
-    flags:
-      - -trimpath
-    ldflags:
-      - -s -w -X main.version={{.Version}}
 
 archives:
   - id: obar
     ids:
       - obar
-      - opill
     formats:
       - tar.gz
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
@@ -50,11 +36,10 @@ nfpms:
     package_name: obar
     ids:
       - obar
-      - opill
     vendor: vyrx-dev
     homepage: https://github.com/vyrx-dev/obar
     maintainer: vyrx-dev <dev@vyrx.dev>
-    description: Lightweight native Go Wayland status bar with interactive cards, notifications, OSD, and opill companion
+    description: Lightweight native Go Wayland status bar with interactive cards, notifications, and OSD
     license: MIT
     section: x11
     priority: optional
@@ -98,7 +83,7 @@ aurs:
     ids:
       - obar
     homepage: https://github.com/vyrx-dev/obar
-    description: Lightweight native Go Wayland status bar with interactive cards, notifications, OSD, and opill companion
+    description: Lightweight native Go Wayland status bar with interactive cards, notifications, and OSD
     maintainers:
       - "vyrx-dev <dev@vyrx.dev>"
     license: MIT
@@ -124,7 +109,6 @@ aurs:
     skip_upload: '{{ if or .Prerelease (not (index .Env "AUR_KEY")) }}true{{ else }}false{{ end }}'
     package: |-
       install -Dm755 "./obar" "${pkgdir}/usr/bin/obar"
-      install -Dm755 "./opill" "${pkgdir}/usr/bin/opill"
       install -Dm644 "./LICENSE" "${pkgdir}/usr/share/licenses/obar/LICENSE"
       install -Dm644 "./NOTICE" "${pkgdir}/usr/share/licenses/obar/NOTICE"
       install -Dm644 ./LICENSES/* -t "${pkgdir}/usr/share/licenses/obar/"

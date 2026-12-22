@@ -301,8 +301,8 @@ func TestRunWallpaperCommandReportsMissingAndRefused(t *testing.T) {
 	if stdout.Len() != 0 {
 		t.Errorf("missing socket stdout = %q, want empty", stdout.String())
 	}
-	if !strings.Contains(stderr.String(), "obar: wallpaper: neither obar nor opill is running") {
-		t.Errorf("missing socket stderr = %q, want neither shell diagnostic", stderr.String())
+	if !strings.Contains(stderr.String(), "obar: wallpaper: not running") {
+		t.Errorf("missing socket stderr = %q, want not running diagnostic", stderr.String())
 	}
 
 	path := filepath.Join(testutil.ShortTempDir(t), "obar-refused.sock")
@@ -320,8 +320,8 @@ func TestRunWallpaperCommandReportsMissingAndRefused(t *testing.T) {
 	if stdout.Len() != 0 {
 		t.Errorf("refused socket stdout = %q, want empty", stdout.String())
 	}
-	if !strings.Contains(stderr.String(), "obar: wallpaper: neither obar nor opill is running") {
-		t.Errorf("refused socket stderr = %q, want neither shell diagnostic", stderr.String())
+	if !strings.Contains(stderr.String(), "obar: wallpaper: connection refused") {
+		t.Errorf("refused socket stderr = %q, want connection refused diagnostic", stderr.String())
 	}
 }
 
@@ -494,60 +494,33 @@ func fakeSocketReply(t *testing.T, path, reply string) <-chan string {
 	return lines
 }
 
-func TestWallpaperSharedCommandFallsBackToOpill(t *testing.T) {
-	dir := testutil.ShortTempDir(t)
-	primary := filepath.Join(dir, "obar-wayland-1.sock")
-	fallback := filepath.Join(dir, "opill-wayland-1.sock")
-	lines := fakeSocketReply(t, fallback, "ok /pictures/fallback.png")
+func TestWallpaperRandomCommandSendsVerb(t *testing.T) {
+	path := filepath.Join(testutil.ShortTempDir(t), "obar-wayland-1.sock")
+	lines := fakeSocketReply(t, path, "ok /pictures/a.png")
 
 	var stdout, stderr bytes.Buffer
-	if code := runWallpaperCommand(primary, "random", "", &stdout, &stderr); code != 0 {
+	if code := runWallpaperCommand(path, "random", "", &stdout, &stderr); code != 0 {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
 	}
-	if got, want := stdout.String(), "ok /pictures/fallback.png\n"; got != want {
+	if got, want := stdout.String(), "ok /pictures/a.png\n"; got != want {
 		t.Errorf("stdout = %q, want %q", got, want)
 	}
 	select {
 	case line := <-lines:
 		if line != "wallpaper random\n" {
-			t.Errorf("opill line = %q, want %q", line, "wallpaper random\n")
+			t.Errorf("line = %q, want %q", line, "wallpaper random\n")
 		}
 	case <-time.After(time.Second):
-		t.Fatal("opill socket saw no line")
+		t.Fatal("socket saw no line")
 	}
 }
 
-func TestOSDBrightnessFallsBackToOpill(t *testing.T) {
-	dir := testutil.ShortTempDir(t)
-	primary := filepath.Join(dir, "obar-wayland-1.sock")
-	fallback := filepath.Join(dir, "opill-wayland-1.sock")
-	lines := fakeSocketReply(t, fallback, "ok brightness 65")
+func TestWallpaperOpenCommandSendsBareLine(t *testing.T) {
+	path := filepath.Join(testutil.ShortTempDir(t), "obar-wayland-1.sock")
+	lines := fakeSocketReply(t, path, "ok HDMI-A-1")
 
 	var stdout, stderr bytes.Buffer
-	if code := runOSDCommand(primary, 65, &stdout, &stderr); code != 0 {
-		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
-	}
-	if got, want := stdout.String(), "ok brightness 65\n"; got != want {
-		t.Errorf("stdout = %q, want %q", got, want)
-	}
-	select {
-	case line := <-lines:
-		if line != "osd brightness 65\n" {
-			t.Errorf("opill line = %q, want %q", line, "osd brightness 65\n")
-		}
-	case <-time.After(time.Second):
-		t.Fatal("opill socket saw no line")
-	}
-}
-
-func TestWallpaperOpenFallsBackToOpillSymmetrically(t *testing.T) {
-	dir := testutil.ShortTempDir(t)
-	primary := filepath.Join(dir, "obar-wayland-1.sock")
-	fallback := filepath.Join(dir, "opill-wayland-1.sock")
-	lines := fakeSocketReply(t, fallback, "ok HDMI-A-1")
-
-	var stdout, stderr bytes.Buffer
-	if code := runWallpaperCommand(primary, "open", "", &stdout, &stderr); code != 0 {
+	if code := runWallpaperCommand(path, "open", "", &stdout, &stderr); code != 0 {
 		t.Fatalf("exit = %d, stderr = %q, want 0", code, stderr.String())
 	}
 	if got, want := stdout.String(), "ok HDMI-A-1\n"; got != want {
@@ -559,22 +532,40 @@ func TestWallpaperOpenFallsBackToOpillSymmetrically(t *testing.T) {
 	select {
 	case line := <-lines:
 		if line != "wallpaper\n" {
-			t.Errorf("opill line = %q, want bare wallpaper", line)
+			t.Errorf("line = %q, want bare wallpaper", line)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("opill socket saw no open line")
+		t.Fatal("socket saw no open line")
 	}
 }
 
-func TestWallpaperServerErrorDoesNotFallBackToOpill(t *testing.T) {
-	dir := testutil.ShortTempDir(t)
-	primary := filepath.Join(dir, "obar-wayland-1.sock")
-	fallback := filepath.Join(dir, "opill-wayland-1.sock")
-	fakeSocketReply(t, primary, "error no wallpapers")
-	lines := fakeSocketReply(t, fallback, "ok /pictures/fallback.png")
+func TestOSDBrightnessCommandSendsLine(t *testing.T) {
+	path := filepath.Join(testutil.ShortTempDir(t), "obar-wayland-1.sock")
+	lines := fakeSocketReply(t, path, "ok brightness 65")
 
 	var stdout, stderr bytes.Buffer
-	if code := runWallpaperCommand(primary, "random", "", &stdout, &stderr); code != 1 {
+	if code := runOSDCommand(path, 65, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
+	}
+	if got, want := stdout.String(), "ok brightness 65\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+	select {
+	case line := <-lines:
+		if line != "osd brightness 65\n" {
+			t.Errorf("line = %q, want %q", line, "osd brightness 65\n")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("socket saw no line")
+	}
+}
+
+func TestWallpaperServerErrorReported(t *testing.T) {
+	path := filepath.Join(testutil.ShortTempDir(t), "obar-wayland-1.sock")
+	fakeSocketReply(t, path, "error no wallpapers")
+
+	var stdout, stderr bytes.Buffer
+	if code := runWallpaperCommand(path, "random", "", &stdout, &stderr); code != 1 {
 		t.Fatalf("exit = %d, want 1", code)
 	}
 	if stdout.Len() != 0 {
@@ -582,32 +573,5 @@ func TestWallpaperServerErrorDoesNotFallBackToOpill(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "obar: wallpaper: no wallpapers") {
 		t.Errorf("stderr = %q, want no wallpapers", stderr.String())
-	}
-	select {
-	case line := <-lines:
-		t.Fatalf("server error fell back to opill: %q", line)
-	case <-time.After(100 * time.Millisecond):
-	}
-}
-
-func TestSharedCommandsReportNeitherShellRunning(t *testing.T) {
-	dir := testutil.ShortTempDir(t)
-	primary := filepath.Join(dir, "obar-wayland-1.sock")
-
-	var stdout, stderr bytes.Buffer
-	if code := runWallpaperCommand(primary, "random", "", &stdout, &stderr); code != 1 {
-		t.Fatalf("wallpaper exit = %d, want 1", code)
-	}
-	if !strings.Contains(stderr.String(), "neither obar nor opill is running") {
-		t.Errorf("wallpaper stderr = %q, want neither shell error", stderr.String())
-	}
-
-	stdout.Reset()
-	stderr.Reset()
-	if code := runOSDCommand(primary, 65, &stdout, &stderr); code != 1 {
-		t.Fatalf("osd exit = %d, want 1", code)
-	}
-	if !strings.Contains(stderr.String(), "neither obar nor opill is running") {
-		t.Errorf("osd stderr = %q, want neither shell error", stderr.String())
 	}
 }

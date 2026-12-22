@@ -29,8 +29,8 @@ type runningRegistry struct {
 }
 
 // Manager launches detached swaybg processes and tracks the active PID per
-// output in a shared runtime file so obar and opill share live wallpaper state
-// across restarts and shell switches without flicker or orphaned processes.
+// output in a runtime file so a restarted bar recognizes live wallpapers
+// without flicker or orphaned processes.
 type Manager struct {
 	mu           sync.Mutex
 	children     map[string]*child
@@ -91,8 +91,8 @@ func defaultRegistryPath() string {
 	return filepath.Join(dir, name)
 }
 
-// IsActive reports whether a detached swaybg started by obar or opill is
-// currently running on output with the exact wallpaper path.
+// IsActive reports whether a detached swaybg started by obar is currently
+// running on output with the exact wallpaper path.
 func (m *Manager) IsActive(output, path string) bool {
 	if output == "" || path == "" {
 		return false
@@ -224,8 +224,7 @@ func (m *Manager) Apply(output, path string) error {
 
 // Close stops accepting new wallpaper changes, aborts and drains any in-flight
 // uncommitted Apply operations, and leaves already-committed detached swaybg
-// processes running so switching between obar and opill never drops or
-// flickers the desktop wallpaper.
+// processes running so a restart never drops or flickers the desktop wallpaper.
 func (m *Manager) Close() {
 	m.mu.Lock()
 	if !m.closing {

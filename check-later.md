@@ -38,7 +38,7 @@ Deferred release, packaging, tooling, and optional items with verified technical
 
 ## 3. Website & Documentation Redesign + Showcase Media
 
-**Status:** Held until `opill` island implementation and the final `obar` + `opill` TOML configuration architecture (`docs/decisions/0017-config-architecture.md`) are finalized.
+**Status:** Deferred to the standalone `obar` website and documentation scope; the TOML configuration architecture (`docs/decisions/0017-config-architecture.md`) is implemented.
 
 **Scope:**
 - Full design brief, Pond (`https://www.butterfly.so/pond`) inspiration, removal checklist (web Layout Editor + Menu Previews), skill command (`npx skills add Leonxlnx/taste-skill`), and local reference screenshots (`docs/research/references/`, gitignored) are documented in [docs/research/website-redesign.md](docs/research/website-redesign.md).

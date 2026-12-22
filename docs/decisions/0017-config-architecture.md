@@ -1,18 +1,18 @@
-# ADR 0017: Configuration Format and `obar` / `opill` Configuration Architecture
+# ADR 0017: OBAR Configuration Format and Architecture
 
 - **Status:** Accepted (implemented for `v0.1.0`)
 - **Date:** 2026-12-21
-- **Scope:** Configuration format (`JSON` vs `TOML` vs alternatives) and multi-binary configuration layout for `obar` and `opill`.
+- **Scope:** Configuration format (`JSON` vs `TOML` vs alternatives) and single XDG configuration ownership for `obar`.
 
 ---
 
 ## 1. Context & Problem Statement
 
-OBAR previously stored its configuration in `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` using Go's `encoding/json`. As the project prepares for its first public release (`v0.1.0`) and introduces the decoupled sibling Dynamic Island binary (`opill`), three limitations of the current setup have become clear:
+OBAR previously stored its configuration in `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` using Go's `encoding/json`. As the project prepares for its first public release (`v0.1.0`), three limitations of the current setup have become clear:
 
 1. **No comments & high editing friction**: Users cannot annotate settings or temporarily comment out modules/paths in JSON, trailing commas fail parsing, and `modules` takes ~90 lines of repetitive `{ "id", "enabled", "section", "order" }` objects.
 2. **Misleading filename**: `layout.json` now stores bar placement, tray mode, opacity, wallpaper directory, disk paths, border radius, workspace style, overlay positions, and media preferences — far beyond module layout.
-3. **Second binary (`opill`)**: `opill` needs a clean configuration story (`surface_opacity`, `exclusive_zone`, `output`, `media.player`, `wallpaper.dir`) without coupling it to `obar` or creating a complex multi-file inheritance system.
+3. **Interactive write-back**: `obar` persists bar drags, opacity, tray mode, workspace style, compact media mode, text modules, and player choice, so writes need a comment-preserving path that cooperates with external edits and hot reload.
 
 Because the repository is still private, this is the best moment to establish the long-term configuration architecture once.
 
@@ -42,53 +42,20 @@ TOML provides the best balance of readability, comments, low cognitive load, tin
 
 ---
 
-## 3. Multi-Binary Topology (`obar` vs `opill`)
+## 3. Configuration Ownership
 
-We evaluated three topologies:
+OBAR owns one configuration file:
 
-1. **Separate configuration files with consistent conventions** *(Accepted)*
-   - `${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml`
-   - `${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml`
-2. **Unified single config file (`~/.config/obar/config.toml` with `[obar]` and `[opill]` sections)**
-   - *Rejected*: Couples standalone `opill` users to `~/.config/obar/`, creates cross-process concurrent write races whenever `obar` interactively persists bar drag/opacity/media changes while `opill` is running or hot-reloading, and clutters `obar`-only configs with unused island keys.
-3. **Shared defaults file + per-app overrides (`shared.toml` + `obar.toml` + `opill.toml`)**
-   - *Rejected*: Three files, precedence ambiguity, and multi-file reload complexity solely to share 2–3 keys (`surface_opacity`, `media.player`) that users often want configured differently between a full bar and a compact island anyway.
+- `${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml`
 
-### Decision on Topology: **Separate Files, Shared Conventions**
-
-- `obar` owns `${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml`.
-- `opill` owns `${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml`.
-- Both share the same TOML naming style (`snake_case` keys, flat predictable `[sections]`, identical enum values like `surface_opacity = "opaque" | "dim"` and `[wallpaper] dir`), and share detached persistent wallpaper management (`internal/wallpaper`) plus seamless built-in switching (`obar --switch` / `opill --switch` via `internal/shellswitch`).
-- Both binaries work out of the box with sensible defaults (`obar` and `opill` both auto-seed a commented `config.toml` on first run) and accept CLI overrides for quick testing (e.g. `opill -opacity dim`).
+- `[bar]`, `[overlays]`, `[modules]`, `[media]`, `[timer]`, `[disk]`, and `[wallpaper]` live together in that single file.
+- Interactive updates use the comment-preserving TOML key patcher while preserving every user comment, blank line, unknown key, and unrelated section.
+- `obar` auto-seeds a commented default `config.toml` on first run, watches it for external edits, and imports legacy `layout.json` when `config.toml` is missing.
+- One display-scoped IPC socket (`$XDG_RUNTIME_DIR/obar-<display>.sock`) and one instance lock (the sibling `.instance` file) belong to the same `obar` process. No other binary, config file, or XDG directory participates.
 
 ---
 
-## 4. Target Schemas
-
-### `opill`: `~/.config/opill/config.toml`
-
-```toml
-# opill configuration
-# Edit values below and restart opill to apply changes.
-
-[island]
-# Surface transparency: "opaque" or "dim" (compositor blur where supported)
-surface_opacity = "opaque"
-# Reserve top screen space via Wayland layer-shell exclusive zone so windows
-# never extend underneath the floating pill (true or false)
-exclusive_zone = true
-# Target output connector name, e.g. "eDP-1" (empty = focused/primary output)
-output = ""
-# Future release: style = "floating" | "notch"
-
-[media]
-# Preferred MPRIS player key or bus name (empty = automatic)
-player = ""
-
-[wallpaper]
-# Directory scanned by the wallpaper picker (empty = XDG Pictures/Wallpapers)
-dir = ""
-```
+## 4. Target Schema
 
 ### `obar`: `~/.config/obar/config.toml`
 
@@ -116,6 +83,7 @@ right = [
 # Optional: modules rendered with text labels instead of icons
 text = []
 # Optional: explicitly disabled modules (any known module omitted from left/center/right is disabled)
+# hidden = ["ai", "github"]
 
 [media]
 player = ""                  # empty = automatic
@@ -129,7 +97,6 @@ paths = ["~/Downloads", "~/Desktop", "~/Music", "~/Pictures", "~/Videos"]
 
 [wallpaper]
 dir = "~/Pictures/Wallpapers"
-# provider = "swaybg"        # planned: swaybg | awww | hyprpaper | wpaperd | mpvpaper | wbg
 ```
 
 ---
@@ -138,12 +105,12 @@ dir = "~/Pictures/Wallpapers"
 
 When `obar` migrates from `layout.json` to `config.toml`:
 1. If `config.toml` exists, load it directly (single source of truth).
-2. If `config.toml` does not exist and legacy `layout.json` exists, load `layout.json` cleanly (preserving every setting and module order) and write `config.toml` on first save (or one-time migration without deleting `layout.json` until verified), logging a single notice.
-3. Missing keys always fall back to sensible shipped defaults; unknown keys are ignored with a one-time warning rather than crashing.
+2. If `config.toml` does not exist and legacy `layout.json` exists, import `layout.json` once into a new `config.toml` (preserving every setting and module order) while keeping `layout.json` intact, logging a single notice.
+3. Missing keys fall back to the shipped defaults; unknown keys are ignored rather than crashing.
 
 ---
 
 ## 6. Consequences
 
-- **Positive**: Clean comments, ~3× shorter and far more scannable config files, natural home for `opill`'s `style = "floating" | "notch"` and future `obar` wallpaper provider settings, zero cross-daemon file contention.
+- **Positive**: Clean comments, ~3× shorter and far more scannable config files, one XDG-owned path for every `obar` setting, process-local write serialization (`updateMu`) with atomic temp+rename saves (note: separate displays running separate `obar` processes still share the same TOML path), and room for future `[wallpaper]` provider settings.
 - **Trade-offs**: Adds one pure-Go MIT dependency (`github.com/BurntSushi/toml`, ~200 KB stripped, updating `flake.nix` `vendorHash` and `DEPENDENCIES.md`) and requires a small, thoroughly tested comment-preserving TOML key patcher for `obar`'s interactive saves.

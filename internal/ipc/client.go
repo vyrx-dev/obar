@@ -12,8 +12,7 @@ import (
 	"time"
 )
 
-// ErrNotRunning means the dial failed because no server owned the socket, so
-// the caller can safely decide whether to run a pre-send fallback.
+// ErrNotRunning means the dial failed because no server owned the socket.
 var ErrNotRunning = errors.New("ipc: server is not running")
 
 // Send writes one sanitized command line to the server at path and returns the
@@ -58,19 +57,4 @@ func Send(path, line string, replyTimeout time.Duration) (string, error) {
 		return "", errors.New(strings.TrimPrefix(reply, "error "))
 	}
 	return "", fmt.Errorf("unexpected reply %q", reply)
-}
-
-// SendWithFallback tries the primary path and retries on the fallback path
-// only when the primary server was not running, so a command that may already
-// have been sent is never replayed.
-func SendWithFallback(primaryPath, fallbackPath, line string, replyTimeout time.Duration) (reply string, usedFallback bool, err error) {
-	reply, err = Send(primaryPath, line, replyTimeout)
-	if err == nil {
-		return reply, false, nil
-	}
-	if !errors.Is(err, ErrNotRunning) || fallbackPath == "" || fallbackPath == primaryPath {
-		return "", false, err
-	}
-	reply, err = Send(fallbackPath, line, replyTimeout)
-	return reply, true, err
 }

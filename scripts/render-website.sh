@@ -117,5 +117,5 @@ export WEBSITE_CAPTURE_OUT="$out_dir"
 cd "$repo_root"
 
 go test -tags websitecapture -count=1 \
-  ./internal/websitecapture ./internal/bar ./internal/osd ./internal/notify ./internal/island
+  ./internal/websitecapture ./internal/bar ./internal/osd ./internal/notify
 go test -tags websitecapture -count=1 -run '^TestWebsiteCaptures$' ./cmd/obar

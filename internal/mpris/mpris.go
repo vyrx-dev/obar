@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -37,10 +36,6 @@ const (
 // ErrNoPlayer is returned by a transport call when no player is selected, so a
 // click while nothing plays is a no-op instead of a bus error.
 var ErrNoPlayer = errors.New("mpris: no selected player")
-
-// ErrStaleTrack is returned when an asynchronous operation was prepared for a
-// selected-track generation that is no longer current.
-var ErrStaleTrack = errors.New("mpris: selected track changed")
 
 // rootInterface names the player's application interface, which carries the
 // human-readable Identity used by the picker.
@@ -71,25 +66,18 @@ type Player struct {
 // plus the album, cover-art URL, track id and length only the media card needs.
 // It is a cached snapshot; reading it never touches the bus.
 type NowPlaying struct {
-	Title         string
-	Artists       []string
-	Album         string
-	ArtURL        string
-	TrackID       string
-	Length        time.Duration
-	Playing       bool
-	Paused        bool
-	CanControl    bool
-	CanPlay       bool
-	CanPause      bool
-	CanGoNext     bool
-	CanGoPrevious bool
-	CanSeek       bool
-	Rate          float64
+	Title   string
+	Artists []string
+	Album   string
+	ArtURL  string
+	TrackID string
+	Length  time.Duration
+	Playing bool
+	Paused  bool
 	// TrackGeneration increments whenever the selected player, owner, track id
-	// or ID-less track identity changes. Asynchronous artwork, position and
-	// transport work is tagged with it so a reused title or object path from
-	// another player can never inherit stale state.
+	// or ID-less track identity changes. Asynchronous artwork fetches are
+	// tagged with it so a reused title or object path from another player can
+	// never inherit stale cover art.
 	TrackGeneration uint64
 }
 
@@ -121,16 +109,9 @@ type Client struct {
 	preferred  string
 	playersUI  []Player
 	update     chan struct{}
-	cardUpdate chan struct{}
-	seeked     chan struct{}
 	reselect   chan struct{}
 	reselected chan struct{}
 
-	// lastSeek* describe the most recent Seeked signal from the selected
-	// player. They are cleared when the track or player changes.
-	lastSeekPos time.Duration
-	lastSeekAt  time.Time
-	hasSeek     bool
 	// trackGeneration is the monotonic selected-track identity counter.
 	trackGeneration uint64
 
@@ -161,8 +142,6 @@ type Client struct {
 func New() *Client {
 	c := &Client{
 		update:     make(chan struct{}, 1),
-		cardUpdate: make(chan struct{}, 1),
-		seeked:     make(chan struct{}, 1),
 		reselect:   make(chan struct{}, 1),
 		reselected: make(chan struct{}, 1),
 		done:       make(chan struct{}),
@@ -197,14 +176,6 @@ func (c *Client) connect() error {
 	); err != nil {
 		conn.Close()
 		return fmt.Errorf("match PropertiesChanged: %w", err)
-	}
-	if err := conn.AddMatchSignal(
-		dbus.WithMatchObjectPath(mprisPath),
-		dbus.WithMatchInterface(playerInterface),
-		dbus.WithMatchMember("Seeked"),
-	); err != nil {
-		conn.Close()
-		return fmt.Errorf("match Seeked: %w", err)
 	}
 	// arg0namespace limits the bus traffic to MPRIS names; playerctld is
 	// filtered in isPlayerName.
@@ -361,39 +332,11 @@ func (c *Client) handle(signal *dbus.Signal, pending map[string]struct{}) {
 			return
 		}
 		pending[busName] = struct{}{}
-	case playerInterface + ".Seeked":
-		if signal.Path != mprisPath || len(signal.Body) < 1 {
-			return
-		}
-		busName := c.nameForSender(signal.Sender)
-		if busName == "" {
-			return
-		}
-		microseconds, ok := positionMicroseconds(signal.Body[0])
-		if !ok {
-			return
-		}
-		if microseconds < 0 {
-			microseconds = 0
-		}
-		c.mu.Lock()
-		if c.selected != busName {
-			c.mu.Unlock()
-			return
-		}
-		c.lastSeekPos = time.Duration(microseconds) * time.Microsecond
-		c.lastSeekAt = time.Now()
-		c.hasSeek = true
-		c.mu.Unlock()
-		select {
-		case c.seeked <- struct{}{}:
-		default:
-		}
 	}
 }
 
 // warrantsRefresh ignores Volume, LoopStatus, Shuffle, Position and every
-// other property: only the track, playback state, controls and rate are drawn.
+// other property: only the track and playback state are drawn.
 func warrantsRefresh(signal *dbus.Signal) bool {
 	if len(signal.Body) < 2 {
 		return false
@@ -417,9 +360,7 @@ func warrantsRefresh(signal *dbus.Signal) bool {
 
 func refreshProperty(key string) bool {
 	switch key {
-	case "Metadata", "PlaybackStatus",
-		"CanControl", "CanPlay", "CanPause", "CanGoNext", "CanGoPrevious", "CanSeek",
-		"Rate":
+	case "Metadata", "PlaybackStatus":
 		return true
 	default:
 		return false
@@ -500,29 +441,21 @@ func (c *Client) playerProperties(name, iface string) (map[string]dbus.Variant, 
 func (c *Client) playerFrom(name, owner string, properties map[string]dbus.Variant, identity string, now time.Time) *player {
 	status := parsePlaybackStatus(stringProperty(properties, "PlaybackStatus"))
 	metadata := parseMetadata(properties)
-	canControl := boolProperty(properties, "CanControl", true)
 
 	replacement := &player{
-		busName:       name,
-		key:           playerKey(name),
-		identity:      identity,
-		owner:         owner,
-		status:        status,
-		artists:       metadata.artists,
-		title:         metadata.title,
-		album:         metadata.album,
-		artURL:        metadata.artURL,
-		trackID:       metadata.trackID,
-		length:        metadata.length,
-		kdeConnect:    strings.HasPrefix(name, kdeConnectPrefix),
-		canControl:    canControl,
-		canPlay:       canControl && boolProperty(properties, "CanPlay", true),
-		canPause:      canControl && boolProperty(properties, "CanPause", true),
-		canGoNext:     canControl && boolProperty(properties, "CanGoNext", true),
-		canGoPrevious: canControl && boolProperty(properties, "CanGoPrevious", true),
-		canSeek:       canControl && boolProperty(properties, "CanSeek", false),
-		rate:          rateProperty(properties),
-		lastActivity:  now,
+		busName:      name,
+		key:          playerKey(name),
+		identity:     identity,
+		owner:        owner,
+		status:       status,
+		artists:      metadata.artists,
+		title:        metadata.title,
+		album:        metadata.album,
+		artURL:       metadata.artURL,
+		trackID:      metadata.trackID,
+		length:       metadata.length,
+		kdeConnect:   strings.HasPrefix(name, kdeConnectPrefix),
+		lastActivity: now,
 	}
 	if status == statusPlaying {
 		if previous := c.players[name]; previous != nil && previous.status == statusPlaying {
@@ -577,21 +510,14 @@ func (c *Client) publish() {
 			}
 		}
 		card = NowPlaying{
-			Title:         selected.title,
-			Artists:       selected.artists,
-			Album:         selected.album,
-			ArtURL:        selected.artURL,
-			TrackID:       selected.trackID,
-			Length:        selected.length,
-			Playing:       selected.status == statusPlaying,
-			Paused:        selected.status == statusPaused,
-			CanControl:    selected.canControl,
-			CanPlay:       selected.canPlay,
-			CanPause:      selected.canPause,
-			CanGoNext:     selected.canGoNext,
-			CanGoPrevious: selected.canGoPrevious,
-			CanSeek:       selected.canSeek,
-			Rate:          selected.rate,
+			Title:   selected.title,
+			Artists: selected.artists,
+			Album:   selected.album,
+			ArtURL:  selected.artURL,
+			TrackID: selected.trackID,
+			Length:  selected.length,
+			Playing: selected.status == statusPlaying,
+			Paused:  selected.status == statusPaused,
 		}
 		selectedName = selected.busName
 		selectedOwner = selected.owner
@@ -638,16 +564,9 @@ func (c *Client) publish() {
 	}
 	card.TrackGeneration = c.trackGeneration
 	changed := c.state != next
-	cardChanged := changed || prevHasCard != hasCard || prevSelected != selectedName ||
-		prevOwner != selectedOwner || !nowPlayingEqual(prevTrack, card)
 	c.state = next
 	c.track, c.hasCard, c.selected, c.selectedOwner = card, hasCard, selectedName, selectedOwner
 	c.playersUI = list
-	if !hasCard || selectedName != prevSelected || selectedOwner != prevOwner || trackIdentityChanged {
-		c.lastSeekPos = 0
-		c.lastSeekAt = time.Time{}
-		c.hasSeek = false
-	}
 	c.mu.Unlock()
 	if changed {
 		select {
@@ -655,33 +574,6 @@ func (c *Client) publish() {
 		default:
 		}
 	}
-	if cardChanged {
-		select {
-		case c.cardUpdate <- struct{}{}:
-		default:
-		}
-	}
-}
-
-// nowPlayingEqual compares every card field, including capability and rate
-// changes that leave the compact bar label untouched.
-func nowPlayingEqual(a, b NowPlaying) bool {
-	return a.Title == b.Title &&
-		slices.Equal(a.Artists, b.Artists) &&
-		a.Album == b.Album &&
-		a.ArtURL == b.ArtURL &&
-		a.TrackID == b.TrackID &&
-		a.Length == b.Length &&
-		a.Playing == b.Playing &&
-		a.Paused == b.Paused &&
-		a.CanControl == b.CanControl &&
-		a.CanPlay == b.CanPlay &&
-		a.CanPause == b.CanPause &&
-		a.CanGoNext == b.CanGoNext &&
-		a.CanGoPrevious == b.CanGoPrevious &&
-		a.CanSeek == b.CanSeek &&
-		a.Rate == b.Rate &&
-		a.TrackGeneration == b.TrackGeneration
 }
 
 // Snapshot returns the last displayed label.
@@ -756,66 +648,6 @@ func (c *Client) Position() (time.Duration, bool) {
 	}
 	position, ok := c.readPosition(context.Background(), name)
 	return position, ok
-}
-
-// SelectedForGeneration returns the current selected track and unique D-Bus
-// owner, but only while generation is still the active selected-track
-// generation. Callers capture the owner under the mutex and direct the bounded
-// D-Bus call to that owner so a reused bus name can never receive stale work.
-func (c *Client) SelectedForGeneration(generation uint64) (NowPlaying, string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !c.hasCard || c.selected == "" {
-		return NowPlaying{}, "", ErrNoPlayer
-	}
-	if c.trackGeneration != generation {
-		return NowPlaying{}, "", ErrStaleTrack
-	}
-	if c.selectedOwner == "" {
-		return NowPlaying{}, "", ErrNoPlayer
-	}
-	card := c.track
-	card.Artists = append([]string(nil), card.Artists...)
-	return card, c.selectedOwner, nil
-}
-
-// CallOwner runs one MPRIS Player method against a captured unique owner with a
-// bounded context. It is the generation-safe path used by opill's worker.
-func (c *Client) CallOwner(ctx context.Context, owner, method string, args ...any) error {
-	if owner == "" || c.conn == nil {
-		return ErrNoPlayer
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	object := c.conn.Object(owner, mprisPath)
-	return object.CallWithContext(callCtx, playerInterface+"."+method, 0, args...).Err
-}
-
-// PositionForGeneration reads Position from the captured owner while generation
-// is still current. It is the generation-safe form used by opill's coalesced
-// timeline sampler.
-func (c *Client) PositionForGeneration(ctx context.Context, generation uint64) (time.Duration, bool) {
-	c.mu.Lock()
-	if !c.hasCard || c.selected == "" {
-		c.mu.Unlock()
-		return 0, false
-	}
-	if c.trackGeneration != generation || c.selectedOwner == "" {
-		c.mu.Unlock()
-		return 0, false
-	}
-	owner := c.selectedOwner
-	c.mu.Unlock()
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return c.readPosition(ctx, owner)
 }
 
 func (c *Client) readPosition(ctx context.Context, destination string) (time.Duration, bool) {
@@ -906,24 +738,6 @@ func (c *Client) callPlayerArgs(method string, args ...any) error {
 // Updates fires when the label text, visibility or paused state changed.
 func (c *Client) Updates() <-chan struct{} { return c.update }
 
-// CardUpdates fires when any NowPlaying card field changed, including album,
-// cover art, length, capabilities and rate that leave the label unchanged.
-func (c *Client) CardUpdates() <-chan struct{} { return c.cardUpdate }
-
-// Seeked fires when the selected player emits an MPRIS Seeked signal.
-func (c *Client) Seeked() <-chan struct{} { return c.seeked }
-
-// LastSeek returns the position and time of the most recent Seeked signal from
-// the selected player, if one has been received for the current track.
-func (c *Client) LastSeek() (pos time.Duration, at time.Time, ok bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !c.hasSeek {
-		return 0, time.Time{}, false
-	}
-	return c.lastSeekPos, c.lastSeekAt, true
-}
-
 // Ready closes after the first discovery pass, so a card opened immediately
 // after a lazy start can wait for the player cache instead of reporting no
 // player. It also closes on a failed connect.
@@ -966,30 +780,6 @@ func stringProperty(properties map[string]dbus.Variant, key string) string {
 	}
 	text, _ := value.Value().(string)
 	return text
-}
-
-func boolProperty(properties map[string]dbus.Variant, key string, fallback bool) bool {
-	value, ok := properties[key]
-	if !ok {
-		return fallback
-	}
-	parsed, ok := value.Value().(bool)
-	if !ok {
-		return false
-	}
-	return parsed
-}
-
-func rateProperty(properties map[string]dbus.Variant) float64 {
-	value, ok := properties["Rate"]
-	if !ok {
-		return 1.0
-	}
-	rate, ok := value.Value().(float64)
-	if !ok || rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
-		return 1.0
-	}
-	return rate
 }
 
 // trackMetadata is the part of an MPRIS Metadata dictionary the bar draws.

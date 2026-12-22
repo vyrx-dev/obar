@@ -1,8 +1,6 @@
 package mpris
 
 import (
-	"errors"
-	"math"
 	"reflect"
 	"testing"
 	"time"
@@ -12,12 +10,10 @@ import (
 
 func newTestClient() *Client {
 	return &Client{
-		update:     make(chan struct{}, 1),
-		cardUpdate: make(chan struct{}, 1),
-		seeked:     make(chan struct{}, 1),
-		done:       make(chan struct{}),
-		players:    make(map[string]*player),
-		owners:     make(map[string]string),
+		update:  make(chan struct{}, 1),
+		done:    make(chan struct{}),
+		players: make(map[string]*player),
+		owners:  make(map[string]string),
 	}
 }
 
@@ -38,24 +34,17 @@ func assertSignaled(t *testing.T, ch <-chan struct{}, want bool, label string) {
 func newCardTestClient(name string, mutate func(*player)) *Client {
 	c := newTestClient()
 	p := &player{
-		busName:       name,
-		key:           "mpd",
-		status:        statusPlaying,
-		artists:       []string{"kensuke ushio"},
-		title:         "in the pool",
-		album:         "the pool",
-		artURL:        "file:///music/pool.jpg",
-		trackID:       "/org/mpd/Track/7",
-		length:        4*time.Minute + 30*time.Second,
-		canControl:    true,
-		canPlay:       true,
-		canPause:      true,
-		canGoNext:     true,
-		canGoPrevious: true,
-		canSeek:       false,
-		rate:          1.0,
-		lastActivity:  selectionEpoch,
-		playingSince:  selectionEpoch,
+		busName:      name,
+		key:          "mpd",
+		status:       statusPlaying,
+		artists:      []string{"kensuke ushio"},
+		title:        "in the pool",
+		album:        "the pool",
+		artURL:       "file:///music/pool.jpg",
+		trackID:      "/org/mpd/Track/7",
+		length:       4*time.Minute + 30*time.Second,
+		lastActivity: selectionEpoch,
+		playingSince: selectionEpoch,
 	}
 	if mutate != nil {
 		mutate(p)
@@ -64,28 +53,62 @@ func newCardTestClient(name string, mutate func(*player)) *Client {
 	return c
 }
 
-func TestPublishSignalsCardUpdatesWithoutLabelUpdates(t *testing.T) {
+func TestPublishUpdatesMetadataWithStableLabel(t *testing.T) {
 	const name = "org.mpris.MediaPlayer2.mpd"
 	tests := []struct {
 		name   string
 		change func(*player)
+		check  func(*testing.T, NowPlaying)
 	}{
-		{"ArtURL", func(p *player) { p.artURL = "file:///music/other.jpg" }},
-		{"TrackID", func(p *player) { p.trackID = "/org/mpd/Track/8" }},
-		{"Album", func(p *player) { p.album = "another album" }},
-		{"Length", func(p *player) { p.length = 5 * time.Minute }},
-		{"CanSeek", func(p *player) { p.canSeek = true }},
-		{"Rate", func(p *player) { p.rate = 1.5 }},
-		{"CanPause", func(p *player) { p.canPause = false }},
+		{
+			name:   "ArtURL",
+			change: func(p *player) { p.artURL = "file:///music/other.jpg" },
+			check: func(t *testing.T, card NowPlaying) {
+				if card.ArtURL != "file:///music/other.jpg" {
+					t.Fatalf("ArtURL = %q", card.ArtURL)
+				}
+			},
+		},
+		{
+			name:   "TrackID",
+			change: func(p *player) { p.trackID = "/org/mpd/Track/8" },
+			check: func(t *testing.T, card NowPlaying) {
+				if card.TrackID != "/org/mpd/Track/8" {
+					t.Fatalf("TrackID = %q", card.TrackID)
+				}
+			},
+		},
+		{
+			name:   "Album",
+			change: func(p *player) { p.album = "another album" },
+			check: func(t *testing.T, card NowPlaying) {
+				if card.Album != "another album" {
+					t.Fatalf("Album = %q", card.Album)
+				}
+			},
+		},
+		{
+			name:   "Length",
+			change: func(p *player) { p.length = 5 * time.Minute },
+			check: func(t *testing.T, card NowPlaying) {
+				if card.Length != 5*time.Minute {
+					t.Fatalf("Length = %v", card.Length)
+				}
+			},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := newCardTestClient(name, nil)
 			c.publish()
-			assertSignaled(t, c.CardUpdates(), true, "initial CardUpdates")
 			assertSignaled(t, c.Updates(), true, "initial Updates")
 
 			before := c.Snapshot()
+			beforeCard, ok := c.NowPlaying()
+			if !ok {
+				t.Fatal("NowPlaying() reported no initial card")
+			}
+			generation := beforeCard.TrackGeneration
 			test.change(c.players[name])
 			c.publish()
 
@@ -93,11 +116,24 @@ func TestPublishSignalsCardUpdatesWithoutLabelUpdates(t *testing.T) {
 				t.Fatalf("label state changed for %s: %+v -> %+v", test.name, before, after)
 			}
 			assertSignaled(t, c.Updates(), false, "Updates after "+test.name)
-			assertSignaled(t, c.CardUpdates(), true, "CardUpdates after "+test.name)
+			afterCard, ok := c.NowPlaying()
+			if !ok {
+				t.Fatalf("NowPlaying() reported no card after %s", test.name)
+			}
+			test.check(t, afterCard)
+			if test.name != "TrackID" && afterCard.TrackGeneration != generation {
+				t.Fatalf("%s changed generation: %d -> %d", test.name, generation, afterCard.TrackGeneration)
+			}
 
-			// A second publish with no changes must not repaint the card again.
+			// A second publish with no changes must not signal the label or
+			// change the card generation.
+			stableGeneration := afterCard.TrackGeneration
 			c.publish()
-			assertSignaled(t, c.CardUpdates(), false, "unchanged CardUpdates")
+			assertSignaled(t, c.Updates(), false, "unchanged Updates")
+			again, _ := c.NowPlaying()
+			if again.TrackGeneration != stableGeneration {
+				t.Fatalf("unchanged publish changed generation: %d -> %d", stableGeneration, again.TrackGeneration)
+			}
 		})
 	}
 }
@@ -105,11 +141,6 @@ func TestPublishSignalsCardUpdatesWithoutLabelUpdates(t *testing.T) {
 func TestNowPlayingOnPublishAndSafeArtistsCopy(t *testing.T) {
 	const name = "org.mpris.MediaPlayer2.mpd"
 	c := newCardTestClient(name, nil)
-	c.players[name].canPlay = false
-	c.players[name].canGoNext = false
-	c.players[name].canGoPrevious = false
-	c.players[name].canSeek = true
-	c.players[name].rate = 2.0
 	c.publish()
 
 	got, ok := c.NowPlaying()
@@ -125,13 +156,6 @@ func TestNowPlayingOnPublishAndSafeArtistsCopy(t *testing.T) {
 		Length:          4*time.Minute + 30*time.Second,
 		Playing:         true,
 		Paused:          false,
-		CanControl:      true,
-		CanPlay:         false,
-		CanPause:        true,
-		CanGoNext:       false,
-		CanGoPrevious:   false,
-		CanSeek:         true,
-		Rate:            2.0,
 		TrackGeneration: 1,
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -154,7 +178,6 @@ func TestTrackGenerationStabilityOwnerReplacementAndOwnerUpdates(t *testing.T) {
 	c.players[name].owner = ":1.7"
 	c.owners[":1.7"] = name
 	c.publish()
-	assertSignaled(t, c.CardUpdates(), true, "initial CardUpdates")
 	assertSignaled(t, c.Updates(), true, "initial Updates")
 
 	first, ok := c.NowPlaying()
@@ -168,20 +191,10 @@ func TestTrackGenerationStabilityOwnerReplacementAndOwnerUpdates(t *testing.T) {
 	if same.TrackGeneration != first.TrackGeneration {
 		t.Fatalf("generation changed on unchanged publish: %d -> %d", first.TrackGeneration, same.TrackGeneration)
 	}
-	assertSignaled(t, c.CardUpdates(), false, "unchanged CardUpdates")
-
-	// Capability-only updates keep the generation while notifying CardUpdates.
-	c.players[name].canSeek = true
-	c.publish()
-	capability, _ := c.NowPlaying()
-	if capability.TrackGeneration != first.TrackGeneration {
-		t.Fatalf("capability update changed generation: %d -> %d", first.TrackGeneration, capability.TrackGeneration)
-	}
-	assertSignaled(t, c.Updates(), false, "capability Updates")
-	assertSignaled(t, c.CardUpdates(), true, "capability CardUpdates")
+	assertSignaled(t, c.Updates(), false, "unchanged Updates")
 
 	// Unique owner replacement with identical metadata earns a new generation
-	// and a CardUpdates even though the compact label is unchanged.
+	// even though the compact label is unchanged.
 	c.players[name].owner = ":1.8"
 	delete(c.owners, ":1.7")
 	c.owners[":1.8"] = name
@@ -191,7 +204,6 @@ func TestTrackGenerationStabilityOwnerReplacementAndOwnerUpdates(t *testing.T) {
 		t.Fatalf("owner replacement kept generation %d", replaced.TrackGeneration)
 	}
 	assertSignaled(t, c.Updates(), false, "owner-only Updates")
-	assertSignaled(t, c.CardUpdates(), true, "owner-only CardUpdates")
 
 	// Track title with no track id changes identity and increments again.
 	c.players[name].trackID = ""
@@ -219,144 +231,8 @@ func TestTrackGenerationStabilityOwnerReplacementAndOwnerUpdates(t *testing.T) {
 	}
 }
 
-func TestSelectedForGenerationRejectsStaleOwnerAndCapabilities(t *testing.T) {
-	const name = "org.mpris.MediaPlayer2.mpd"
-	c := newCardTestClient(name, nil)
-	c.players[name].owner = ":1.7"
-	c.owners[":1.7"] = name
-	c.players[name].canSeek = true
-	c.publish()
-	current, _ := c.NowPlaying()
-	got, owner, err := c.SelectedForGeneration(current.TrackGeneration)
-	if err != nil || owner != ":1.7" || got.TrackGeneration != current.TrackGeneration || !got.CanSeek {
-		t.Fatalf("SelectedForGeneration = (%+v, %q, %v)", got, owner, err)
-	}
-	if _, _, err := c.SelectedForGeneration(current.TrackGeneration + 1); !errors.Is(err, ErrStaleTrack) {
-		t.Fatalf("stale SelectedForGeneration err = %v, want ErrStaleTrack", err)
-	}
-	c.players[name].owner = ":1.8"
-	delete(c.owners, ":1.7")
-	c.owners[":1.8"] = name
-	c.publish()
-	if _, _, err := c.SelectedForGeneration(current.TrackGeneration); !errors.Is(err, ErrStaleTrack) {
-		t.Fatalf("owner replacement did not reject stale generation: %v", err)
-	}
-	replaced, _ := c.NowPlaying()
-	if replaced.TrackGeneration == current.TrackGeneration {
-		t.Fatal("owner replacement did not increment generation")
-	}
-}
-
-func TestPlayerFromCapabilities(t *testing.T) {
-	tests := []struct {
-		name          string
-		properties    map[string]dbus.Variant
-		canControl    bool
-		canPlay       bool
-		canPause      bool
-		canGoNext     bool
-		canGoPrevious bool
-		canSeek       bool
-		rate          float64
-	}{
-		{
-			name: "explicit booleans",
-			properties: map[string]dbus.Variant{
-				"CanControl":    dbus.MakeVariant(true),
-				"CanPlay":       dbus.MakeVariant(false),
-				"CanPause":      dbus.MakeVariant(true),
-				"CanGoNext":     dbus.MakeVariant(false),
-				"CanGoPrevious": dbus.MakeVariant(true),
-				"CanSeek":       dbus.MakeVariant(true),
-				"Rate":          dbus.MakeVariant(1.25),
-			},
-			canControl: true, canPlay: false, canPause: true,
-			canGoNext: false, canGoPrevious: true, canSeek: true, rate: 1.25,
-		},
-		{
-			name:       "missing keys default",
-			properties: map[string]dbus.Variant{},
-			canControl: true, canPlay: true, canPause: true,
-			canGoNext: true, canGoPrevious: true, canSeek: false, rate: 1.0,
-		},
-		{
-			name: "CanControl false disables all controls",
-			properties: map[string]dbus.Variant{
-				"CanControl":    dbus.MakeVariant(false),
-				"CanPlay":       dbus.MakeVariant(true),
-				"CanPause":      dbus.MakeVariant(true),
-				"CanGoNext":     dbus.MakeVariant(true),
-				"CanGoPrevious": dbus.MakeVariant(true),
-				"CanSeek":       dbus.MakeVariant(true),
-				"Rate":          dbus.MakeVariant(0.75),
-			},
-			canControl: false, canPlay: false, canPause: false,
-			canGoNext: false, canGoPrevious: false, canSeek: false, rate: 0.75,
-		},
-		{
-			name: "CanSeek explicit false",
-			properties: map[string]dbus.Variant{
-				"CanSeek": dbus.MakeVariant(false),
-			},
-			canControl: true, canPlay: true, canPause: true,
-			canGoNext: true, canGoPrevious: true, canSeek: false, rate: 1.0,
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := newTestClient()
-			p := c.playerFrom("org.mpris.MediaPlayer2.mpd", ":1.2", test.properties, "mpd", selectionEpoch)
-			if p.canControl != test.canControl ||
-				p.canPlay != test.canPlay ||
-				p.canPause != test.canPause ||
-				p.canGoNext != test.canGoNext ||
-				p.canGoPrevious != test.canGoPrevious ||
-				p.canSeek != test.canSeek ||
-				p.rate != test.rate {
-				t.Fatalf("playerFrom() controls = (control=%v play=%v pause=%v next=%v prev=%v seek=%v rate=%v), want (control=%v play=%v pause=%v next=%v prev=%v seek=%v rate=%v)",
-					p.canControl, p.canPlay, p.canPause, p.canGoNext, p.canGoPrevious, p.canSeek, p.rate,
-					test.canControl, test.canPlay, test.canPause, test.canGoNext, test.canGoPrevious, test.canSeek, test.rate)
-			}
-		})
-	}
-}
-
-func TestPlayerFromRateDefaults(t *testing.T) {
-	tests := []struct {
-		name    string
-		value   any
-		present bool
-		want    float64
-	}{
-		{"missing", nil, false, 1.0},
-		{"zero", 0.0, true, 1.0},
-		{"negative", -0.5, true, 1.0},
-		{"NaN", math.NaN(), true, 1.0},
-		{"positive infinity", math.Inf(1), true, 1.0},
-		{"negative infinity", math.Inf(-1), true, 1.0},
-		{"valid", 1.25, true, 1.25},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			properties := map[string]dbus.Variant{}
-			if test.present {
-				properties["Rate"] = dbus.MakeVariant(test.value)
-			}
-			c := newTestClient()
-			p := c.playerFrom("org.mpris.MediaPlayer2.mpd", ":1.2", properties, "mpd", selectionEpoch)
-			if p.rate != test.want {
-				t.Fatalf("playerFrom() Rate = %v, want %v", p.rate, test.want)
-			}
-		})
-	}
-}
-
-func TestWarrantsRefreshCapabilitiesAndRate(t *testing.T) {
-	relevant := []string{
-		"Metadata", "PlaybackStatus",
-		"CanControl", "CanPlay", "CanPause", "CanGoNext", "CanGoPrevious", "CanSeek",
-		"Rate",
-	}
+func TestWarrantsRefreshMetadataAndPlayback(t *testing.T) {
+	positive := []string{"Metadata", "PlaybackStatus"}
 	signalFor := func(changed map[string]dbus.Variant, invalidated []string) *dbus.Signal {
 		return &dbus.Signal{
 			Path: mprisPath,
@@ -364,7 +240,7 @@ func TestWarrantsRefreshCapabilitiesAndRate(t *testing.T) {
 			Body: []any{playerInterface, changed, invalidated},
 		}
 	}
-	for _, key := range relevant {
+	for _, key := range positive {
 		t.Run(key+"/changed", func(t *testing.T) {
 			signal := signalFor(map[string]dbus.Variant{key: dbus.MakeVariant(true)}, nil)
 			if !warrantsRefresh(signal) {
@@ -379,7 +255,7 @@ func TestWarrantsRefreshCapabilitiesAndRate(t *testing.T) {
 		})
 	}
 
-	ignored := []string{"Volume", "LoopStatus", "Shuffle", "Position", "Unrelated"}
+	ignored := []string{"Volume", "LoopStatus", "Shuffle", "Position", "CanSeek", "Rate", "Unrelated"}
 	for _, key := range ignored {
 		t.Run(key+"/ignored", func(t *testing.T) {
 			changed := signalFor(map[string]dbus.Variant{key: dbus.MakeVariant(1.0)}, nil)

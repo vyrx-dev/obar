@@ -73,6 +73,9 @@ jobs:
       - name: Test
         run: go test -race -count=1 ./...
 
+      - name: Website capture tests
+        run: env -u WEBSITE_CAPTURE_OUT go test -tags websitecapture -count=1 ./...
+
       - name: Lint
         uses: golangci/golangci-lint-action@v7
         with:

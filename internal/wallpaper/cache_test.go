@@ -183,37 +183,6 @@ func TestCacheRejectsDimensionMismatch(t *testing.T) {
 	}
 }
 
-func TestCachePreviewCanonicalCheckedRejectsChangedSources(t *testing.T) {
-	cacheDir := t.TempDir()
-	source := filepath.Join(t.TempDir(), "source.png")
-	writeTestPNG(t, source, 80, 45, color.Black)
-	info, err := os.Lstat(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cache := NewCacheAt(cacheDir)
-	if _, err := cache.PreviewCanonicalChecked(context.Background(), source, info.Size(), info.ModTime().UnixNano(), nil); err != nil {
-		t.Fatalf("matching source rejected: %v", err)
-	}
-	if _, err := cache.PreviewCanonicalChecked(context.Background(), source, info.Size()+1, info.ModTime().UnixNano(), nil); err == nil {
-		t.Fatal("changed size was not rejected")
-	}
-	if _, err := cache.PreviewCanonicalChecked(context.Background(), source, info.Size(), info.ModTime().UnixNano()+1, nil); err == nil {
-		t.Fatal("changed mtime was not rejected")
-	}
-	link := filepath.Join(filepath.Dir(source), "link.png")
-	if err := os.Symlink(source, link); err != nil {
-		t.Fatal(err)
-	}
-	linkInfo, err := os.Lstat(link)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cache.PreviewCanonicalChecked(context.Background(), link, linkInfo.Size(), linkInfo.ModTime().UnixNano(), nil); err == nil {
-		t.Fatal("symlink preview source was accepted")
-	}
-}
-
 func TestCachePruneDropsUnkeptFiles(t *testing.T) {
 	cacheDir := t.TempDir()
 	cache := NewCacheAt(cacheDir)
