@@ -103,6 +103,12 @@ func (g *ScrollGesture) Add(horizontal bool, value float64, eventTime uint32) Sc
 		if eventTime-g.lastTime >= scrollIdleResetMs {
 			g.primarySet = false
 		}
+		if g.horizontal.active && eventTime-g.horizontal.lastTime >= scrollIdleResetMs {
+			g.horizontal.active = false
+		}
+		if g.vertical.active && eventTime-g.vertical.lastTime >= scrollIdleResetMs {
+			g.vertical.active = false
+		}
 		if eventTime-acc.lastTime >= scrollIdleResetMs {
 			// Preserve fine vertical wheel travel across pauses.
 			acc.firstDelivered = false

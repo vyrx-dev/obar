@@ -110,3 +110,28 @@ func TestScrollGesturePrimaryAxis(t *testing.T) {
 		t.Fatalf("after idle = %+v, want new primary X", got)
 	}
 }
+
+func TestScrollGestureIdleClearsStaleAxisActivity(t *testing.T) {
+	var g ScrollGesture
+	// Unmarked X without stop, then idle gap >= 180 ms, then Y + Y stop, then X.
+	if got := g.Add(true, 15, 100); got.Secondary || !got.First || got.Notches != 1 {
+		t.Fatalf("initial X = %+v, want primary first X", got)
+	}
+	if got := g.Add(false, 15, 300); got.Secondary || !got.First || got.Notches != 1 {
+		t.Fatalf("Y after idle = %+v, want primary first Y", got)
+	}
+	g.stop(false)
+	if got := g.Add(true, 15, 320); got.Secondary || !got.First || got.Notches != 1 {
+		t.Fatalf("X after Y stop = %+v, want primary first X (stale X activity must not pin primary)", got)
+	}
+
+	// Also verify stale X activity clears during continuous Y activity once X itself is idle >= 180 ms.
+	g = ScrollGesture{}
+	g.Add(true, 15, 100)
+	g.Add(false, 15, 150)
+	g.Add(false, 15, 290) // X idle 190 ms >= 180 ms
+	g.stop(false)
+	if got := g.Add(true, 15, 310); got.Secondary || !got.First || got.Notches != 1 {
+		t.Fatalf("X after continuous Y + stop = %+v, want primary first X", got)
+	}
+}
