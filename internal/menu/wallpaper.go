@@ -448,7 +448,7 @@ func (m *Menu) wallpaperLayoutLocked(offset int32) wallpaperLayout {
 // clips to the buffer. Reconcile input and any pre-configure decodes here.
 func (m *Menu) wallpaperConfigured(width, height int32) {
 	m.mu.Lock()
-	if !m.open || m.wallpaper == nil || (width == m.surfaceW && height == m.surfaceH) {
+	if !m.open || m.wallpaper == nil || width <= 0 || height <= 0 || (width == m.surfaceW && height == m.surfaceH) {
 		m.mu.Unlock()
 		return
 	}
@@ -461,6 +461,36 @@ func (m *Menu) wallpaperConfigured(width, height int32) {
 	update := m.wallpaperChangedLocked()
 	m.mu.Unlock()
 	update()
+}
+
+// wallpaperCatcherLocalLocked translates a screen-space catcher click into
+// popup-local logical coordinates using the configured surface bounds so
+// outside clicks after compositor resizing dismiss the picker instead of
+// mapping into the focal preview.
+func (m *Menu) wallpaperCatcherLocalLocked(x, y, screenHeight int32) (int32, int32, bool) {
+	surfaceW, surfaceH := m.surfaceW, m.surfaceH
+	if surfaceW <= 0 {
+		surfaceW = m.cardWidth
+	}
+	if surfaceH <= 0 {
+		surfaceH = m.height
+	}
+	cardW, cardH := min(m.cardWidth, surfaceW), min(m.height, surfaceH)
+	if cardW <= 0 || cardH <= 0 {
+		return 0, 0, false
+	}
+	surfaceTop := m.cardTopLocked(screenHeight, surfaceH)
+	localX := x - m.popupX
+	localY := y - surfaceTop
+	cardX := (surfaceW - cardW) / 2
+	cardY := int32(0)
+	if m.placement.Position == theme.BarBottom {
+		cardY = surfaceH - cardH
+	}
+	if localX < cardX || localX >= cardX+cardW || localY < cardY || localY >= cardY+cardH {
+		return 0, 0, false
+	}
+	return localX, localY, true
 }
 
 // Each successive offset adds a distinct index until the list is exhausted.

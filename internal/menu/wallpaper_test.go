@@ -1227,3 +1227,135 @@ func TestWallpaperOffscreenCompletionSkipsScaleCacheAndRepaint(t *testing.T) {
 		}
 	}
 }
+
+func TestWallpaperCatcherRespectsConfiguredBounds(t *testing.T) {
+	cards := wallpaperTestCards(5)
+	cases := []struct {
+		name               string
+		position           theme.BarPosition
+		screenW, screenH   int32
+		scale              int32
+		configuredW, confH int32
+		outsideClicks      [][2]int32
+		focalClick         [2]int32
+	}{
+		{
+			name:        "bottom_reduced_height",
+			position:    theme.BarBottom,
+			screenW:     320,
+			screenH:     240,
+			scale:       1,
+			configuredW: 296,
+			confH:       128,
+			outsideClicks: [][2]int32{
+				{160, 68}, // 16 px above visible picker; old bounds mapped into focal preview
+				{160, 83}, // 1 px above configured top
+				{11, 156}, // 1 px left of popupX
+			},
+			focalClick: [2]int32{160, 156},
+		},
+		{
+			name:        "top_reduced_height",
+			position:    theme.BarTop,
+			screenW:     320,
+			screenH:     240,
+			scale:       1,
+			configuredW: 296,
+			confH:       128,
+			outsideClicks: [][2]int32{
+				{160, 170}, // below configured bottom, inside requested [28, 232)
+				{160, 156}, // exact exclusive bottom edge
+			},
+			focalClick: [2]int32{160, 100},
+		},
+		{
+			name:        "bottom_reduced_width",
+			position:    theme.BarBottom,
+			screenW:     320,
+			screenH:     480,
+			scale:       1,
+			configuredW: 240,
+			confH:       243,
+			outsideClicks: [][2]int32{
+				{260, 330}, // right of configured [12, 252), inside requested [12, 308)
+				{252, 330}, // exact exclusive right edge
+			},
+			focalClick: [2]int32{132, 329},
+		},
+		{
+			name:        "top_reduced_width_and_height_2x",
+			position:    theme.BarTop,
+			screenW:     320,
+			screenH:     480,
+			scale:       2,
+			configuredW: 240,
+			confH:       150,
+			outsideClicks: [][2]int32{
+				{260, 112}, // right of configured width
+				{132, 190}, // below configured height
+			},
+			focalClick: [2]int32{132, 112},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			state := newWallpaperTestMenu(t, cards, "", false)
+			m := state.menu
+			m.anchor = AnchorCenter
+			m.placement.Position = tc.position
+			m.scale = tc.scale
+			m.cardWidth = wallpaperCardWidthFor(tc.screenW)
+			m.popupX = m.settledLeft(tc.screenW)
+			if m.popupX != theme.WallpaperScreenMargin {
+				t.Fatalf("popupX = %d, want %d", m.popupX, theme.WallpaperScreenMargin)
+			}
+			m.maxHeight = cardHeightLimit(theme.MenuMaxCardHeight, tc.screenH*tc.scale, tc.scale, m.placement)
+			m.height = m.clampedCardHeightLocked(Header{}, nil)
+			m.surfaceW, m.surfaceH = m.cardWidth, m.height
+			m.publishDrawStateLocked()
+
+			m.wallpaperConfigured(tc.configuredW, tc.confH)
+
+			for _, pt := range tc.outsideClicks {
+				if m.catcherPressOn(pt[0], pt[1], tc.screenH*tc.scale, wl.BtnLeft) {
+					t.Fatalf("outside click %v was consumed instead of dismissing", pt)
+				}
+				if state.applied != "" {
+					t.Fatalf("outside click %v applied wallpaper %q", pt, state.applied)
+				}
+			}
+
+			if !m.catcherPressOn(tc.focalClick[0], tc.focalClick[1], tc.screenH*tc.scale, wl.BtnLeft) {
+				t.Fatalf("focal click %v was rejected", tc.focalClick)
+			}
+			if state.applied != cards[0].Path {
+				t.Fatalf("focal click applied %q, want %q", state.applied, cards[0].Path)
+			}
+		})
+	}
+}
+
+func TestWallpaperClearHoverAndInteractionDropPointer(t *testing.T) {
+	for _, name := range []string{"ClearHover", "ClearInteraction"} {
+		t.Run(name, func(t *testing.T) {
+			m := newWallpaperTestMenu(t, wallpaperTestCards(5), "", false).menu
+			m.handleHover(700, 120, true)
+			if m.hover != 3 || !m.wallpaper.inside {
+				t.Fatalf("initial hover = %d inside=%v, want 3/true", m.hover, m.wallpaper.inside)
+			}
+			if name == "ClearHover" {
+				m.ClearHover()
+			} else {
+				m.ClearInteraction()
+			}
+			if m.hover != -1 || m.wallpaper.inside {
+				t.Fatalf("after %s: hover = %d inside=%v, want -1/false", name, m.hover, m.wallpaper.inside)
+			}
+			m.handleKey(wl.KeyEvent{Key: wl.KeyRight})
+			if m.hover != -1 {
+				t.Fatalf("hover restored to %d after step", m.hover)
+			}
+		})
+	}
+}

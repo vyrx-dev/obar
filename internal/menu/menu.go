@@ -1863,6 +1863,14 @@ func (m *Menu) createLocked(x, height int32) error {
 // inside; right-clicks inside it are ignored, outside clicks of either button
 // use the unified module-anchored close.
 func (m *Menu) catcherPress(x, y int32, button uint32) bool {
+	var info wl.OutputInfo
+	if m.output != nil {
+		info = m.output.Snapshot()
+	}
+	return m.catcherPressOn(x, y, info.Height, button)
+}
+
+func (m *Menu) catcherPressOn(x, y, outputHeight int32, button uint32) bool {
 	m.mu.Lock()
 	if !m.open {
 		m.mu.Unlock()
@@ -1873,8 +1881,10 @@ func (m *Menu) catcherPress(x, y int32, button uint32) bool {
 		m.mu.Unlock()
 		return false
 	}
-	info := m.output.Snapshot()
-	screenHeight := info.Height / m.scale
+	screenHeight := int32(0)
+	if m.scale > 0 {
+		screenHeight = outputHeight / m.scale
+	}
 	if m.prompt != nil {
 		promptHeight := m.promptCardHeight(m.prompt != nil && m.prompt.error != "")
 		cardTop := m.cardTopLocked(screenHeight, promptHeight)
@@ -1896,6 +1906,15 @@ func (m *Menu) catcherPress(x, y int32, button uint32) bool {
 	if button != wl.BtnLeft {
 		m.mu.Unlock()
 		return false
+	}
+	if m.wallpaper != nil {
+		localX, localY, ok := m.wallpaperCatcherLocalLocked(x, y, screenHeight)
+		m.mu.Unlock()
+		if !ok {
+			return false
+		}
+		m.handleClick(localX, localY, wl.BtnLeft, 0)
+		return true
 	}
 	if x < m.popupX || x >= m.popupX+m.cardWidth {
 		m.mu.Unlock()
