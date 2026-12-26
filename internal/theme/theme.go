@@ -194,28 +194,53 @@ const (
 	// bar-side band, so the label row never sits against the card's top edge on
 	// a bottom bar. A top bar mirrors the two bands.
 	LayoutScreenEdgeInset int32 = 12
-	// Five 16:9 previews with 16 px gutters leave 24 px on either end.
-	WallpaperMenuWidth         int32 = 960
-	WallpaperScreenMargin      int32 = 12
-	WallpaperPreviewWidth      int32 = 272
-	WallpaperPreviewHeight     int32 = 153
-	WallpaperSidePreviewWidth  int32 = 144
-	WallpaperSidePreviewHeight int32 = 81
-	WallpaperPreviewGap        int32 = 16
-	WallpaperSelectionWidth    int32 = 2
-	WallpaperSelectionGap      int32 = 1
-	WallpaperLabelInset        int32 = 2
-	WallpaperLabelGap          int32 = 4
-	WallpaperLabelHeight       int32 = 22
-	WallpaperSearchTop         int32 = 12
-	WallpaperSearchHeight      int32 = 34
-	WallpaperSearchGap         int32 = 8
-	WallpaperSearchIconInset   int32 = 26
-	WallpaperSearchIconSize    int32 = 14
-	WallpaperSearchTextGap     int32 = 10
-	WallpaperSnapDuration            = 200 * time.Millisecond
-	// Each cached path uses two images, one for each preview size.
-	WallpaperThumbLimit = 12
+	// The wallpaper picker is a 720x235 Astra-style card: a 336x32 search
+	// field, a 272x153 focal preview, 144x81 side previews and 44 px outer
+	// peeks with a uniform 12 px image gap.
+	// 12 + 44 + 12 + 144 + 12 + 272 + 12 + 144 + 12 + 44 + 12 = 720.
+	WallpaperMenuWidth          int32 = 720
+	WallpaperMenuHeight         int32 = 235
+	WallpaperScreenMargin       int32 = 12
+	WallpaperCarouselInset      int32 = 12
+	WallpaperPreviewWidth       int32 = 272
+	WallpaperPreviewHeight      int32 = 153
+	WallpaperSidePreviewWidth   int32 = 144
+	WallpaperSidePreviewHeight  int32 = 81
+	WallpaperPreviewGap         int32 = 12
+	WallpaperFocalRadius        int32 = 10
+	WallpaperSideRadius         int32 = 6
+	WallpaperSelectionWidth     int32 = 2
+	WallpaperSelectionGap       int32 = 1
+	WallpaperHoverWidth         int32 = 1
+	WallpaperFocalTop           int32 = 48
+	WallpaperCaptionGap         int32 = 6
+	WallpaperFocalCaptionHeight int32 = 18
+	WallpaperSideCaptionHeight  int32 = 16
+	WallpaperBottomInset        int32 = 10
+	WallpaperSideMinVisible     int32 = 32
+	// The old label aliases remain meaningful for cards that read them.
+	WallpaperLabelGap    int32 = WallpaperCaptionGap
+	WallpaperLabelHeight int32 = WallpaperFocalCaptionHeight
+	// The search field is 336x32 r6, centred with 8 px above and 8 px below
+	// before the carousel image band starts at y=48.
+	WallpaperSearchWidth      int32 = 336
+	WallpaperSearchTop        int32 = 8
+	WallpaperSearchHeight     int32 = 32
+	WallpaperSearchGap        int32 = 8
+	WallpaperSearchRadius     int32 = 6
+	WallpaperSearchPadX       int32 = 12
+	WallpaperSearchIconSize   int32 = 14
+	WallpaperSearchTextGap    int32 = 8
+	WallpaperSearchClearSize  int32 = 24
+	WallpaperSearchClearInset int32 = 4
+	// The applied checkmark is a 20 px circle inset 6 px from a card's top-right.
+	WallpaperAppliedBadgeSize  int32 = 20
+	WallpaperAppliedBadgeInset int32 = 6
+	// A side slot needs at least 32 logical px of exposed width to draw or hit.
+	WallpaperSnapDuration = 180 * time.Millisecond
+	// Each cached path uses two images, one for each preview size; eight pairs
+	// cover the 7-path settled window plus one directional transition path.
+	WallpaperThumbLimit = 16
 	// An application menu carries its own labels, including "Repair Vencord";
 	// 260 px keeps the longest live row on one line.
 	TrayMenuWidth     int32 = 260
@@ -502,6 +527,33 @@ func OSDCapsuleRadiusValue() int32 {
 	return OSDCapsuleRadius
 }
 
+// WallpaperFocalRadiusValue, WallpaperSideRadiusValue and
+// WallpaperSearchRadiusValue are the wallpaper picker's rounded-photo and
+// search-field radii at paint time. An unset border_radius keeps the dedicated
+// picker tokens; an explicit value (including an explicit 0) caps or squares
+// them so the picker respects the same override as the card chrome.
+func WallpaperFocalRadiusValue() int32 {
+	return wallpaperRadiusValue(WallpaperFocalRadius)
+}
+
+func WallpaperSideRadiusValue() int32 {
+	return wallpaperRadiusValue(WallpaperSideRadius)
+}
+
+func WallpaperSearchRadiusValue() int32 {
+	return wallpaperRadiusValue(WallpaperSearchRadius)
+}
+
+func wallpaperRadiusValue(base int32) int32 {
+	if value := borderRadiusOverride.Load(); value >= 0 {
+		if value < base {
+			return value
+		}
+		return base
+	}
+	return base
+}
+
 // MenuButtonRadiusValue is the small interactive pill radius inside a menu:
 // sharp by default, softly rounded up to 4 px when borderRadius is set.
 func MenuButtonRadiusValue() int32 {
@@ -699,7 +751,8 @@ var (
 	NotifyBodyForeground  = MenuReadForeground
 
 	// WallpaperDimOverlay fades a side preview towards the card surface without
-	// copying the image. A one-pixel silver hairline marks the hovered side.
-	WallpaperDimOverlay  = color.RGBA{R: 0x14, G: 0x14, B: 0x14, A: 0x94}
+	// copying the image (about 45%, #141414 at alpha 0x73). A one-pixel silver
+	// hairline marks the hovered side.
+	WallpaperDimOverlay  = color.RGBA{R: 0x14, G: 0x14, B: 0x14, A: 0x73}
 	WallpaperHoverStroke = color.RGBA{R: 0xd4, G: 0xd4, B: 0xd4, A: 0x80}
 )

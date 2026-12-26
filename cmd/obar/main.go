@@ -1282,6 +1282,7 @@ func main() {
 	if statePathErr != nil {
 		log.Printf("obar: wallpaper state: %v", statePathErr)
 	}
+	wallpaperAppliedTracker := newWallpaperApplyTracker(wallpaper.LoadState(wallpaperStatePath).Path)
 	previewTool := wallpaper.NewPreviewTool()
 	if previewTool == nil {
 		log.Printf("obar: wallpaper: magick/convert unavailable; only sources up to 8 MP are previewed in-process")
@@ -1507,6 +1508,7 @@ func main() {
 	wallpaperScans := make(chan wallpaperScanResult, 8)
 	wallpaperThumbs := make(chan wallpaperThumbResult)
 	wallpaperApplies := make(chan wallpaperApplyResult, 4)
+	wallpaperApplyIntents := make(chan wallpaperApplyIntent, 4)
 	wallpaperCommandResults := make(chan wallpaperCommandResult, 4)
 	wallpaperWarmStarts := make(chan struct{}, 1)
 	wallpaperRestoreStarts := make(chan struct{}, 1)
@@ -1856,7 +1858,6 @@ func main() {
 	var wallpaperApplyFailureOnce sync.Once
 	var wallpaperThumbFailureOnce sync.Once
 	wallpaperApplyGate := newWallpaperApplyGate()
-	var wallpaperCommandBusy atomic.Bool
 	var notifyCommandBusy atomic.Bool
 	type aiUsageResult struct {
 		report     aiusage.Report
@@ -2401,6 +2402,7 @@ func main() {
 		m := wallpaperMenu
 		bar := wallpaperMenuBar
 		wallpaperMenu, wallpaperMenuBar = nil, nil
+		drainWallpaperApplyIntents(wallpaperApplyIntents)
 		wallpaperPickerOpen.SetPaused(false)
 		wallpaperGeneration++
 		wallpaperWorker.setGeneration(wallpaperGeneration)
@@ -2448,31 +2450,23 @@ func main() {
 			wallpaperMenus[b] = m
 		}
 		onApply := func(path string) {
-			outputs := make([]string, 0, len(bars))
-			for _, other := range bars {
-				if name := other.Output().Snapshot().DisplayName; name != "" {
-					outputs = append(outputs, name)
-				}
+			// The picker callback runs on the Wayland dispatch goroutine; hand
+			// the intent to the main loop without ever stalling dispatch.
+			select {
+			case wallpaperApplyIntents <- wallpaperApplyIntent{generation: generation, picker: m, path: path}:
+			default:
 			}
-			if len(outputs) == 0 {
-				m.SetWallpaperError("could not apply wallpaper")
-				wallpaperApplyFailureOnce.Do(func() {
-					log.Printf("obar: wallpaper: no output connector to apply to")
-				})
-				return
-			}
-			if !wallpaperApplyGate.begin() {
-				return
-			}
-			previous := wallpaper.LoadState(wallpaperStatePath).Path
-			go applyWallpaper(wallpaperManager, wallpaperStatePath, generation, outputs, path, previous, wallpaperApplies)
 		}
 		onVisible := func(need menu.WallpaperNeed) {
 			wallpaperWorker.request(generation, need)
 		}
 		ensureWallpaperRoots()
+		rememberedPath := wallpaperAppliedTracker.path
+		if statePath := wallpaperStatePath; statePath != "" {
+			rememberedPath = wallpaperAppliedTracker.resolvedOpenPath(wallpaper.LoadState(statePath).Path)
+		}
 		if len(wallpaperRoots) == 0 {
-			err := m.OpenWallpaperPicker(nil, "wallpaper directory missing", false, randomWallpaperIndex, onApply, onVisible)
+			err := m.OpenWallpaperPicker(nil, "wallpaper directory missing", false, randomWallpaperIndex, onApply, onVisible, rememberedPath)
 			if err != nil {
 				log.Printf("obar: wallpaper picker: %v", err)
 				m.Close()
@@ -2485,7 +2479,7 @@ func main() {
 			wallpaperPickerOpen.SetPaused(true)
 			return
 		}
-		err := m.OpenWallpaperPicker(nil, "no wallpapers found", true, randomWallpaperIndex, onApply, onVisible)
+		err := m.OpenWallpaperPicker(nil, "no wallpapers found", true, randomWallpaperIndex, onApply, onVisible, rememberedPath)
 		if err != nil {
 			log.Printf("obar: wallpaper picker: %v", err)
 			m.Close()
@@ -5911,6 +5905,31 @@ func main() {
 			}
 		case change := <-layoutChanges:
 			settleLayoutNow(change.entries)
+		case intent := <-wallpaperApplyIntents:
+			if !acceptWallpaperApplyIntent(intent, wallpaperGeneration, wallpaperMenu) {
+				continue
+			}
+			outputs := make([]string, 0, len(bars))
+			for _, other := range bars {
+				if name := other.Output().Snapshot().DisplayName; name != "" {
+					outputs = append(outputs, name)
+				}
+			}
+			if len(outputs) == 0 {
+				if intent.picker != nil {
+					intent.picker.SetWallpaperError("could not apply wallpaper")
+				}
+				wallpaperApplyFailureOnce.Do(func() {
+					log.Printf("obar: wallpaper: no output connector to apply to")
+				})
+				continue
+			}
+			if !wallpaperApplyGate.begin() {
+				continue
+			}
+			seq := wallpaperAppliedTracker.nextSeq()
+			previous := wallpaperAppliedTracker.path
+			go applyWallpaper(wallpaperManager, wallpaperStatePath, intent.generation, seq, outputs, intent.path, previous, wallpaperApplies)
 		case result := <-wallpaperScans:
 			if result.generation != wallpaperGeneration || wallpaperMenu == nil || !wallpaperMenu.IsOpen() {
 				continue
@@ -5954,8 +5973,10 @@ func main() {
 			wallpaperMenu.SetWallpaperThumbnail(result.need, result.image, result.side)
 		case result := <-wallpaperApplies:
 			wallpaperApplyGate.finish()
+			drainWallpaperApplyIntents(wallpaperApplyIntents)
 			if result.err != nil {
-				if result.generation == wallpaperGeneration && wallpaperMenu != nil && wallpaperMenu.IsOpen() {
+				if result.generation == wallpaperGeneration && wallpaperMenu != nil && wallpaperMenu.IsOpen() &&
+					result.seq >= wallpaperAppliedTracker.appliedSeq {
 					wallpaperMenu.SetWallpaperError("could not apply wallpaper")
 				}
 				wallpaperApplyFailureOnce.Do(func() {
@@ -5967,12 +5988,31 @@ func main() {
 			// children were starting; ApplyAndSave already recorded the state
 			// under the shared mutation lock, so only mirror any write warning.
 			logWallpaperStateFailure(result.stateErr, log.Printf)
-			wallpaperNotifyID, _ = notifyWallpaperChange(localNotify, wallpaperNotifyID, result.path, result.changed, nil)
+			if wallpaperAppliedTracker.complete(result.seq, result.path, result.stateErr) {
+				for _, picker := range wallpaperMenus {
+					if picker.IsOpen() {
+						picker.SetWallpaperApplied(result.path)
+					}
+				}
+				wallpaperNotifyID, _ = notifyWallpaperChange(localNotify, wallpaperNotifyID, result.path, result.changed, nil)
+			}
 			if result.generation == wallpaperGeneration && wallpaperMenu != nil && wallpaperMenu.IsOpen() {
 				closeWallpaperMenu()
 			}
 		case result := <-wallpaperCommandResults:
-			wallpaperNotifyID, _ = notifyWallpaperChange(localNotify, wallpaperNotifyID, result.path, result.changed, nil)
+			wallpaperApplyGate.finish()
+			drainWallpaperApplyIntents(wallpaperApplyIntents)
+			if result.err != nil {
+				continue
+			}
+			if wallpaperAppliedTracker.complete(result.seq, result.path, result.stateErr) {
+				for _, picker := range wallpaperMenus {
+					if picker.IsOpen() {
+						picker.SetWallpaperApplied(result.path)
+					}
+				}
+				wallpaperNotifyID, _ = notifyWallpaperChange(localNotify, wallpaperNotifyID, result.path, result.changed, nil)
+			}
 		case result := <-githubAuthResults:
 			if result.generation != githubGeneration {
 				continue
@@ -6834,7 +6874,7 @@ func main() {
 				continue
 			}
 			if request.verb != "open" {
-				if !wallpaperCommandBusy.CompareAndSwap(false, true) {
+				if !wallpaperApplyGate.begin() {
 					request.reply <- "error busy"
 					continue
 				}
@@ -6845,20 +6885,24 @@ func main() {
 					}
 				}
 				ensureWallpaperRoots()
-				go func(request ipcRequest, outputs, roots []string) {
-					defer wallpaperCommandBusy.Store(false)
-					previous := wallpaper.LoadState(wallpaperStatePath).Path
-					chosen, err := runWallpaperChange(wallpaperManager, roots, wallpaperStatePath, outputs, request.verb, request.arg)
-					if err != nil {
-						request.reply <- "error " + err.Error()
-						return
+				seq := wallpaperAppliedTracker.nextSeq()
+				go func(request ipcRequest, outputs, roots []string, seq uint64) {
+					result, err := runWallpaperChangeResult(wallpaperManager, roots, wallpaperStatePath, outputs, request.verb, request.arg)
+					completed := wallpaperCommandResult{seq: seq, err: err}
+					if err == nil {
+						logWallpaperStateFailure(result.StateErr, log.Printf)
+						completed.path, completed.changed, completed.stateErr = result.Path, result.Changed, result.StateErr
 					}
 					select {
-					case wallpaperCommandResults <- wallpaperCommandResult{path: chosen, changed: chosen != previous}:
+					case wallpaperCommandResults <- completed:
 					case <-warmCtx.Done():
 					}
-					request.reply <- "ok " + chosen
-				}(request, outputs, wallpaperRoots)
+					if err != nil {
+						request.reply <- "error " + err.Error()
+					} else {
+						request.reply <- "ok " + result.Path
+					}
+				}(request, outputs, wallpaperRoots, seq)
 				continue
 			}
 			b, name, ok := focusedBar()

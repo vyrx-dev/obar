@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Implemented on `phase-12-wallpaper-picker`, 2026-11-28; live visibility check pending |
+| Status | Implemented on `phase-12-wallpaper-picker`, 2026-11-28; redesigned on `feat/obar-wallpaper-redesign` (Beta B1, `720×235`); live visibility check pending |
 | Date | 2026-11-09 |
 | Phase | 12, after the AI usage bar in Phase 11 and before the module layout editor in Phase 13 |
 | Inputs | Owner request (2026-11-09), layout and visual conventions, `docs/decisions/0002-module-layout-editor.md` |
@@ -19,13 +19,14 @@ The owner made three choices explicit:
   and not `swww`;
 - the picker opens on middle-click over empty bar background.
 
-The picker is implemented on `phase-12-wallpaper-picker` (2026-11-28): a 960 px
-card (clamped to the output width minus 24 px) centred on the output with up to
-five visible previews, a borderless search row, a uniformly random initial file, a
-bounded memory and disk preview cache, and an apply-on-result flow that closes
-only after swaybg starts. This decision records the trigger, the card, the scan
-and cache limits, the apply path, the multi-output behaviour and the known
-background-layer coexistence risk.
+The picker is implemented on `phase-12-wallpaper-picker` (2026-11-28) and
+redesigned for Beta B1: a `720×235` card (clamped to the output width minus
+24 px) centred on the output with a `272×153` focal preview, `144×81` side
+previews, 44 px outer peeks, a `336×32` rounded search field, smoothly
+interpolated fractional carousel motion, an applied-state checkmark badge and a
+uniformly random initial browse selection. This decision records the trigger,
+the card, the scan and cache limits, the apply path, the multi-output behaviour
+and the known background-layer coexistence risk.
 
 ## Decision
 
@@ -60,38 +61,55 @@ toggle; everywhere else, including every other module, middle-click does nothing
 
 The picker is an in-bar card, never a TUI, external launcher or separate window.
 It is horizontally centred on the output like the media card, with its square
-bar-side edge attached and the shared slide-in motion; a middle-click only
-selects the output.
+bar-side edge attached, the shared card border, opacity, blur and slide-in
+motion; a middle-click only selects the output.
 
 | Element | Value |
 |---|---|
-| Card | Up to 960×243 logical px against the bar's inner edge, centred with at least 12 px on each side and 8 px clear of the opposite edge |
-| Carousel | Five square-cornered 16:9 images with 16 px gaps and 24 px outer margins at full width. Narrow outputs clip the sides symmetrically. |
-| Preview | At full size, a full-brightness 272×153 centre at y=54. The four 144×81 sides at y=90 have a 58% `#141414` wash and a 1 px half-opacity silver stroke on hover. |
-| Filename | 4 px below each image in a 22 px line, middle-ellipsized to the visible width with 2 px insets. Centre uses 12 px semibold `#e4e4e4` and sides use 10 px regular `#949494`. |
-| Selected card | 2 px silver `#d4d4d4` outline with a 1 px `#141414` inner gap |
-| Search | Borderless 34 px row at y=12 with 8 px below it, 14 px magnifier at x=26, centred placeholder `search wallpapers...` and left-aligned query. Typing immediately filters filenames case-insensitively. Backspace edits and Escape clears first. |
-| Paging | Wheel and horizontal touchpad move one card per notch, arrows move one and PageUp/PageDown move three. All wrap. Each single step starts a fresh 200 ms cubic ease-out snap of up to 16 px. Multi-step jumps settle immediately. |
-| Start | a uniformly random file per open (`math/rand/v2`, injected in tests) |
+| Card | `720×235` logical px against the bar's inner edge, centred with a 12 px screen margin; height clamps to `82 + 9·k` and width to `min(720, output − 24)` |
+| Carousel clip | Horizontal inset 12 px (`clipW = W − 24`, 696 px at desktop size), hiding any side slot with fewer than 32 px exposed |
+| Focal preview | `272×153` at `(224, 48)`, radius 10, centre Y 124.5, full brightness |
+| Side previews | `144×81` at `(68, 84)` and `(508, 84)`, radius 6; outer neighbours peek 44 px at `x = −88` and `x = 664`; `#141414` at alpha `0x73` (~45%) wash fading with prominence `1 − f` |
+| Image gap | 12 px everywhere: `12 + 44 + 12 + 144 + 12 + 272 + 12 + 144 + 12 + 44 + 12 = 720` |
+| Captions | 6 px below each preview; focal at y=207 in a 18 px line (`12 px` semibold `MenuForeground`), sides in a 16 px line (`11 px` regular `MenuSecondaryForeground`). Only fully visible previews show captions; clipped outer peeks never draw fragments. |
+| Selected card | 2 px silver `AccentForeground` outline outside the focal image with 1 px `MenuBackground` separation, smoothly crossfaded by prominence `f` during motion |
+| Side states | 1 px `WallpaperHoverStroke` hairline on a hovered settled side; hover and thumbnail clicks are suppressed while the carousel is moving |
+| Applied badge | `20×20` circular dark badge with `\uf00c` checkmark, inset 6 px from the top-right of whichever card matches the remembered applied path, independent of browse selection |
+| Search | Centred `min(336, W−32) × 32` (`r6`) inset field at y=8: `MenuBoxFill`, 1 px `MenuDivider` border (`AccentForeground` when focused), 12 px horizontal padding, 14 px magnifier + 8 px gap; left-aligned `"Search wallpapers…"` and query share one origin. Click/typing focuses; static 1×16 `MenuForeground` caret at the measured query end (no blink timer); `24×24` clear `×` hit only while the query is nonempty; query capped at 64 runes with Unicode-safe backspace and visible suffix. |
+| Paging | Wheel and horizontal touchpad move by notches, arrows one and PageUp/PageDown three with wrap. Pages Reset immediately; steps drive a bounded fractional 180 ms `EaseOutCubic` leg with pending coalescing and reversal cancellation. |
+| Start | a uniformly random file per open (`math/rand/v2`, injected in tests), preserved independently of the applied-path badge |
 | Scrollbar | none |
 | Apply row | every output connector obar knows; the card closes on success |
 
-The card shows no scrollbar because the carousel pages in fixed steps and wraps.
-Opening the picker does not start a slideshow, a shuffle or a timer.
+The card shows no scrollbar because the carousel pages in fixed steps and
+wraps. Opening the picker does not start a slideshow, a shuffle or a timer.
 
-The height budget excludes the bar, its margin and the 8 px screen inset.
-A smaller compositor configuration further limits the card. The search and
-caption rows keep their normal size while the previews shrink in whole 16:9
-units. The snap leaves room for the 1 px card border, 2 px outline and 1 px
-inner gap on either side of the focal preview. With no spare room it settles
-immediately.
+The responsive ladder uses `clipW = W − 24`,
+`k = min(17, (clipW − 6)/16, (H − 82)/9)`, `focalW = 16·k`,
+`focalH = 9·k`, `cardH = 82 + 9·k`. At `k < 17` the picker is focal-only and
+slide animation is disabled; at `k < 6` it shows one bounded message and any
+dismiss press closes the card. The search field clamps to `min(336, W−32)` and
+drops its decorative magnifier before sacrificing usable query width.
 
-The renderer and pointer hit test share the preview and caption rectangles,
-including the current snap offset. Hover follows the last pointer position
-as the row moves. A slot needs at least one logical pixel inside the border
-to draw or accept input. A short filtered list draws each match once.
-Only drawn slots accept clicks. The compositor drives both the reveal slide
-and carousel snap.
+The geometry lives in the zero-dependency `internal/carousel` package:
+`AnchorOffset` keeps adjacent edges exactly 12 px apart at every fractional
+position, `CardAt` interpolates rectangle, radius and prominence, `RoundPhysical`
+rounds physical edges independently, circular indexing wraps long lists and
+deduplicates short lists by nearest distinct item. Draw order is `-4..+4`
+farthest-to-nearest around the live offset so the focal card paints last.
+`internal/render` adds zero-allocation fractional bilinear rounded-image draw
+(`DrawImageRoundRectFractional`) and an exact-size settled fast path
+(`DrawImageRoundRect`). The renderer and pointer hit test share the same moving
+rectangles and physical clip; a slot needs at least 32 logical px inside the
+horizontal clip to draw or accept input, outer peeks stay clickable over their
+visible image pixels, and only drawn slots accept clicks. A short filtered list
+draws each match once. The compositor frame callback drives both the reveal
+slide and carousel motion, stopping cleanly with one final settled repaint and
+no idle timer or wakeup.
+
+Escape clears a nonempty query or focused search and exits focus first; a
+second Escape dismisses the picker. Left/right arrows, PageUp/PageDown and
+Enter continue to work while the search is focused.
 
 ## Scan
 
@@ -170,19 +188,27 @@ with the existing memory and map limits. The focal preview uses the native
 JPEG dimensions at full size and 1×. Higher output scales and the smaller side images are
 derived in memory only. The warm pass pauses while the picker is open.
 
-The menu submits one decode at a time. On completion it rechecks the latest
-selection in order 0, −1, +1, −2, +2 and asks for the first missing preview.
-No list of scrolled-past work builds up. A failed path is skipped for the
-rest of that open. The worker checks the settled row inside the card border
-before scaling a side image outside the menu lock. Delivery checks visibility
-and dimensions again so a filter, resize or scroll cannot insert a stale pair.
-Drawing and frame callbacks never request or scale images.
+The menu submits one decode at a time. The settled preview demand window is the
+seven paths around the base selection in order `0, −1, +1, −2, +2, −3, +3`, plus
+one directional outer slot (`−4` or `+4`) during a transition spanning more than
+one slot, capped at eight paths. On completion it asks for the first missing
+preview; no list of scrolled-past work builds up. `WallpaperNeed` carries the
+scanned source `Size`/`ModTime` and target focal/side geometry, so completions
+with stale generation, geometry or source metadata are rejected. A failed path
+is skipped for the rest of that open. The worker checks the settled demand
+window and card geometry before scaling a side image outside the menu lock.
+Delivery rechecks geometry, metadata and demand again so a filter, resize or
+scroll cannot insert a stale pair. The draw snapshot is a fixed `[9]` array of
+slot `-4..+4`, and fitted captions/search text are cached on selection, query
+or layout changes so animated paint frames perform zero string fitting and zero
+allocations. Frame callbacks never scale images or build scaled buffers.
 
 The shared LRU holds at most 12 canonical previews. The menu retains at most
-12 display images as six focal/side pairs, promoting the visible paths
-together. Closing cancels the generation and clears the shared memory cache.
-The closing snapshot survives the slide-out, then the picker releases its
-buffers, images and surfaces and calls `debug.FreeOSMemory()` once.
+16 display images as eight focal/side pairs, covering the seven-path window and
+one transition path, promoting the visible paths together. Closing cancels the
+generation and clears the shared memory cache. The closing snapshot survives
+the slide-out, then the picker releases its buffers, images and surfaces and
+calls `debug.FreeOSMemory()` once.
 
 Without `magick` or `convert`, only sources up to 8 MP are decoded in-process
 (Go's standard image packages plus `x/image/webp`, `x/image/bmp` and

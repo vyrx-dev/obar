@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"image"
 	"log"
 	"math/rand/v2"
+	"os"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -76,11 +78,16 @@ func (c *closingWallpaperPickers) take(b *bar.Bar) map[*menu.Menu]struct{} {
 	return closing
 }
 
-// wallpaperMenuCards maps a scan page onto the card rows the picker draws.
+// wallpaperMenuCards maps a scan page onto the card rows the picker draws,
+// carrying the scanned source metadata so stale preview completions can be
+// rejected by the menu.
 func wallpaperMenuCards(files []wallpaper.File) []menu.WallpaperCard {
 	cards := make([]menu.WallpaperCard, len(files))
 	for i, file := range files {
-		cards[i] = menu.WallpaperCard{Path: file.Path, Name: file.Name}
+		cards[i] = menu.WallpaperCard{
+			Path: file.Path, Name: file.Name,
+			Size: file.Size, ModTime: file.ModTime,
+		}
 	}
 	return cards
 }
@@ -112,6 +119,7 @@ func (g *wallpaperApplyGate) finish() {
 // can close on success or show the failure row while keeping the card open.
 type wallpaperApplyResult struct {
 	generation uint64
+	seq        uint64
 	outputs    []string
 	path       string
 	changed    bool
@@ -119,11 +127,81 @@ type wallpaperApplyResult struct {
 	stateErr   error
 }
 
+// wallpaperApplyIntent crosses from the interactive picker's dispatch
+// callback to the main loop, which owns the bars map and apply gate.
+type wallpaperApplyIntent struct {
+	generation uint64
+	picker     *menu.Menu
+	path       string
+}
+
+// acceptWallpaperApplyIntent rejects intents from a retired picker generation,
+// a replaced picker, or a picker that is no longer open.
+func acceptWallpaperApplyIntent(intent wallpaperApplyIntent, generation uint64, current *menu.Menu) bool {
+	return intent.generation == generation && current != nil &&
+		current == intent.picker && current.IsOpen()
+}
+
+// drainWallpaperApplyIntents drops queued intents after an apply completes or
+// the picker closes so a stale duplicate can never execute later.
+func drainWallpaperApplyIntents(ch <-chan wallpaperApplyIntent) {
+	for {
+		select {
+		case <-ch:
+		default:
+			return
+		}
+	}
+}
+
+// wallpaperApplyTracker owns the main loop's latest applied path and the
+// monotonic apply sequence that orders interactive and IPC completions.
+type wallpaperApplyTracker struct {
+	next       uint64
+	appliedSeq uint64
+	path       string
+	dirty      bool
+}
+
+func newWallpaperApplyTracker(path string) *wallpaperApplyTracker {
+	return &wallpaperApplyTracker{path: path}
+}
+
+func (t *wallpaperApplyTracker) nextSeq() uint64 {
+	t.next++
+	return t.next
+}
+
+// complete records a successful apply only when it is not older than the last
+// one already committed. stateErr marks the on-disk state stale so reopening
+// the picker trusts this newer in-memory path.
+func (t *wallpaperApplyTracker) complete(seq uint64, path string, stateErr error) bool {
+	if seq < t.appliedSeq {
+		return false
+	}
+	t.appliedSeq = seq
+	t.path = path
+	t.dirty = stateErr != nil
+	return true
+}
+
+// resolvedOpenPath prefers the latest in-memory applied path while the state
+// file failed to save, otherwise it refreshes from disk.
+func (t *wallpaperApplyTracker) resolvedOpenPath(diskPath string) string {
+	if !t.dirty {
+		t.path = diskPath
+	}
+	return t.path
+}
+
 // wallpaperCommandResult carries a successful CLI/IPC wallpaper change back to
 // the main loop so its local notification is posted off the command goroutine.
 type wallpaperCommandResult struct {
-	path    string
-	changed bool
+	seq      uint64
+	path     string
+	changed  bool
+	stateErr error
+	err      error
 }
 type wallpaperScanResult struct {
 	generation uint64
@@ -209,6 +287,7 @@ func scanWallpapers(ctx context.Context, dirs []string, generation uint64, emit 
 type wallpaperPreviewWorker struct {
 	mu         sync.Mutex
 	generation uint64
+	latestSeq  uint64
 	ctx        context.Context
 	cancel     context.CancelFunc
 	pending    *menu.WallpaperNeed
@@ -228,6 +307,7 @@ func (w *wallpaperPreviewWorker) setGeneration(generation uint64) {
 		w.cancel()
 	}
 	w.generation = generation
+	w.latestSeq = 0
 	w.pending = nil
 	w.ctx, w.cancel = context.WithCancel(context.Background())
 }
@@ -238,6 +318,10 @@ func (w *wallpaperPreviewWorker) request(generation uint64, need menu.WallpaperN
 	if generation != w.generation {
 		return
 	}
+	if need.Seq < w.latestSeq {
+		return
+	}
+	w.latestSeq = need.Seq
 	w.pending = &need
 	if !w.running {
 		w.running = true
@@ -273,9 +357,17 @@ func (w *wallpaperPreviewWorker) run() {
 // 272x153 cache entry and resizes it in memory to the physical request size.
 // The external tool keeps the source out of the bar. The in-process
 // fallback is limited to small sources.
+var errWallpaperSourceChanged = errors.New("wallpaper: source changed since scan")
+
 func decodeWallpaperThumbnail(ctx context.Context, cache *wallpaper.Cache, tool *wallpaper.PreviewTool, need menu.WallpaperNeed) (*image.NRGBA, error) {
+	if err := checkWallpaperSource(need); err != nil {
+		return nil, err
+	}
 	canonical, err := cache.PreviewCanonical(ctx, need.Path, tool)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkWallpaperSource(need); err != nil {
 		return nil, err
 	}
 	thumb := wallpaper.ResizePreview(canonical, int(need.Width), int(need.Height))
@@ -283,6 +375,20 @@ func decodeWallpaperThumbnail(ctx context.Context, cache *wallpaper.Cache, tool 
 		return nil, nil
 	}
 	return wallpaperNRGBA(thumb), nil
+}
+
+func checkWallpaperSource(need menu.WallpaperNeed) error {
+	if need.Path == "" {
+		return nil
+	}
+	info, err := os.Stat(need.Path)
+	if err != nil {
+		return err
+	}
+	if info.Size() != need.Size || info.ModTime().UnixNano() != need.ModTime {
+		return errWallpaperSourceChanged
+	}
+	return nil
 }
 
 // wallpaperNRGBA converts an opaque RGBA preview to the straight-alpha pixel
@@ -312,10 +418,11 @@ type wallpaperApplier interface {
 // applyWallpaper starts one swaybg child per known output off the dispatch
 // path. A failure on any output is reported after the others finish. The
 // shared mutation lock serializes this picker apply with Change and Restore.
-func applyWallpaper(manager wallpaperApplier, statePath string, generation uint64, outputs []string, path, previous string, out chan<- wallpaperApplyResult) {
+func applyWallpaper(manager wallpaperApplier, statePath string, generation, seq uint64, outputs []string, path, previous string, out chan<- wallpaperApplyResult) {
 	applyErr, stateErr := wallpaper.ApplyAndSave(manager, statePath, outputs, path)
 	out <- wallpaperApplyResult{
 		generation: generation,
+		seq:        seq,
 		outputs:    outputs,
 		path:       path,
 		changed:    path != previous,
@@ -366,14 +473,18 @@ func restoreWallpaper(manager wallpaperApplier, roots []string, statePath string
 // current list and applies the chosen file to every output. It runs off the
 // dispatch path; the returned string is the path the bar reports.
 func runWallpaperChange(manager wallpaperApplier, roots []string, statePath string, outputs []string, verb, arg string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-	defer cancel()
-	result, err := wallpaper.Change(ctx, manager, roots, statePath, outputs, verb, arg)
+	result, err := runWallpaperChangeResult(manager, roots, statePath, outputs, verb, arg)
 	if err != nil {
 		return "", err
 	}
 	logWallpaperStateFailure(result.StateErr, log.Printf)
 	return result.Path, nil
+}
+
+func runWallpaperChangeResult(manager wallpaperApplier, roots []string, statePath string, outputs []string, verb, arg string) (wallpaper.ChangeResult, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	return wallpaper.Change(ctx, manager, roots, statePath, outputs, verb, arg)
 }
 
 // logWallpaperRestoreOnce keeps a missing swaybg or a deleted wallpaper to one
