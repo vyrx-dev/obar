@@ -33,7 +33,7 @@ const (
 	maxPreviewStderrBytes = 64 << 10
 )
 
-// PreviewCanonical requests the single 272x153 disk-cache preview that obar
+// PreviewCanonical requests the single 208x117 disk-cache preview that obar
 // stores and reuses across output scales. Callers resize the returned canonical
 // image in memory for physical rendering.
 func (c *Cache) PreviewCanonical(ctx context.Context, path string, tool *PreviewTool) (*image.RGBA, error) {

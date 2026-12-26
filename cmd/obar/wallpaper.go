@@ -245,7 +245,7 @@ const wallpaperScanPageSize = 24
 // once the first frame is on screen, so a cold start stays a single frame.
 const wallpaperWarmDelay = 5 * time.Second
 
-// startWallpaperWarm fills the canonical 272x153 preview cache once, one
+// startWallpaperWarm fills the canonical 208x117 preview cache once, one
 // child at a time, after the first frame. It pauses while a picker is open and
 // returns when the ctx is cancelled, so a shut-down bar leaves no child behind
 // and a warm bar owns no timer. Without a preview tool it stays silent; the
@@ -354,7 +354,7 @@ func (w *wallpaperPreviewWorker) run() {
 }
 
 // decodeWallpaperThumbnail renders one preview through the shared canonical
-// 272x153 cache entry and resizes it in memory to the physical request size.
+// 208x117 cache entry and resizes it in memory to the physical request size.
 // The external tool keeps the source out of the bar. The in-process
 // fallback is limited to small sources.
 var errWallpaperSourceChanged = errors.New("wallpaper: source changed since scan")
