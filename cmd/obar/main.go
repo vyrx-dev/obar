@@ -246,10 +246,28 @@ func systemDisplayFrom(s system.Snapshot, enabled enabledSystemModules) systemDi
 }
 
 // systemDisplayStateFor projects a snapshot through the current display modes
-// and active bar glyph availability. Both the event loop and the mode-change
-// baseline refresh use it so the repaint gate compares like states.
+// and active bar glyph availability.
 func systemDisplayStateFor(snapshot system.Snapshot, layout bar.Layout, display *moduleDisplayState, faces []*render.FaceSet) systemDisplayState {
 	return systemDisplayFrom(snapshot, enabledSystemModulesFrom(layout, display, faces))
+}
+
+// systemDisplayGate tracks the last painted system display projection and
+// invalidates its baseline whenever display modes or active bars change so a
+// pending worker update is never compared against an unrendered snapshot.
+type systemDisplayGate struct {
+	last systemDisplayState
+	have bool
+}
+
+func (g *systemDisplayGate) reset() {
+	g.have = false
+}
+
+func (g *systemDisplayGate) shouldRepaint(next systemDisplayState) bool {
+	repaint := !g.have || next != g.last
+	g.last = next
+	g.have = true
+	return repaint
 }
 
 // activeBarFaces returns the face sets of every active bar so glyph
@@ -1362,17 +1380,13 @@ func main() {
 	defer keyboard.Close()
 
 	bars := make(map[*wl.Output]*bar.Bar)
-	var lastSystemDisplay systemDisplayState
-	var haveSystemDisplay bool
-	// refreshLastSystemDisplay rebaselines the repaint gate after display
-	// modes or active bar glyph availability change, so the next snapshot is
-	// compared against what the bar now paints.
-	refreshLastSystemDisplay := func() {
-		if systemClient == nil {
-			return
-		}
-		lastSystemDisplay = systemDisplayStateFor(systemClient.Snapshot(), barLayout, displayState, activeBarFaces(bars))
-		haveSystemDisplay = true
+	var systemDisplay systemDisplayGate
+	// resetSystemDisplayBaseline invalidates the cached repaint baseline after
+	// display modes or active bar glyph availability change so a pending worker
+	// update cannot be swallowed by comparing against a snapshot read after the
+	// bar already painted.
+	resetSystemDisplayBaseline := func() {
+		systemDisplay.reset()
 	}
 
 	// Reconcile is filled in once every card and backend variable exists; the
@@ -1450,7 +1464,7 @@ func main() {
 			b.SetModuleModes(text, labels)
 			b.Invalidate()
 		}
-		refreshLastSystemDisplay()
+		resetSystemDisplayBaseline()
 		moduleDisplaySaves.persist(moduleDisplaySave{text: text, labels: labels})
 	}
 
@@ -2785,6 +2799,7 @@ func main() {
 		layoutModules = modules
 		barLayout = bar.LayoutFromModules(modules)
 		demand.enabled = bar.EnabledModules(barLayout)
+		resetSystemDisplayBaseline()
 		targets := make([]layoutTarget, 0, len(bars))
 		for _, b := range bars {
 			targets = append(targets, b)
@@ -5082,7 +5097,7 @@ func main() {
 			})
 		}
 		bars[output] = b
-		refreshLastSystemDisplay()
+		resetSystemDisplayBaseline()
 		if barHidden {
 			b.SetVisible(false)
 		}
@@ -5109,7 +5124,7 @@ func main() {
 		}
 		b.Destroy()
 		delete(bars, output)
-		refreshLastSystemDisplay()
+		resetSystemDisplayBaseline()
 		notifyGroup.Remove(output)
 		notifyServer.SetScale(notificationScale(bars))
 		syncAllNotifications()
@@ -5345,7 +5360,7 @@ func main() {
 				b.SetModuleModes(text, labels)
 				b.Invalidate()
 			}
-			refreshLastSystemDisplay()
+			resetSystemDisplayBaseline()
 		}
 		if changes.DiskPaths {
 			diskPaths = next.DiskPaths
@@ -5657,11 +5672,13 @@ func main() {
 			currentSystemDisplay := systemDisplayStateFor(systemClient.Snapshot(), barLayout, displayState, activeBarFaces(bars))
 			systemDrawn := demand.enabled[bar.ModuleCPU] || demand.enabled[bar.ModuleMemory] ||
 				demand.enabled[bar.ModuleDisk] || demand.enabled[bar.ModuleRecording]
-			if systemDrawn && (!haveSystemDisplay || currentSystemDisplay != lastSystemDisplay) {
-				invalidateAll()
+			if systemDrawn {
+				if systemDisplay.shouldRepaint(currentSystemDisplay) {
+					invalidateAll()
+				}
+			} else {
+				systemDisplay.reset()
 			}
-			lastSystemDisplay = currentSystemDisplay
-			haveSystemDisplay = true
 			now := time.Now()
 			if now.Sub(aiLastAttempt) >= aiRefreshInterval {
 				requestAIUsage(false)

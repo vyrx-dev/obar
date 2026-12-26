@@ -261,29 +261,32 @@ func TestSystemDisplayGlyphUnavailableKeepsNumericDetail(t *testing.T) {
 	}
 }
 
-func TestSystemDisplayBaselineRefreshesAfterModeToggle(t *testing.T) {
+func TestSystemDisplayBaselineResetsAfterModeToggle(t *testing.T) {
 	layout := bar.Layout{Right: []bar.ModuleID{bar.ModuleCPU}}
 	display := newModuleDisplayState(nil, nil)
 	faces := []*render.FaceSet{testGlyphFaces(t)}
-	snapshot := system.Snapshot{CPUPercent: 37, CPUOK: true}
 
-	baseline := systemDisplayStateFor(snapshot, layout, display, faces)
-	if baseline.cpuPercent != 0 {
-		t.Fatalf("icon-only baseline cpuPercent = %d, want suppressed", baseline.cpuPercent)
+	var gate systemDisplayGate
+	if !gate.shouldRepaint(systemDisplayStateFor(system.Snapshot{CPUPercent: 37, CPUOK: true}, layout, display, faces)) {
+		t.Fatal("initial icon-only snapshot did not trigger repaint")
+	}
+	if gate.shouldRepaint(systemDisplayStateFor(system.Snapshot{CPUPercent: 42, CPUOK: true}, layout, display, faces)) {
+		t.Fatal("icon-only numeric drift triggered an unexpected repaint")
 	}
 
+	// Simulate right-click toggling icon+text while the bar paints 37% and the
+	// worker publishes 0% before the main loop handles the pending update.
 	display.toggleLabel("cpu")
 	if display.mode("cpu") != modules.ModeIconText {
 		t.Fatalf("cpu mode = %v, want icon+text", display.mode("cpu"))
 	}
-	refreshed := systemDisplayStateFor(snapshot, layout, display, faces)
-	if refreshed.cpuPercent != 37 {
-		t.Fatalf("refreshed baseline cpuPercent = %d, want 37", refreshed.cpuPercent)
-	}
+	gate.reset()
 
-	next := snapshot
-	next.CPUPercent = 0
-	if current := systemDisplayStateFor(next, layout, display, faces); current == refreshed {
-		t.Fatal("subsequent 0% reading compared equal to the refreshed baseline and skipped repaint")
+	zero := systemDisplayStateFor(system.Snapshot{CPUPercent: 0, CPUOK: true}, layout, display, faces)
+	if !gate.shouldRepaint(zero) {
+		t.Fatal("pending 0% reading was swallowed after mode toggle baseline reset")
+	}
+	if gate.shouldRepaint(zero) {
+		t.Fatal("duplicate 0% reading triggered a redundant repaint")
 	}
 }
