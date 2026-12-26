@@ -298,7 +298,7 @@ func (m *Menu) SetWallpaperApplied(path string) {
 	m.Invalidate()
 }
 
-// wallpaperCardWidthLocked is the 720 px card, clamped to leave a 12 px margin
+// wallpaperCardWidthLocked is the 920 px card, clamped to leave a 12 px margin
 // on each side of a narrower output.
 func (m *Menu) wallpaperCardWidthLocked() int32 {
 	screenWidth := int32(0)
@@ -1315,6 +1315,7 @@ func (m *Menu) drawWallpaper(canvas *render.Canvas, state *wallpaperDraw, card r
 	carouselCanvas.SetClip(layout.clip.x+card.x, layout.clip.y+card.y, layout.clip.w, layout.clip.h)
 	canvas = &carouselCanvas
 	offset := m.wallpaperOffsetFloat()
+	settled := math.Abs(offset) <= 1e-9
 	order := carousel.OrderedSlots(offset)
 	for _, slot := range order {
 		entry := state.slots[slot+wallpaperSlotRange]
@@ -1332,7 +1333,7 @@ func (m *Menu) drawWallpaper(canvas *render.Canvas, state *wallpaperDraw, card r
 		pixel := carousel.RoundPhysical(0, 0, cr, 1)
 		radius := int32(math.Round(geometry.Radius))
 		if entry.large != nil || entry.small != nil {
-			m.drawWallpaperImage(canvas, &entry, geometry, cr)
+			m.drawWallpaperImage(canvas, &entry, geometry, cr, pixel, settled)
 		} else {
 			canvas.FillRoundRect(pixel.X, pixel.Y, pixel.W, pixel.H, radius, theme.MenuArtPlaceholder)
 		}
@@ -1387,7 +1388,7 @@ func noWallpaperSlots(state *wallpaperDraw) bool {
 	return true
 }
 
-func (m *Menu) drawWallpaperImage(canvas *render.Canvas, entry *wallpaperSlotDraw, geometry carousel.Slot, cr carousel.Rect) {
+func (m *Menu) drawWallpaperImage(canvas *render.Canvas, entry *wallpaperSlotDraw, geometry carousel.Slot, cr carousel.Rect, pixel carousel.PixelRect, settled bool) {
 	useSmall := geometry.Focus <= 0.001 && entry.small != nil
 	source := entry.large
 	if useSmall || source == nil {
@@ -1397,17 +1398,12 @@ func (m *Menu) drawWallpaperImage(canvas *render.Canvas, entry *wallpaperSlotDra
 		return
 	}
 	bounds := source.Bounds()
-	if exactFloatRect(cr) && int32(bounds.Dx()) == int32(math.Round(cr.W)) &&
-		int32(bounds.Dy()) == int32(math.Round(cr.H)) && (useSmall || geometry.Focus >= 0.999) {
-		canvas.DrawImageRoundRect(source, int32(math.Round(cr.X)), int32(math.Round(cr.Y)), int32(math.Round(geometry.Radius)))
+	if settled && int32(bounds.Dx()) == pixel.W && int32(bounds.Dy()) == pixel.H &&
+		(useSmall || geometry.Focus >= 0.999) {
+		canvas.DrawImageRoundRect(source, pixel.X, pixel.Y, int32(math.Round(geometry.Radius)))
 		return
 	}
 	canvas.DrawImageRoundRectFractional(source, cr.X, cr.Y, cr.W, cr.H, geometry.Radius)
-}
-
-func exactFloatRect(r carousel.Rect) bool {
-	return r.X == math.Round(r.X) && r.Y == math.Round(r.Y) &&
-		r.W == math.Round(r.W) && r.H == math.Round(r.H)
 }
 
 func (m *Menu) drawWallpaperSelectionOutline(canvas *render.Canvas, pixel carousel.PixelRect, radius int32, focus float64, scale int32, withContent func(color.RGBA) color.RGBA) {

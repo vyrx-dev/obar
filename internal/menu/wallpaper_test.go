@@ -817,7 +817,7 @@ func TestWallpaperSearchBoxFocusClearCaretAndEscape(t *testing.T) {
 	if got := redAt(canvas, card.x+field.x+field.w/2, card.y+field.y); got != theme.MenuBackground.R {
 		t.Fatalf("focused borderless search top red = %#x, want card surface %#x", got, theme.MenuBackground.R)
 	}
-	// Typing filters and shares the same left origin as the placeholder.
+	// Typing filters and centres the query within the same search text area.
 	for _, r := range "SUN" {
 		m.handleKey(wl.KeyEvent{Rune: r})
 	}
