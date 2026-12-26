@@ -87,20 +87,27 @@ func (c *Canvas) ClearRect(x, y, w, h int32) {
 	}
 }
 
-// Fill paints the whole canvas with a solid colour.
+// Fill paints the whole canvas with a solid colour without allocating.
 func (c *Canvas) Fill(col color.RGBA) {
-	pix := packARGB(col)
-	stride := int(c.Stride)
-	width := int(c.W)
-	row := make([]byte, width*4)
-	for x := 0; x < width; x++ {
-		row[x*4+0] = byte(pix)
-		row[x*4+1] = byte(pix >> 8)
-		row[x*4+2] = byte(pix >> 16)
-		row[x*4+3] = byte(pix >> 24)
+	if col.A == 0 {
+		clear(c.Pix)
+		return
 	}
+	pix := packARGB(col)
+	b0 := byte(pix)
+	b1 := byte(pix >> 8)
+	b2 := byte(pix >> 16)
+	b3 := byte(pix >> 24)
+	stride := int(c.Stride)
 	for y := 0; y < int(c.H); y++ {
-		copy(c.Pix[y*stride:y*stride+width*4], row)
+		base := y * stride
+		for x := 0; x < int(c.W); x++ {
+			off := base + x*4
+			c.Pix[off+0] = b0
+			c.Pix[off+1] = b1
+			c.Pix[off+2] = b2
+			c.Pix[off+3] = b3
+		}
 	}
 }
 
@@ -974,6 +981,259 @@ func (c *Canvas) DrawImageScaled(img *image.NRGBA, x, y, width, height int32) {
 			c.blendPixel(targetX, targetY, color.RGBA{R: red, G: green, B: blue, A: alpha})
 		}
 	}
+}
+
+// DrawImageRoundRectFractional alpha-composites img into the exact floating-
+// point rectangle (x, y, w, h) with a rounded corner radius. Each destination
+// pixel center maps through the continuous rectangle with bilinear sampling,
+// so the image texture moves smoothly even when rounded integer edges step by
+// one physical pixel. Corner coverage is 4x4 supersampled, consistent with
+// FillRoundRect, and the draw respects the canvas clip with zero allocations.
+func (c *Canvas) DrawImageRoundRectFractional(img *image.NRGBA, x, y, w, h, radius float64) {
+	if c == nil || img == nil || w <= 0 || h <= 0 {
+		return
+	}
+	bounds := img.Bounds()
+	sourceWidth, sourceHeight := bounds.Dx(), bounds.Dy()
+	if sourceWidth <= 0 || sourceHeight <= 0 {
+		return
+	}
+	if radius < 0 {
+		radius = 0
+	}
+	if limit := math.Min(w, h) / 2; radius > limit {
+		radius = limit
+	}
+	x0 := clampInt32(int32(math.Floor(x)), 0, c.W)
+	y0 := clampInt32(int32(math.Floor(y)), 0, c.H)
+	x1 := clampInt64ToInt32(int64(math.Ceil(x+w)), 0, c.W)
+	y1 := clampInt64ToInt32(int64(math.Ceil(y+h)), 0, c.H)
+	x0, y0, x1, y1 = c.clipRect(x0, y0, x1, y1)
+	if x0 >= x1 || y0 >= y1 {
+		return
+	}
+	invW := 1 / w
+	invH := 1 / h
+	srcMaxX := sourceWidth - 1
+	srcMaxY := sourceHeight - 1
+	for py := y0; py < y1; py++ {
+		cy := float64(py) + 0.5
+		sourceY := (cy-y)*invH*float64(sourceHeight) - 0.5
+		y0i := int(math.Floor(sourceY))
+		fy := sourceY - float64(y0i)
+		if y0i < 0 {
+			y0i, fy = 0, 0
+		}
+		y1i := y0i + 1
+		if y1i > srcMaxY {
+			y1i = srcMaxY
+		}
+		row0 := bounds.Min.Y + y0i
+		row1 := bounds.Min.Y + y1i
+		row0Base := row0 * img.Stride
+		row1Base := row1 * img.Stride
+		for px := x0; px < x1; px++ {
+			coverage := roundRectCoverageFloat(px, py, x, y, w, h, radius)
+			if coverage <= 0 {
+				continue
+			}
+			cx := float64(px) + 0.5
+			sourceX := (cx-x)*invW*float64(sourceWidth) - 0.5
+			x0i := int(math.Floor(sourceX))
+			fx := sourceX - float64(x0i)
+			if x0i < 0 {
+				x0i, fx = 0, 0
+			}
+			x1i := x0i + 1
+			if x1i > srcMaxX {
+				x1i = srcMaxX
+			}
+			col0 := bounds.Min.X + x0i
+			col1 := bounds.Min.X + x1i
+			p00 := img.Pix[row0Base+col0*4:]
+			p10 := img.Pix[row0Base+col1*4:]
+			p01 := img.Pix[row1Base+col0*4:]
+			p11 := img.Pix[row1Base+col1*4:]
+			red := bilinear(p00[0], p10[0], p01[0], p11[0], fx, fy)
+			green := bilinear(p00[1], p10[1], p01[1], p11[1], fx, fy)
+			blue := bilinear(p00[2], p10[2], p01[2], p11[2], fx, fy)
+			alpha := bilinear(p00[3], p10[3], p01[3], p11[3], fx, fy)
+			if alpha == 0 {
+				continue
+			}
+			if coverage < 1 {
+				covered := int(math.Round(coverage * 16))
+				if covered <= 0 {
+					continue
+				}
+				alpha = byte(uint32(alpha) * uint32(covered) / 16)
+				if alpha == 0 {
+					continue
+				}
+			}
+			c.blendPixel(px, py, color.RGBA{R: red, G: green, B: blue, A: alpha})
+		}
+	}
+}
+
+// DrawImageRoundRect alpha-composites an exact-size image at x, y with rounded
+// corners. It is the settled fast path for the wallpapers' native physical
+// thumbnails and allocates nothing.
+func (c *Canvas) DrawImageRoundRect(img *image.NRGBA, x, y, radius int32) {
+	if c == nil || img == nil {
+		return
+	}
+	bounds := img.Bounds()
+	width, height := int32(bounds.Dx()), int32(bounds.Dy())
+	if width <= 0 || height <= 0 {
+		return
+	}
+	if radius <= 0 {
+		c.drawImageExact(img, x, y)
+		return
+	}
+	limit := width / 2
+	if height/2 < limit {
+		limit = height / 2
+	}
+	if radius > limit {
+		radius = limit
+	}
+	x0 := clampInt32(x, 0, c.W)
+	y0 := clampInt32(y, 0, c.H)
+	x1 := clampInt64ToInt32(int64(x)+int64(width), 0, c.W)
+	y1 := clampInt64ToInt32(int64(y)+int64(height), 0, c.H)
+	x0, y0, x1, y1 = c.clipRect(x0, y0, x1, y1)
+	if x0 >= x1 || y0 >= y1 {
+		return
+	}
+	for py := y0; py < y1; py++ {
+		dy := py - y
+		rowOffset := (int(dy) + bounds.Min.Y) * img.Stride
+		for px := x0; px < x1; px++ {
+			dx := px - x
+			corner := radius > 0 && ((dx < radius || dx >= width-radius) && (dy < radius || dy >= height-radius))
+			src := img.Pix[rowOffset+(int(dx)+bounds.Min.X)*4:]
+			alpha := uint32(src[3])
+			if alpha == 0 {
+				continue
+			}
+			covered := 16
+			if corner {
+				covered = roundedCoveredSamples(px, py, x, y, width, height, radius)
+				if covered == 0 {
+					continue
+				}
+			}
+			if covered < 16 {
+				alpha = alpha * uint32(covered) / 16
+				if alpha == 0 {
+					continue
+				}
+			}
+			offset := int(py)*int(c.Stride) + int(px)*4
+			if alpha == 255 {
+				c.Pix[offset+0] = src[2]
+				c.Pix[offset+1] = src[1]
+				c.Pix[offset+2] = src[0]
+				c.Pix[offset+3] = 255
+				continue
+			}
+			inverse := 255 - alpha
+			c.Pix[offset+0] = byte((uint32(src[2])*alpha + uint32(c.Pix[offset+0])*inverse) / 255)
+			c.Pix[offset+1] = byte((uint32(src[1])*alpha + uint32(c.Pix[offset+1])*inverse) / 255)
+			c.Pix[offset+2] = byte((uint32(src[0])*alpha + uint32(c.Pix[offset+2])*inverse) / 255)
+			c.Pix[offset+3] = byte(alpha + uint32(c.Pix[offset+3])*inverse/255)
+		}
+	}
+}
+
+// drawImageExact is the radius-zero exact paste used by DrawImageRoundRect.
+func (c *Canvas) drawImageExact(img *image.NRGBA, x, y int32) {
+	bounds := img.Bounds()
+	width, height := int32(bounds.Dx()), int32(bounds.Dy())
+	x0 := clampInt32(x, 0, c.W)
+	y0 := clampInt32(y, 0, c.H)
+	x1 := clampInt64ToInt32(int64(x)+int64(width), 0, c.W)
+	y1 := clampInt64ToInt32(int64(y)+int64(height), 0, c.H)
+	x0, y0, x1, y1 = c.clipRect(x0, y0, x1, y1)
+	if x0 >= x1 || y0 >= y1 {
+		return
+	}
+	for py := y0; py < y1; py++ {
+		dy := int(py-y) + bounds.Min.Y
+		srcRow := img.Pix[dy*img.Stride:]
+		rowOffset := int(py) * int(c.Stride)
+		for px := x0; px < x1; px++ {
+			dx := int(px-x) + bounds.Min.X
+			src := srcRow[dx*4:]
+			alpha := uint32(src[3])
+			if alpha == 0 {
+				continue
+			}
+			offset := rowOffset + int(px)*4
+			if alpha == 255 {
+				c.Pix[offset+0] = src[2]
+				c.Pix[offset+1] = src[1]
+				c.Pix[offset+2] = src[0]
+				c.Pix[offset+3] = 255
+				continue
+			}
+			inverse := 255 - alpha
+			c.Pix[offset+0] = byte((uint32(src[2])*alpha + uint32(c.Pix[offset+0])*inverse) / 255)
+			c.Pix[offset+1] = byte((uint32(src[1])*alpha + uint32(c.Pix[offset+1])*inverse) / 255)
+			c.Pix[offset+2] = byte((uint32(src[0])*alpha + uint32(c.Pix[offset+2])*inverse) / 255)
+			c.Pix[offset+3] = byte(alpha + uint32(c.Pix[offset+3])*inverse/255)
+		}
+	}
+}
+
+// roundRectCoverageFloat returns the 4x4 supersampled coverage of one pixel
+// against a continuous rounded rectangle.
+func roundRectCoverageFloat(px, py int32, x, y, w, h, radius float64) float64 {
+	px0, py0 := float64(px), float64(py)
+	px1, py1 := px0+1, py0+1
+	if px1 <= x || px0 >= x+w || py1 <= y || py0 >= y+h {
+		return 0
+	}
+	if px0 >= x && py0 >= y && px1 <= x+w && py1 <= y+h {
+		if radius <= 0 {
+			return 1
+		}
+		leftBand := px0 < x+radius
+		rightBand := px1 > x+w-radius
+		topBand := py0 < y+radius
+		bottomBand := py1 > y+h-radius
+		if (!leftBand && !rightBand) || (!topBand && !bottomBand) {
+			return 1
+		}
+	}
+	inside := 0
+	for sy := 0; sy < 4; sy++ {
+		fy := py0 + (float64(sy)+0.5)/4
+		for sx := 0; sx < 4; sx++ {
+			fx := px0 + (float64(sx)+0.5)/4
+			if roundRectContains(fx-x, fy-y, w, h, radius, radius, radius, radius) {
+				inside++
+			}
+		}
+	}
+	return float64(inside) / 16
+}
+
+func roundedCoveredSamples(px, py, x, y, w, h, radius int32) int {
+	inside := 0
+	for sy := 0; sy < 4; sy++ {
+		fy := float64(py-y) + (float64(sy)+0.5)/4
+		for sx := 0; sx < 4; sx++ {
+			fx := float64(px-x) + (float64(sx)+0.5)/4
+			if roundRectContains(fx, fy, float64(w), float64(h),
+				float64(radius), float64(radius), float64(radius), float64(radius)) {
+				inside++
+			}
+		}
+	}
+	return inside
 }
 
 func bilinear(p00, p10, p01, p11 byte, fx, fy float64) byte {

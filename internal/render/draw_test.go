@@ -635,3 +635,152 @@ func TestFillVerticalCapsuleFCroppedReferenceParity(t *testing.T) {
 		})
 	}
 }
+
+func solidNRGBA(w, h int, col color.NRGBA) *image.NRGBA {
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetNRGBA(x, y, col)
+		}
+	}
+	return img
+}
+
+func TestDrawImageRoundRectMatchesExactFastPath(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 12, 8))
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 12; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: uint8(20 + x*15), G: uint8(30 + y*20), B: 0x80, A: 0xff})
+		}
+	}
+	fast := &Canvas{Pix: make([]byte, 20*16*4), W: 20, H: 16, Stride: 20 * 4}
+	slow := &Canvas{Pix: make([]byte, 20*16*4), W: 20, H: 16, Stride: 20 * 4}
+	fast.DrawImageRoundRect(img, 3, 4, 3)
+	slow.DrawImageRoundRectFractional(img, 3, 4, 12, 8, 3)
+	for i := range fast.Pix {
+		if fast.Pix[i] != slow.Pix[i] {
+			t.Fatalf("byte %d fast=%d fractional=%d", i, fast.Pix[i], slow.Pix[i])
+		}
+	}
+}
+
+func TestDrawImageRoundRectFractionalMapsThroughContinuousRect(t *testing.T) {
+	// A 2x2 image with distinct quadrants. At exact alignment each dest pixel
+	// samples its source pixel; half-pixel rect movement shifts sampling by
+	// half a source pixel instead of snapping.
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 255, A: 255})
+	img.SetNRGBA(1, 0, color.NRGBA{G: 255, A: 255})
+	img.SetNRGBA(0, 1, color.NRGBA{B: 255, A: 255})
+	img.SetNRGBA(1, 1, color.NRGBA{R: 255, G: 255, A: 255})
+
+	exact := &Canvas{Pix: make([]byte, 4*4*4), W: 4, H: 4, Stride: 16}
+	exact.DrawImageRoundRectFractional(img, 0, 0, 4, 4, 0)
+	// Pixel (0,0) is centered on source pixel (0,0) red.
+	if got := exact.Pix[2]; got != 255 {
+		t.Fatalf("exact (0,0) red = %d, want 255", got)
+	}
+	if got := exact.Pix[0]; got != 0 {
+		t.Fatalf("exact (0,0) blue = %d, want 0", got)
+	}
+
+	shifted := &Canvas{Pix: make([]byte, 4*4*4), W: 4, H: 4, Stride: 16}
+	// Move the rectangle right by half a destination pixel. Pixel (2,0) center
+	// maps to source x=0.5, a 50/50 mix of red and green. The texture moves
+	// continuously instead of snapping to integer destination bounds.
+	shifted.DrawImageRoundRectFractional(img, 0.5, 0, 4, 4, 0)
+	offset := (0*4 + 2) * 4
+	r := shifted.Pix[offset+2]
+	g := shifted.Pix[offset+1]
+	if r <= 0 || g <= 0 || r == 255 && g == 0 {
+		t.Fatalf("shifted mix at (2,0) = r%d g%d, want blended sample", r, g)
+	}
+}
+
+func TestDrawImageRoundRectFractionalRespectsClipAndCorners(t *testing.T) {
+	img := solidNRGBA(12, 8, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
+	canvas := &Canvas{Pix: make([]byte, 20*16*4), W: 20, H: 16, Stride: 20 * 4}
+	canvas.SetClip(2, 2, 10, 8)
+	canvas.DrawImageRoundRectFractional(img, 3, 3, 12, 8, 4)
+	// Inside the clip and the rounded rect, opaque.
+	offset := (5*20 + 5) * 4
+	if canvas.Pix[offset+3] != 0xff {
+		t.Fatalf("inside alpha = %d, want 255", canvas.Pix[offset+3])
+	}
+	// Outside clip remains transparent.
+	if got := canvas.Pix[(5*20+13)*4+3]; got != 0 {
+		t.Fatalf("right of clip alpha = %d, want 0", got)
+	}
+	// The rounded top-left corner at (3,3) is transparent; its AA edge has
+	// partial alpha.
+	if got := canvas.Pix[(3*20+3)*4+3]; got != 0 {
+		t.Fatalf("corner alpha = %d, want 0", got)
+	}
+	partial := false
+	for y := 2; y < 8 && !partial; y++ {
+		for x := 2; x < 10; x++ {
+			if a := canvas.Pix[(y*20+x)*4+3]; a > 0 && a < 0xff {
+				partial = true
+				break
+			}
+		}
+	}
+	if !partial {
+		t.Fatal("rounded fractional image has no antialiased edge pixels")
+	}
+}
+
+func TestDrawImageRoundRectFastPathCornersAndClip(t *testing.T) {
+	img := solidNRGBA(12, 8, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
+	canvas := &Canvas{Pix: make([]byte, 20*16*4), W: 20, H: 16, Stride: 20 * 4}
+	canvas.SetClip(4, 4, 8, 6)
+	canvas.DrawImageRoundRect(img, 3, 3, 4)
+	if got := canvas.Pix[(5*20+5)*4+3]; got != 0xff {
+		t.Fatalf("inside alpha = %d, want 255", got)
+	}
+	if got := canvas.Pix[(3*20+3)*4+3]; got != 0 {
+		t.Fatalf("corner alpha = %d, want 0", got)
+	}
+	if got := canvas.Pix[(5*20+12)*4+3]; got != 0 {
+		t.Fatalf("outside clip alpha = %d, want 0", got)
+	}
+}
+
+func TestDrawImageRoundRectFractionalZeroAllocations(t *testing.T) {
+	img := solidNRGBA(144, 81, color.NRGBA{R: 0x40, G: 0x80, B: 0xc0, A: 0xff})
+	canvas := &Canvas{Pix: make([]byte, 400*260*4), W: 400, H: 260, Stride: 400 * 4}
+	// Warm any lazily-built state before measuring.
+	canvas.DrawImageRoundRectFractional(img, 10.25, 12.5, 180.5, 101.25, 9.5)
+	allocs := testing.AllocsPerRun(20, func() {
+		canvas.DrawImageRoundRectFractional(img, 10.25, 12.5, 180.5, 101.25, 9.5)
+	})
+	if allocs != 0 {
+		t.Fatalf("fractional rounded draw allocs = %v, want 0", allocs)
+	}
+	allocs = testing.AllocsPerRun(20, func() {
+		canvas.DrawImageRoundRect(img, 10, 12, 8)
+	})
+	if allocs != 0 {
+		t.Fatalf("exact rounded draw allocs = %v, want 0", allocs)
+	}
+}
+
+func BenchmarkWallpaperFractionalRoundDraw(b *testing.B) {
+	img := solidNRGBA(272, 153, color.NRGBA{R: 0x40, G: 0x80, B: 0xc0, A: 0xff})
+	canvas := &Canvas{Pix: make([]byte, 720*235*4), W: 720, H: 235, Stride: 720 * 4}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		canvas.DrawImageRoundRectFractional(img, 224.25, 48.0, 271.5, 152.75, 10)
+	}
+}
+
+func BenchmarkWallpaperSettledRoundDraw(b *testing.B) {
+	img := solidNRGBA(272, 153, color.NRGBA{R: 0x40, G: 0x80, B: 0xc0, A: 0xff})
+	canvas := &Canvas{Pix: make([]byte, 720*235*4), W: 720, H: 235, Stride: 720 * 4}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		canvas.DrawImageRoundRect(img, 224, 48, 10)
+	}
+}

@@ -15,7 +15,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/vyrx-dev/obar/internal/carousel"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wl"
@@ -501,9 +504,10 @@ type Menu struct {
 	// wallpaper makes this menu instance the Phase 12 picker. It is set by
 	// OpenWallpaperPicker and cleared by a normal Open.
 	wallpaper *wallpaperState
-	// wallpaperOffset is the carousel's snap offset in physical pixels. Draw
-	// reads it without m.mu, like the other animation atomics.
-	wallpaperOffset atomic.Int32
+	// wallpaperOffset stores the carousel's live fractional slot offset as
+	// math.Float64bits. Draw reads it without m.mu, like the other animation
+	// atomics; wallpaperMotion is the authoritative smoothed state under animMu.
+	wallpaperOffset atomic.Uint64
 	// layoutScrollOn keeps the autoscroll frame loop alive while a held row is
 	// near the content edge. It is read by the frame callback, which cannot
 	// take m.mu.
@@ -646,13 +650,15 @@ type Menu struct {
 	pageW    atomic.Int64
 	pageH    atomic.Int64
 
-	animMu         sync.Mutex
-	animGeneration uint64
-	anim           animation
-	promptAnim     promptAnimation
-	pageAnim       pageAnimation
-	wallpaperAnim  wallpaperAnimation
-	lastFrame      time.Time
+	animMu          sync.Mutex
+	animGeneration  uint64
+	anim            animation
+	promptAnim      promptAnimation
+	pageAnim        pageAnimation
+	wallpaperMotion carousel.Motion
+	lastFrame       time.Time
+	// clock overrides time.Now in deterministic carousel tests; nil uses now.
+	clock          func() time.Time
 	watchdog       *time.Timer
 	promptProgress atomic.Int64
 
@@ -673,16 +679,6 @@ type pageAnimation struct {
 	fromH    int32
 	toW      int32
 	toH      int32
-	duration time.Duration
-}
-
-// wallpaperAnimation is the carousel's 200 ms recentre snap. It is advanced
-// once per compositor frame like every other card motion, so a closed picker
-// owns no timer.
-type wallpaperAnimation struct {
-	active   bool
-	start    time.Time
-	from     float64
 	duration time.Duration
 }
 
@@ -2114,10 +2110,10 @@ func (m *Menu) frameStep() {
 	current := m.anim
 	promptAnim := m.promptAnim
 	pageAnim := m.pageAnim
-	wallpaperAnim := m.wallpaperAnim
+	wallpaperRunning := m.wallpaperMotion.Active || m.wallpaperMotion.Pending != 0
 	spinning, spinStart := m.spinActive, m.spinStart
 	layoutScrolling := m.layoutScrollOn.Load()
-	if !current.active && !promptAnim.active && !pageAnim.active && !wallpaperAnim.active && !spinning && !layoutScrolling {
+	if !current.active && !promptAnim.active && !pageAnim.active && !wallpaperRunning && !spinning && !layoutScrolling {
 		m.animMu.Unlock()
 		return
 	}
@@ -2184,18 +2180,32 @@ func (m *Menu) frameStep() {
 			pageHeight = pageAnim.fromH + int32(math.Round(float64(pageAnim.toH-pageAnim.fromH)*t))
 		}
 	}
-	wallpaperActive := wallpaperAnim.active
-	wallpaperOffset := int32(0)
-	if wallpaperActive {
-		elapsed := time.Since(wallpaperAnim.start)
-		if elapsed >= wallpaperAnim.duration {
-			wallpaperAnim.active = false
-			m.wallpaperAnim = wallpaperAnim
-		} else {
-			t := render.EaseOutCubic(float64(elapsed) / float64(wallpaperAnim.duration))
-			wallpaperOffset = int32(math.Round(wallpaperAnim.from * (1 - t)))
+	wallpaperActive := wallpaperRunning
+	wallpaperAdvanced := false
+	wallpaperFinished := false
+	if wallpaperRunning {
+		now := time.Now()
+		if m.clock != nil {
+			now = m.clock()
 		}
-		m.wallpaperOffset.Store(wallpaperOffset)
+		offset, active := m.wallpaperMotion.OffsetAt(now)
+		if !active && m.wallpaperMotion.Pending != 0 {
+			if m.wallpaperMotion.Duration <= 0 {
+				m.wallpaperMotion.Duration = theme.WallpaperSnapDuration
+			}
+			if m.wallpaperMotion.Advance(now) != 0 {
+				wallpaperAdvanced = true
+			}
+			offset, active = m.wallpaperMotion.OffsetAt(now)
+		}
+		if !active && m.wallpaperMotion.Pending == 0 {
+			m.wallpaperMotion.Active = false
+			m.wallpaperMotion.From = 0
+			m.wallpaperMotion.Started = time.Time{}
+			offset = 0
+			wallpaperFinished = true
+		}
+		m.wallpaperOffset.Store(math.Float64bits(offset))
 	}
 	if promptAnim.active || promptFinished {
 		m.promptProgress.Store(int64(promptProgress*1000 + 0.5))
@@ -2215,12 +2225,22 @@ func (m *Menu) frameStep() {
 			m.pageH.Store(int64(pageHeight))
 		}
 	}
+	var wallpaperRequest func()
 	if wallpaperActive || menuActive {
 		m.mu.Lock()
-		if m.wallpaper != nil && m.refreshWallpaperHoverLocked() {
-			m.publishDrawStateLocked()
+		if m.wallpaper != nil {
+			hoverChanged := m.refreshWallpaperHoverLocked()
+			if wallpaperAdvanced || hoverChanged || wallpaperFinished {
+				m.publishDrawStateLocked()
+			}
+			if wallpaperAdvanced {
+				wallpaperRequest = m.wallpaperRequestLocked()
+			}
 		}
 		m.mu.Unlock()
+	}
+	if wallpaperRequest != nil {
+		wallpaperRequest()
 	}
 	if wallpaperActive {
 		m.Invalidate()
@@ -2280,7 +2300,8 @@ func (m *Menu) frameStep() {
 // stalled animation has to keep its fallback timer armed.
 func (m *Menu) animationActiveLocked() bool {
 	return m.anim.active || m.promptAnim.active || m.pageAnim.active ||
-		m.wallpaperAnim.active || m.spinActive || m.layoutScrollOn.Load()
+		m.wallpaperMotion.Active || m.wallpaperMotion.Pending != 0 ||
+		m.spinActive || m.layoutScrollOn.Load()
 }
 
 // kickWatchdog is a fallback only: frame callbacks drive the animation, but a
@@ -2358,8 +2379,8 @@ func (m *Menu) stopAnimationLocked() {
 	m.anim.active = false
 	m.promptAnim.active = false
 	m.pageAnim.active = false
-	m.wallpaperAnim = wallpaperAnimation{}
-	m.wallpaperOffset.Store(0)
+	m.wallpaperMotion.Reset()
+	m.wallpaperOffset.Store(math.Float64bits(0))
 	m.pageW.Store(0)
 	m.pageH.Store(0)
 	m.lastFrame = time.Time{}
@@ -2474,9 +2495,9 @@ func (m *Menu) storeDrawStateLocked() {
 	}
 	topPad, bottomPad := m.barInsetPads()
 	if m.wallpaper != nil {
-		// The picker carries its own 12/10 px bands, independent of the
+		// The picker carries its own 8/10 px bands, independent of the
 		// caller's bar inset.
-		topPad, bottomPad = theme.WallpaperSearchTop-theme.MenuBorderWidth, theme.MenuBarSideInset
+		topPad, bottomPad = theme.WallpaperSearchTop, theme.WallpaperBottomInset
 	} else if m.layout != nil {
 		// The editor mirrors the bar-side band with a wider screen-facing one,
 		// so its label row never sits on the bottom-bar card's top edge.
@@ -5287,10 +5308,13 @@ func (m *Menu) handleClick(x, y int32, button uint32, pressID uint64) {
 		return
 	}
 	if m.wallpaper != nil {
-		apply, path, update := m.wallpaperPressLocked(x, y, button)
+		apply, path, update, closeCard := m.wallpaperPressLocked(x, y, button)
 		m.mu.Unlock()
 		if update != nil {
 			update()
+		}
+		if closeCard {
+			m.Close()
 		}
 		if apply != nil {
 			apply(path)
@@ -6423,12 +6447,25 @@ func (m *Menu) handleKey(event wl.KeyEvent) {
 		var path string
 		var update func()
 		closeCard := false
-		query := m.wallpaper.query
+		state := m.wallpaper
+		query := state.query
+		if m.wallpaperLayoutLocked(0).tooSmall {
+			m.mu.Unlock()
+			m.Close()
+			return
+		}
 		switch event.Key {
 		case wl.KeyEscape:
-			if query != "" {
-				// The first Escape clears the filter; a second one dismisses.
-				update = m.wallpaperSetQueryLocked("")
+			if query != "" || state.searching {
+				// The first Escape clears the filter and exits focus; a second
+				// Escape dismisses the picker.
+				state.searching = false
+				if query != "" {
+					update = m.wallpaperSetQueryLocked("")
+					state.searching = false
+				} else {
+					update = m.wallpaperChangedLocked()
+				}
 			} else {
 				closeCard = true
 			}
@@ -6436,22 +6473,28 @@ func (m *Menu) handleKey(event wl.KeyEvent) {
 			path, apply = m.wallpaperApplyLocked()
 		case wl.KeyBackspace:
 			if query != "" {
-				runes := []rune(query)
-				update = m.wallpaperSetQueryLocked(string(runes[:len(runes)-1]))
+				_, size := utf8.DecodeLastRuneInString(query)
+				if size > 0 {
+					state.searching = true
+					update = m.wallpaperSetQueryLocked(query[:len(query)-size])
+				}
 			}
 		case wl.KeyLeft:
 			update = m.wallpaperStepLocked(-1)
 		case wl.KeyRight:
 			update = m.wallpaperStepLocked(1)
 		case wl.KeyPageUp:
-			update = m.wallpaperStepLocked(-wallpaperPageStep)
+			update = m.wallpaperJumpLocked(-wallpaperPageStep)
 		case wl.KeyPageDown:
-			update = m.wallpaperStepLocked(wallpaperPageStep)
+			update = m.wallpaperJumpLocked(wallpaperPageStep)
 		default:
-			if event.Rune >= 0x20 && event.Rune != 0x7f {
-				runes := []rune(query)
-				if len(runes) < wallpaperSearchLimit {
-					update = m.wallpaperSetQueryLocked(string(append(runes, event.Rune)))
+			if event.Rune != 0 && event.Rune != 0x7f && unicode.IsPrint(event.Rune) && !unicode.IsControl(event.Rune) {
+				if utf8.RuneCountInString(query) < wallpaperSearchLimit {
+					state.searching = true
+					update = m.wallpaperSetQueryLocked(query + string(event.Rune))
+				} else if !state.searching {
+					state.searching = true
+					update = m.wallpaperChangedLocked()
 				}
 			}
 		}

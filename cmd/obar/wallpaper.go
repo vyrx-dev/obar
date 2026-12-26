@@ -76,11 +76,16 @@ func (c *closingWallpaperPickers) take(b *bar.Bar) map[*menu.Menu]struct{} {
 	return closing
 }
 
-// wallpaperMenuCards maps a scan page onto the card rows the picker draws.
+// wallpaperMenuCards maps a scan page onto the card rows the picker draws,
+// carrying the scanned source metadata so stale preview completions can be
+// rejected by the menu.
 func wallpaperMenuCards(files []wallpaper.File) []menu.WallpaperCard {
 	cards := make([]menu.WallpaperCard, len(files))
 	for i, file := range files {
-		cards[i] = menu.WallpaperCard{Path: file.Path, Name: file.Name}
+		cards[i] = menu.WallpaperCard{
+			Path: file.Path, Name: file.Name,
+			Size: file.Size, ModTime: file.ModTime,
+		}
 	}
 	return cards
 }

@@ -1282,6 +1282,7 @@ func main() {
 	if statePathErr != nil {
 		log.Printf("obar: wallpaper state: %v", statePathErr)
 	}
+	wallpaperAppliedPath := wallpaper.LoadState(wallpaperStatePath).Path
 	previewTool := wallpaper.NewPreviewTool()
 	if previewTool == nil {
 		log.Printf("obar: wallpaper: magick/convert unavailable; only sources up to 8 MP are previewed in-process")
@@ -2471,8 +2472,13 @@ func main() {
 			wallpaperWorker.request(generation, need)
 		}
 		ensureWallpaperRoots()
+		rememberedPath := wallpaperAppliedPath
+		if statePath := wallpaperStatePath; statePath != "" {
+			rememberedPath = wallpaper.LoadState(statePath).Path
+		}
+		wallpaperAppliedPath = rememberedPath
 		if len(wallpaperRoots) == 0 {
-			err := m.OpenWallpaperPicker(nil, "wallpaper directory missing", false, randomWallpaperIndex, onApply, onVisible)
+			err := m.OpenWallpaperPicker(nil, "wallpaper directory missing", false, randomWallpaperIndex, onApply, onVisible, rememberedPath)
 			if err != nil {
 				log.Printf("obar: wallpaper picker: %v", err)
 				m.Close()
@@ -2485,7 +2491,7 @@ func main() {
 			wallpaperPickerOpen.SetPaused(true)
 			return
 		}
-		err := m.OpenWallpaperPicker(nil, "no wallpapers found", true, randomWallpaperIndex, onApply, onVisible)
+		err := m.OpenWallpaperPicker(nil, "no wallpapers found", true, randomWallpaperIndex, onApply, onVisible, rememberedPath)
 		if err != nil {
 			log.Printf("obar: wallpaper picker: %v", err)
 			m.Close()
@@ -5967,11 +5973,23 @@ func main() {
 			// children were starting; ApplyAndSave already recorded the state
 			// under the shared mutation lock, so only mirror any write warning.
 			logWallpaperStateFailure(result.stateErr, log.Printf)
+			wallpaperAppliedPath = result.path
+			for _, picker := range wallpaperMenus {
+				if picker.IsOpen() {
+					picker.SetWallpaperApplied(result.path)
+				}
+			}
 			wallpaperNotifyID, _ = notifyWallpaperChange(localNotify, wallpaperNotifyID, result.path, result.changed, nil)
 			if result.generation == wallpaperGeneration && wallpaperMenu != nil && wallpaperMenu.IsOpen() {
 				closeWallpaperMenu()
 			}
 		case result := <-wallpaperCommandResults:
+			wallpaperAppliedPath = result.path
+			for _, picker := range wallpaperMenus {
+				if picker.IsOpen() {
+					picker.SetWallpaperApplied(result.path)
+				}
+			}
 			wallpaperNotifyID, _ = notifyWallpaperChange(localNotify, wallpaperNotifyID, result.path, result.changed, nil)
 		case result := <-githubAuthResults:
 			if result.generation != githubGeneration {
