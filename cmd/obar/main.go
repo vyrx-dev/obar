@@ -149,19 +149,22 @@ type systemDisplayState struct {
 	recording   bool
 }
 
-// enabledSystemModules records which system modules the bar actually draws, so
-// a disabled module's readings are zeroed out and cannot invalidate the
-// repaint gate.
+// enabledSystemModules records which system modules the bar actually draws,
+// so a disabled module's readings are zeroed out and cannot invalidate the
+// repaint gate. Per-module display modes decide how much detail matters.
 type enabledSystemModules struct {
-	cpu       bool
-	memory    bool
-	disk      bool
-	recording bool
+	cpu        bool
+	memory     bool
+	disk       bool
+	recording  bool
+	cpuMode    modules.Mode
+	memoryMode modules.Mode
+	diskMode   modules.Mode
 }
 
 // enabledSystemModulesFrom derives the enabled set from the bar layout: a
 // module is enabled when it appears in any section.
-func enabledSystemModulesFrom(layout bar.Layout) enabledSystemModules {
+func enabledSystemModulesFrom(layout bar.Layout, displays ...*moduleDisplayState) enabledSystemModules {
 	var enabled enabledSystemModules
 	for _, section := range [][]bar.ModuleID{layout.Left, layout.Center, layout.Right} {
 		for _, id := range section {
@@ -177,26 +180,52 @@ func enabledSystemModulesFrom(layout bar.Layout) enabledSystemModules {
 			}
 		}
 	}
+	var display *moduleDisplayState
+	if len(displays) > 0 {
+		display = displays[0]
+	}
+	if display != nil {
+		if enabled.cpu {
+			enabled.cpuMode = display.mode("cpu")
+		}
+		if enabled.memory {
+			enabled.memoryMode = display.mode("memory")
+		}
+		if enabled.disk {
+			enabled.diskMode = display.mode("disk")
+		}
+	}
 	return enabled
 }
 
 // systemDisplayFrom projects a snapshot onto the modules the bar draws.
-// Disabled modules are zeroed out, and an unavailable reading normalises its
-// numeric value to 0, so a half-read snapshot repaints the same as an empty
-// slot.
+// Disabled modules are zeroed out, an unavailable reading normalises its
+// numeric value to 0, and icon-only CPU/memory/disk ignore detail they never
+// paint: CPU only tracks its critical threshold, memory and disk ignore numeric
+// drift entirely. Icon+text and text modes keep the formatted value's detail.
 func systemDisplayFrom(s system.Snapshot, enabled enabledSystemModules) systemDisplayState {
 	var state systemDisplayState
 	if enabled.cpu && s.CPUOK {
-		state.cpuPercent = s.CPUPercent
 		state.cpuOK = true
+		if enabled.cpuMode == modules.ModeIcon {
+			if s.CPUPercent >= theme.CPUCriticalUsage {
+				state.cpuPercent = theme.CPUCriticalUsage
+			}
+		} else {
+			state.cpuPercent = s.CPUPercent
+		}
 	}
 	if enabled.memory && s.MemoryOK {
-		state.memLabel = fmt.Sprintf("%.1f", s.MemoryGiB)
 		state.memOK = true
+		if enabled.memoryMode != modules.ModeIcon {
+			state.memLabel = fmt.Sprintf("%.1f", s.MemoryGiB)
+		}
 	}
 	if enabled.disk && s.DiskOK {
-		state.diskPercent = s.DiskPercent
 		state.diskOK = true
+		if enabled.diskMode != modules.ModeIcon {
+			state.diskPercent = s.DiskPercent
+		}
 	}
 	if enabled.recording {
 		state.recording = s.Recording
@@ -1250,9 +1279,11 @@ func main() {
 	githubAuthResults := make(chan githubAuthResult, 1)
 	var ghLabel atomic.Pointer[githubLabelValue]
 	ghLabel.Store(&githubLabelValue{})
-	textState := newTextModuleState(nil)
-	textSaves := newSaveSequencer(settings.SaveTextModules, func(err error) {
-		log.Printf("obar: text module setting: %v", err)
+	displayState := newModuleDisplayState(nil, nil)
+	moduleDisplaySaves := newSaveSequencer(func(save moduleDisplaySave) error {
+		return settings.SaveModuleDisplay(save.text, save.labels)
+	}, func(err error) {
+		log.Printf("obar: module display setting: %v", err)
 	})
 	layoutSaves := newSaveSequencer(settings.SaveModules, func(err error) {
 		log.Printf("obar: layout setting: %v", err)
@@ -1260,7 +1291,7 @@ func main() {
 	mediaPreferred := ""
 	if settingsErr == nil {
 		mediaPreferred = loadedSettings.MediaPlayer
-		textState = newTextModuleState(loadedSettings.TextModules)
+		displayState = newModuleDisplayState(loadedSettings.TextModules, loadedSettings.LabelModules)
 	}
 	var trayClient *tray.Client
 	var trayUpdates <-chan struct{}
@@ -1367,13 +1398,18 @@ func main() {
 
 	// The toggle updates every output immediately and persists off the dispatch
 	// path. A failed write keeps the in-memory state and logs once.
-	toggleTextModule := func(id string) {
-		ids := textState.toggle(id)
+	toggleModuleDisplay := func(id string, isLabel bool) {
+		var text, labels []string
+		if isLabel {
+			text, labels = displayState.toggleLabel(id)
+		} else {
+			text, labels = displayState.toggleText(id)
+		}
 		for _, b := range bars {
-			b.SetTextModules(ids)
+			b.SetModuleModes(text, labels)
 			b.Invalidate()
 		}
-		textSaves.persist(ids)
+		moduleDisplaySaves.persist(moduleDisplaySave{text: text, labels: labels})
 	}
 
 	type pointerKind int
@@ -4937,7 +4973,8 @@ func main() {
 		if err != nil {
 			return fmt.Errorf("bar for output %q: %w", info.DisplayName, err)
 		}
-		b.SetTextModules(textState.list())
+		text, labels := displayState.lists()
+		b.SetModuleModes(text, labels)
 		b.SetLayout(barLayout)
 		b.SetTrayDrawer(trayDrawer)
 		b.SetMediaCompact(mediaCompact)
@@ -5172,6 +5209,7 @@ func main() {
 	}
 
 	currentReloadLive := func() layoutReloadState {
+		text, labels := displayState.lists()
 		return layoutReloadState{
 			BarState:      barState,
 			Edge:          barPlacement.Position,
@@ -5182,7 +5220,8 @@ func main() {
 			DiskPaths:     diskPaths,
 			MediaPlayer:   mediaPreferred,
 			WallpaperDir:  wallpaperDir,
-			TextModules:   textState.list(),
+			TextModules:   text,
+			LabelModules:  labels,
 			Modules:       layoutModules,
 		}
 	}
@@ -5257,15 +5296,11 @@ func main() {
 			}
 			applyWorkspaceStyle(targets, workspaceStyle)
 		}
-		if changes.TextModules {
-			ids := next.TextModules
-			if ids == nil {
-				ids = []string{}
-			}
-			textState = newTextModuleState(ids)
-			list := textState.list()
+		if changes.TextModules || changes.LabelModules {
+			displayState = newModuleDisplayState(next.TextModules, next.LabelModules)
+			text, labels := displayState.lists()
 			for _, b := range bars {
-				b.SetTextModules(list)
+				b.SetModuleModes(text, labels)
 				b.Invalidate()
 			}
 		}
@@ -5545,7 +5580,7 @@ func main() {
 			}
 			// Source, device and stream updates affect the card independently.
 			if demand.enabled[bar.ModuleVolume] {
-				text := textState.enabled["volume"]
+				text := displayState.mode("volume") == modules.ModeText
 				previous := volumeDisplayFrom(lastSinkPercent, lastSinkMuted, lastSinkOK, text)
 				if volumeDisplayFrom(percent, muted, ok, text) != previous {
 					invalidateAll()
@@ -5576,7 +5611,7 @@ func main() {
 			}
 			refreshUpdateMenu()
 		case <-systemClient.Updates():
-			currentSystemDisplay := systemDisplayFrom(systemClient.Snapshot(), enabledSystemModulesFrom(barLayout))
+			currentSystemDisplay := systemDisplayFrom(systemClient.Snapshot(), enabledSystemModulesFrom(barLayout, displayState))
 			systemDrawn := demand.enabled[bar.ModuleCPU] || demand.enabled[bar.ModuleMemory] ||
 				demand.enabled[bar.ModuleDisk] || demand.enabled[bar.ModuleRecording]
 			if systemDrawn && (!haveSystemDisplay || currentSystemDisplay != lastSystemDisplay) {
@@ -6443,8 +6478,8 @@ func main() {
 				if !opacityClickCandidate(event.button, event.target, event.bar.DragAllowed(event.x, event.y)) {
 					doubleClick.Cancel()
 				}
-				if id, ok := textToggleTarget(event.target, event.button); ok {
-					toggleTextModule(id)
+				if id, isLabel, ok := moduleDisplayTarget(event.target, event.button); ok {
+					toggleModuleDisplay(id, isLabel)
 					continue
 				}
 				switch event.target {

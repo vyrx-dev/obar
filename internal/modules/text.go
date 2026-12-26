@@ -9,12 +9,14 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// Mode selects a module's drawn label: the icon default or the Phase 14 text
-// toggle state. The text label is also the fallback when an icon is missing.
+// Mode selects how a module draws: only its icon, icon plus a value/name, or
+// only its text label. The text label is also the fallback when an icon is
+// missing.
 type Mode uint8
 
 const (
 	ModeIcon Mode = iota
+	ModeIconText
 	ModeText
 )
 
@@ -70,6 +72,47 @@ func textBaseline(canvas *render.Canvas, faces *render.FaceSet, sample string, s
 	}
 	ascent, descent, _ := faces.Metrics()
 	return (canvas.H+int32(ascent)-int32(descent))/2 + scale
+}
+
+// drawModule dispatches one module's three display states: text-only draws the
+// label, icon-only draws the glyph with no value, and icon+text draws the glyph
+// with the value. A zero or missing glyph falls back to the text label.
+func drawModule(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32, mode Mode, icon rune, value, text string, fg color.RGBA) (int32, int32) {
+	if mode == ModeText || icon == 0 || !hasModuleIcon(faces, icon) {
+		return drawRightAlignedModule(canvas, faces, scale, nextLeft, text, fg)
+	}
+	if mode == ModeIcon {
+		value = ""
+	}
+	return drawRightAlignedIconModule(canvas, faces, scale, nextLeft, icon, value, fg)
+}
+
+// fitModuleName ellipsizes a device or network name with bold face metrics to
+// the shared logical cap.
+func fitModuleName(faces *render.FaceSet, scale int32, name string) string {
+	return ellipsizeBold(faces, name, theme.ModuleNameMaxWidth*scale)
+}
+
+// fitModuleNameWithSuffix reserves suffix's measured width inside the cap
+// before fitting name. An empty result means the suffix alone leaves no room.
+func fitModuleNameWithSuffix(faces *render.FaceSet, scale int32, name, suffix string) string {
+	if faces == nil {
+		return ""
+	}
+	budget := theme.ModuleNameMaxWidth*scale - int32(faces.MeasureStringBold(suffix))
+	if budget <= 0 {
+		return ""
+	}
+	return ellipsizeBold(faces, name, budget)
+}
+
+func ellipsizeBold(faces *render.FaceSet, text string, maxWidth int32) string {
+	if faces == nil || text == "" || maxWidth <= 0 {
+		return ""
+	}
+	return render.Ellipsize(func(r rune) int32 {
+		return int32(faces.MeasureStringBold(string(r)))
+	}, text, maxWidth)
 }
 
 // drawRightAlignedModule draws a right-side module label so its right edge sits

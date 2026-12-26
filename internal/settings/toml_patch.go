@@ -57,8 +57,9 @@ func defaultValues() Values {
 		MediaPlayer:    "",
 		WallpaperDir:   wallpaper.DefaultConfigDir(),
 		TextModules:    nil,
+		LabelModules:   nil,
 		BarPosition:    BarPositionBottom,
-		TrayMode:       TrayModeNormal,
+		TrayMode:       TrayModeDrawer,
 		SurfaceOpacity: SurfaceOpacityOpaque,
 		MediaCompact:   false,
 		TimerProgress:  true,
@@ -112,7 +113,7 @@ func renderTOML(v Values) string {
 	}
 	trayMode := v.TrayMode
 	if trayMode != TrayModeNormal && trayMode != TrayModeDrawer {
-		trayMode = TrayModeNormal
+		trayMode = TrayModeDrawer
 	}
 	notifyPos := v.NotifyPosition
 	if notifyPos != OverlayPositionAuto && notifyPos != OverlayPositionTop && notifyPos != OverlayPositionBottom {
@@ -136,61 +137,76 @@ func renderTOML(v Values) string {
 	}
 	left, center, right, hidden := splitModulesForTOML(modules)
 	textMods := canonicalTextModules(v.TextModules)
+	labelMods := canonicalLabelModules(v.LabelModules)
 
 	var b strings.Builder
 	b.WriteString("# obar configuration\n")
-	b.WriteString("# Edit values below; obar hot-reloads changes automatically.\n\n")
+	b.WriteString("# Changes apply automatically when you save this file.\n\n")
 
 	b.WriteString("[bar]\n")
-	b.WriteString("# Bar screen edge: \"top\" or \"bottom\"\n")
-	fmt.Fprintf(&b, "position = %s\n", formatTOMLString(pos))
-	b.WriteString("# Surface transparency: \"opaque\" or \"dim\" (compositor blur where supported)\n")
-	fmt.Fprintf(&b, "surface_opacity = %s\n", formatTOMLString(opacity))
-	b.WriteString("# Menu corner radius: 0..16 (0 = sharp architectural planes)\n")
-	fmt.Fprintf(&b, "border_radius = %s\n", formatTOMLInt(radius))
-	b.WriteString("# Workspace indicator style: \"numbers\" or \"pills\"\n")
-	fmt.Fprintf(&b, "workspace_style = %s\n", formatTOMLString(wsStyle))
-	b.WriteString("# System tray layout: \"normal\" or \"drawer\"\n")
-	fmt.Fprintf(&b, "tray_mode = %s\n\n", formatTOMLString(trayMode))
+	writeCommentedLine(&b, "position = "+formatTOMLString(pos), `"top" or "bottom"`)
+	writeCommentedLine(&b, "surface_opacity = "+formatTOMLString(opacity), `"opaque" or "dim" (translucent)`)
+	writeCommentedLine(&b, "border_radius = "+formatTOMLInt(radius), "Menu corners, 0–16 px (0 = square)")
+	writeCommentedLine(&b, "workspace_style = "+formatTOMLString(wsStyle), `"numbers" or "pills"`)
+	writeCommentedLine(&b, "tray_mode = "+formatTOMLString(trayMode), `"normal" (always visible) or "drawer" (expand on hover)`)
+	b.WriteByte('\n')
 
 	b.WriteString("[overlays]\n")
-	b.WriteString("# Notification popup edge: \"auto\" (opposite bar), \"top\", or \"bottom\"\n")
-	fmt.Fprintf(&b, "notify_position = %s\n", formatTOMLString(notifyPos))
-	b.WriteString("# Volume/brightness OSD edge: \"auto\" (opposite bar), \"top\", or \"bottom\"\n")
-	fmt.Fprintf(&b, "osd_position = %s\n\n", formatTOMLString(osdPos))
+	b.WriteString("# \"auto\" follows the edge opposite the bar. Use \"top\" or \"bottom\" to pin an overlay.\n")
+	writeCommentedLine(&b, "notify_position = "+formatTOMLString(notifyPos), "Notifications")
+	writeCommentedLine(&b, "osd_position = "+formatTOMLString(osdPos), "Volume and brightness")
+	b.WriteByte('\n')
 
 	b.WriteString("[modules]\n")
-	b.WriteString("# Enabled modules per column, ordered left to right.\n")
-	b.WriteString("# Remove a module name to disable it.\n")
+	b.WriteString("# Add, remove or reorder module IDs in each section.\n")
+	b.WriteString("# Available modules:\n")
+	b.WriteString("#   workspaces, media, recording, tray, updates, cpu, memory, disk,\n")
+	b.WriteString("#   ai, github, bluetooth, wifi, volume, battery, clock\n")
 	fmt.Fprintf(&b, "left = %s\n", formatTOMLStringArray(left))
 	fmt.Fprintf(&b, "center = %s\n", formatTOMLStringArray(center))
-	fmt.Fprintf(&b, "right = %s\n", formatTOMLStringArray(right))
-	b.WriteString("# Modules rendered with text labels instead of icons\n")
-	fmt.Fprintf(&b, "text = %s\n", formatTOMLStringArray(textMods))
+	fmt.Fprintf(&b, "right = %s\n\n", formatTOMLStringArray(right))
+	b.WriteString("# Right-click to show a value or name beside an icon.\n")
+	b.WriteString("# Supports cpu, memory, disk, ai, updates, github, bluetooth, wifi and battery.\n")
+	writeCommentedLine(&b, "labels = "+formatTOMLStringArray(labelMods), `Example: ["cpu", "wifi", "battery"]`)
+	b.WriteByte('\n')
+	b.WriteString("# Middle-click to replace an icon with text. Also supports volume.\n")
+	writeCommentedLine(&b, "text = "+formatTOMLStringArray(textMods), `Example: ["memory", "volume"]`)
 	if len(hidden) > 0 {
 		fmt.Fprintf(&b, "hidden = %s\n", formatTOMLStringArray(hidden))
 	}
 	b.WriteByte('\n')
 
 	b.WriteString("[media]\n")
-	b.WriteString("# Preferred MPRIS player key or bus name (empty = automatic)\n")
-	fmt.Fprintf(&b, "player = %s\n", formatTOMLString(v.MediaPlayer))
-	b.WriteString("# Compact title-only media label (true or false)\n")
-	fmt.Fprintf(&b, "compact = %s\n\n", formatTOMLBool(v.MediaCompact))
+	writeCommentedLine(&b, `player = `+formatTOMLString(v.MediaPlayer), `Empty = automatic, or an MPRIS player such as "spotify"`)
+	writeCommentedLine(&b, "compact = "+formatTOMLBool(v.MediaCompact), "true = icon only, false = icon and title")
+	b.WriteByte('\n')
 
 	b.WriteString("[timer]\n")
-	b.WriteString("# Show countdown progress bar along the bar edge (true or false)\n")
-	fmt.Fprintf(&b, "progress = %s\n\n", formatTOMLBool(v.TimerProgress))
+	writeCommentedLine(&b, "progress = "+formatTOMLBool(v.TimerProgress), "true = show progress along the bar, false = hide it")
+	b.WriteByte('\n')
 
 	b.WriteString("[disk]\n")
-	b.WriteString("# Up to 6 directories or mount points shown in the Disk card\n")
+	b.WriteString("# Up to six folders or mount points. Use [] to disable folder scanning.\n")
 	fmt.Fprintf(&b, "paths = %s\n\n", formatTOMLStringArray(diskPaths))
 
 	b.WriteString("[wallpaper]\n")
-	b.WriteString("# Directory scanned by the wallpaper picker (default: XDG Pictures/Wallpapers)\n")
+	b.WriteString("# Directory scanned by the wallpaper picker.\n")
 	fmt.Fprintf(&b, "dir = %s\n", formatTOMLString(wallpaperDir))
 
 	return b.String()
+}
+
+func writeCommentedLine(b *strings.Builder, assignment, comment string) {
+	const commentColumn = 28
+	b.WriteString(assignment)
+	pad := commentColumn - len(assignment)
+	if pad < 1 {
+		pad = 1
+	}
+	b.WriteString(strings.Repeat(" ", pad))
+	b.WriteString("# ")
+	b.WriteString(comment)
+	b.WriteByte('\n')
 }
 
 // patchTOML surgically updates or inserts section/key entries in TOML text

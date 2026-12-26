@@ -39,6 +39,9 @@ const (
 	FontSize = 12
 	// Module glyphs use one 13 px icon face. Values stay 12 px.
 	ModuleIconSize = 13
+	// Device/network names shown beside an icon or in text are capped to this
+	// logical width so long names never sprawl across the bar.
+	ModuleNameMaxWidth int32 = 120
 
 	// Font weight 400 for workspaces; 600 for the right-side modules.
 	WorkspaceFontPattern = "Inter:weight=regular"

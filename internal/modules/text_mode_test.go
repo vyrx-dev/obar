@@ -44,7 +44,7 @@ func TestTextModuleLabelsAndGaps(t *testing.T) {
 			name:  "wifi",
 			label: "wifi home",
 			draw: func(c *render.Canvas) (int32, int32) {
-				return DrawWiFi(c, faces, 1, nextLeft, "wifi home", 76, true, false, true, 4, ModeText)
+				return DrawWiFi(c, faces, 1, nextLeft, "home", 76, true, false, true, 4, ModeText)
 			},
 		},
 		{
@@ -127,7 +127,7 @@ func TestTextModeColoursFollowTheirRules(t *testing.T) {
 			return DrawCPU(c, faces, 1, nextLeft, 95, true, ModeText)
 		}},
 		{"disconnected wifi", theme.NetworkDisconnectedForeground, func(c *render.Canvas) (int32, int32) {
-			return DrawWiFi(c, faces, 1, nextLeft, "wifi --", 0, false, true, true, 0, ModeText)
+			return DrawWiFi(c, faces, 1, nextLeft, "", 0, false, true, true, 0, ModeText)
 		}},
 		{"muted volume keeps its colour", theme.VolumeForeground, func(c *render.Canvas) (int32, int32) {
 			return DrawVolume(c, faces, 1, nextLeft, 85, true, true, ModeText)

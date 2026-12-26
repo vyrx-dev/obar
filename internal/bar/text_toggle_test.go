@@ -86,3 +86,40 @@ func TestAllBarsShareTheTextState(t *testing.T) {
 		t.Fatal("the second output did not follow the toggle")
 	}
 }
+
+func TestSetModuleModesResolvesLabelsTextAndPrecedence(t *testing.T) {
+	b := &Bar{scale: 1}
+	b.SetModuleModes([]string{"cpu", "wifi", "ghost"}, []string{"wifi", "battery", "volume", "ghost"})
+	if got := b.textMode("cpu"); got != modules.ModeText {
+		t.Fatalf("cpu mode = %v, want text", got)
+	}
+	if got := b.textMode("wifi"); got != modules.ModeText {
+		t.Fatalf("wifi mode = %v, want text precedence over label", got)
+	}
+	if got := b.textMode("battery"); got != modules.ModeIconText {
+		t.Fatalf("battery mode = %v, want icon+text", got)
+	}
+	for _, id := range []string{"volume", "ghost", "memory", "clock"} {
+		if got := b.textMode(id); got != modules.ModeIcon {
+			t.Fatalf("%s mode = %v, want icon", id, got)
+		}
+	}
+
+	// SetTextModules replaces text but preserves the existing label modes.
+	b.SetModuleModes(nil, []string{"cpu", "battery"})
+	b.SetTextModules([]string{"wifi"})
+	if b.textMode("cpu") != modules.ModeIconText || b.textMode("battery") != modules.ModeIconText ||
+		b.textMode("wifi") != modules.ModeText {
+		t.Fatalf("modes after SetTextModules = cpu:%v battery:%v wifi:%v",
+			b.textMode("cpu"), b.textMode("battery"), b.textMode("wifi"))
+	}
+
+	// The bar owns its resolved modes; mutating caller slices changes nothing.
+	texts, labels := []string{"battery"}, []string{"cpu"}
+	b.SetModuleModes(texts, labels)
+	texts[0] = "wifi"
+	labels[0] = "wifi"
+	if b.textMode("battery") != modules.ModeText || b.textMode("cpu") != modules.ModeIconText {
+		t.Fatal("the bar kept a mutable reference to caller slices")
+	}
+}

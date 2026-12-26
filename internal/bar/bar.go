@@ -35,6 +35,10 @@ type Backends struct {
 	Tray      *tray.Client
 }
 
+// BluetoothLabel is the short bar label plus the first connected named
+// device and total connected count, derived with the card in cmd/obar.
+type BluetoothLabel = modules.BluetoothLabel
+
 // Clients groups the event sources a bar draws from so New's signature stays
 // readable as modules are added.
 type Clients struct {
@@ -47,7 +51,7 @@ type Clients struct {
 	Bluetooth *bluetooth.Client
 	// BluetoothText derives the short Bluetooth label from a snapshot, keeping
 	// the kind mapping with the card in cmd/obar/bluetooth.go.
-	BluetoothText func(bluetooth.Snapshot) string
+	BluetoothText func(bluetooth.Snapshot) BluetoothLabel
 	// AIUsage reads the shared AI usage label state, so every output draws the
 	// auto-active account's shortest-window percentage and its long-horizon
 	// zone.
@@ -191,7 +195,7 @@ type Bar struct {
 	system        *system.Client
 	wifi          *network.Client
 	bluetooth     *bluetooth.Client
-	bluetoothText func(bluetooth.Snapshot) string
+	bluetoothText func(bluetooth.Snapshot) BluetoothLabel
 	aiUsage       func() (percent int, longPercent int, ok bool)
 	githubUnread  func() (count int, ok bool, visible bool)
 	timerLine     func() TimerLine
@@ -246,9 +250,9 @@ type Bar struct {
 	// region, and Show maps and repaints it.
 	hidden atomic.Bool
 
-	// textModules is the Phase 14 icon/text state. Every bar is given the same
-	// immutable set, so all outputs draw the same labels.
-	textModules atomic.Pointer[map[string]bool]
+	// moduleModes is the three-state icon/icon+text/text display state. Every
+	// bar is given the same immutable array, so all outputs draw the same labels.
+	moduleModes atomic.Pointer[[NumModules]modules.Mode]
 
 	// mediaCompact is the session-only compact media label: the headphones glyph
 	// alone instead of the glyph and the song title. Every bar is given the same
@@ -790,26 +794,61 @@ func (b *Bar) SectionOf(id ModuleID) settings.Section {
 	return settings.SectionRight
 }
 
-// SetTextModules replaces this bar's icon/text state with an immutable copy of
-// ids. Unknown ids are ignored, so a stale file cannot invent a text module.
+// SetModuleModes replaces this bar's display modes from canonical label and
+// text module lists. Labels select icon+value and text selects text-only; text
+// takes precedence when both name the same module. Unknown ids are ignored.
+func (b *Bar) SetModuleModes(textIDs, labelIDs []string) {
+	modes := resolveModuleModes(textIDs, labelIDs)
+	b.moduleModes.Store(&modes)
+}
+
+// SetTextModules replaces the text-only set while preserving existing label
+// modes, so callers that only manage text toggles keep working.
 func (b *Bar) SetTextModules(ids []string) {
-	set := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if settings.ValidTextModule(id) {
-			set[id] = true
+	var labels []string
+	if modes := b.moduleModes.Load(); modes != nil {
+		for id := ModuleID(0); id < NumModules; id++ {
+			if (*modes)[id] == modules.ModeIconText {
+				labels = append(labels, id.String())
+			}
 		}
 	}
-	b.textModules.Store(&set)
+	b.SetModuleModes(ids, labels)
+}
+
+func resolveModuleModes(textIDs, labelIDs []string) [NumModules]modules.Mode {
+	var modes [NumModules]modules.Mode
+	for _, id := range labelIDs {
+		if !settings.ValidLabelModule(id) {
+			continue
+		}
+		if module, ok := moduleID(id); ok {
+			modes[module] = modules.ModeIconText
+		}
+	}
+	for _, id := range textIDs {
+		if !settings.ValidTextModule(id) {
+			continue
+		}
+		if module, ok := moduleID(id); ok {
+			modes[module] = modules.ModeText
+		}
+	}
+	return modes
 }
 
 // textMode reports the drawn label mode for a module id; nil or a missing id
 // keeps the icon default.
 func (b *Bar) textMode(id string) modules.Mode {
-	set := b.textModules.Load()
-	if set != nil && (*set)[id] {
-		return modules.ModeText
+	module, ok := moduleID(id)
+	if !ok {
+		return modules.ModeIcon
 	}
-	return modules.ModeIcon
+	modes := b.moduleModes.Load()
+	if modes == nil {
+		return modules.ModeIcon
+	}
+	return modes[module]
 }
 
 // SetMediaCompact selects the compact media label on this bar. The mode is
@@ -1011,7 +1050,7 @@ type moduleSnapshot struct {
 	system         system.Snapshot
 	networkState   network.State
 	bluetoothState bluetooth.Snapshot
-	bluetoothLabel string
+	bluetoothLabel BluetoothLabel
 	aiPercent      int
 	aiLongPercent  int
 	aiOK           bool
@@ -1019,6 +1058,10 @@ type moduleSnapshot struct {
 	githubOK       bool
 	githubVisible  bool
 	updateStatus   lastupdate.Status
+
+	// modes is the frame's immutable sample of the icon/icon+text/text state,
+	// shared by measurement and drawing.
+	modes [NumModules]modules.Mode
 
 	timerLine TimerLine
 
@@ -1052,6 +1095,9 @@ const measureAnchor int32 = 1 << 20
 // paying a D-Bus round trip on every paint.
 func (b *Bar) snapshot(scale int32, enabled [NumModules]bool) moduleSnapshot {
 	state := moduleSnapshot{updateStatus: lastupdate.Status{Missing: true}}
+	if modes := b.moduleModes.Load(); modes != nil {
+		state.modes = *modes
+	}
 
 	b.backendMu.RLock()
 	batteryClient := b.battery
@@ -1174,29 +1220,29 @@ func (d *moduleDraw) drawAtNextLeft(canvas *render.Canvas, id ModuleID, nextLeft
 	case ModuleRecording:
 		return modules.DrawRecording(canvas, faces, scale, nextLeft, state.system.Recording)
 	case ModuleUpdates:
-		return modules.DrawUpdate(canvas, faces, scale, nextLeft, state.updateStatus, d.bar.textMode(id.String()))
+		return modules.DrawUpdate(canvas, faces, scale, nextLeft, state.updateStatus, state.modes[id])
 	case ModuleCPU:
-		return modules.DrawCPU(canvas, faces, scale, nextLeft, state.system.CPUPercent, state.system.CPUOK, d.bar.textMode(id.String()))
+		return modules.DrawCPU(canvas, faces, scale, nextLeft, state.system.CPUPercent, state.system.CPUOK, state.modes[id])
 	case ModuleMemory:
-		return modules.DrawMemory(canvas, faces, scale, nextLeft, state.system.MemoryGiB, state.system.MemoryOK, d.bar.textMode(id.String()))
+		return modules.DrawMemory(canvas, faces, scale, nextLeft, state.system.MemoryGiB, state.system.MemoryOK, state.modes[id])
 	case ModuleDisk:
-		return modules.DrawDisk(canvas, faces, scale, nextLeft, state.system.DiskPercent, state.system.DiskOK, d.bar.textMode(id.String()))
+		return modules.DrawDisk(canvas, faces, scale, nextLeft, state.system.DiskPercent, state.system.DiskOK, state.modes[id])
 	case ModuleAI:
-		return modules.DrawAIUsage(canvas, faces, scale, nextLeft, state.aiPercent, state.aiLongPercent, state.aiOK, d.bar.textMode(id.String()))
+		return modules.DrawAIUsage(canvas, faces, scale, nextLeft, state.aiPercent, state.aiLongPercent, state.aiOK, state.modes[id])
 	case ModuleGitHub:
-		return modules.DrawGitHub(canvas, faces, scale, nextLeft, state.githubCount, state.githubOK, state.githubVisible, d.bar.textMode(id.String()))
+		return modules.DrawGitHub(canvas, faces, scale, nextLeft, state.githubCount, state.githubOK, state.githubVisible, state.modes[id])
 	case ModuleBluetooth:
 		return modules.DrawBluetooth(canvas, faces, scale, nextLeft,
 			state.bluetoothState.Present, state.bluetoothState.Powered, state.bluetoothState.ConnectedDevice(),
-			state.bluetoothLabel, d.bar.textMode(id.String()))
+			state.bluetoothLabel, state.modes[id])
 	case ModuleWiFi:
-		return modules.DrawWiFi(canvas, faces, scale, nextLeft, state.networkState.Label(), state.networkState.Signal,
+		return modules.DrawWiFi(canvas, faces, scale, nextLeft, state.networkState.Name, state.networkState.Signal,
 			state.networkState.HasSignal, state.networkState.Disconnected(), state.networkState.Kind != network.KindEthernet,
-			state.networkState.Connectivity, d.bar.textMode(id.String()))
+			state.networkState.Connectivity, state.modes[id])
 	case ModuleVolume:
-		return modules.DrawVolume(canvas, faces, scale, nextLeft, state.volumePercentage, state.volumeMuted, state.volumeOK, d.bar.textMode(id.String()))
+		return modules.DrawVolume(canvas, faces, scale, nextLeft, state.volumePercentage, state.volumeMuted, state.volumeOK, state.modes[id])
 	case ModuleBattery:
-		return modules.DrawBattery(canvas, faces, scale, nextLeft, state.batteryPercentage, state.batteryState, state.batteryOK, d.bar.textMode(id.String()))
+		return modules.DrawBattery(canvas, faces, scale, nextLeft, state.batteryPercentage, state.batteryState, state.batteryOK, state.modes[id])
 	}
 	return 0, 0
 }

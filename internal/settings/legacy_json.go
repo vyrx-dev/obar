@@ -116,7 +116,7 @@ func valuesFromLegacyDocument(document map[string]any) Values {
 		}
 	}
 
-	modules := DefaultModules()
+	modules := normalizeModules(nil)
 	if list, ok := document["modules"].([]any); ok {
 		parsed := make([]Module, 0, len(list))
 		for _, entry := range list {

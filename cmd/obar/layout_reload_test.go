@@ -56,7 +56,7 @@ func reloadDefaultsState(t *testing.T) layoutReloadState {
 func reloadDisabledModules() []settings.Module {
 	modules := settings.DefaultModules()
 	for index := range modules {
-		if modules[index].ID == "cpu" {
+		if modules[index].ID == "clock" {
 			modules[index].Enabled = false
 		}
 	}
@@ -74,6 +74,7 @@ func reloadStatesEqual(left, right layoutReloadState) bool {
 		left.MediaPlayer == right.MediaPlayer &&
 		left.WallpaperDir == right.WallpaperDir &&
 		slices.Equal(left.TextModules, right.TextModules) &&
+		slices.Equal(left.LabelModules, right.LabelModules) &&
 		slices.Equal(left.Modules, right.Modules)
 }
 
@@ -131,6 +132,7 @@ left = []
 center = []
 right = ["clock"]
 text = ["battery", "nix", "ghost", "cpu", "battery"]
+labels = ["battery", "volume", "nix", "ghost", "cpu", "battery"]
 hidden = ["left:nix"]
 `)
 	values := loadReloadValues(t)
@@ -156,6 +158,9 @@ hidden = ["left:nix"]
 	if !slices.Equal(state.TextModules, []string{"cpu", "battery", "updates"}) {
 		t.Fatalf("TextModules = %v", state.TextModules)
 	}
+	if !slices.Equal(state.LabelModules, []string{"cpu", "battery", "updates"}) {
+		t.Fatalf("LabelModules = %v", state.LabelModules)
+	}
 	if !slices.Equal(state.Modules, values.Modules) {
 		t.Fatalf("Modules = %+v, want %+v", state.Modules, values.Modules)
 	}
@@ -180,7 +185,6 @@ hidden = ["left:nix"]
 	want := layoutReloadChanges{
 		BarPosition:    true,
 		Edge:           true,
-		Drawer:         true,
 		Opacity:        true,
 		MediaCompact:   true,
 		WorkspaceStyle: true,
@@ -192,6 +196,7 @@ hidden = ["left:nix"]
 		MediaPlayer:    true,
 		WallpaperDir:   true,
 		TextModules:    true,
+		LabelModules:   true,
 		Modules:        true,
 	}
 	if plan.Changes != want {
@@ -218,7 +223,7 @@ func TestLayoutReloadEffectiveTransitions(t *testing.T) {
 		},
 		{
 			name:   "tray drawer",
-			mutate: func(state *layoutReloadState) { state.BarState.Drawer = true },
+			mutate: func(state *layoutReloadState) { state.BarState.Drawer = false },
 			want:   layoutReloadChanges{Drawer: true},
 		},
 		{
@@ -277,6 +282,11 @@ func TestLayoutReloadEffectiveTransitions(t *testing.T) {
 			want:   layoutReloadChanges{TextModules: true},
 		},
 		{
+			name:   "label modules",
+			mutate: func(state *layoutReloadState) { state.LabelModules = []string{"wifi"} },
+			want:   layoutReloadChanges{LabelModules: true},
+		},
+		{
 			name:   "modules",
 			mutate: func(state *layoutReloadState) { state.Modules = reloadDisabledModules() },
 			want:   layoutReloadChanges{Modules: true},
@@ -287,6 +297,7 @@ func TestLayoutReloadEffectiveTransitions(t *testing.T) {
 			next := base
 			next.DiskPaths = slices.Clone(base.DiskPaths)
 			next.TextModules = slices.Clone(base.TextModules)
+			next.LabelModules = slices.Clone(base.LabelModules)
 			next.Modules = slices.Clone(base.Modules)
 			test.mutate(&next)
 			wantEdge := test.wantEdge
@@ -322,6 +333,7 @@ func TestLayoutReloadIgnoresUnrelatedAndSelfWrites(t *testing.T) {
 	local.DiskPaths = []string{"/mnt/data"}
 	local.MediaPlayer = "mpd"
 	local.TextModules = []string{"cpu"}
+	local.LabelModules = []string{"wifi"}
 	local.Modules = reloadDisabledModules()
 
 	// An unrelated edit still carrying the old file values preserves the
@@ -401,6 +413,7 @@ func TestLayoutReloadOmittedStateNormalizesDefaults(t *testing.T) {
 	state := reloadDefaultsState(t)
 	if state.BarState != (barStateValue{
 		Position: theme.BarBottom,
+		Drawer:   true,
 		Opacity:  settings.SurfaceOpacityOpaque,
 		Style:    settings.WorkspaceStyleNumbers,
 	}) {
@@ -417,6 +430,9 @@ func TestLayoutReloadOmittedStateNormalizesDefaults(t *testing.T) {
 	}
 	if len(state.TextModules) != 0 {
 		t.Fatalf("default TextModules = %v, want empty", state.TextModules)
+	}
+	if len(state.LabelModules) != 0 {
+		t.Fatalf("default LabelModules = %v, want empty", state.LabelModules)
 	}
 	if !slices.Equal(state.Modules, settings.DefaultModules()) {
 		t.Fatalf("default Modules = %+v", state.Modules)
@@ -448,5 +464,78 @@ func TestResolveWallpaperRootsPrecedence(t *testing.T) {
 	}
 	if got := resolveWallpaperRoots([]string{filepath.Join(flagDir, "missing")}, configured); len(got) != 0 {
 		t.Fatalf("missing flag directory resolved to %v", got)
+	}
+}
+
+func TestLayoutReloadLabelModulesAndTrayDrawerDefaults(t *testing.T) {
+	base := reloadDefaultsState(t)
+	if !base.BarState.Drawer {
+		t.Fatal("default bar state is not drawer")
+	}
+
+	reloadConfigDir(t)
+	writeReloadConfig(t, "[bar]\ntray_mode = \"normal\"\n\n[modules]\nlabels = [\"wifi\", \"cpu\", \"volume\"]\n")
+	explicit := layoutReloadSettingsState(loadReloadValues(t))
+	if explicit.BarState.Drawer {
+		t.Fatal("explicit tray_mode normal did not turn drawer off")
+	}
+	if !slices.Equal(explicit.LabelModules, []string{"cpu", "wifi"}) {
+		t.Fatalf("LabelModules = %v, want [cpu wifi]", explicit.LabelModules)
+	}
+	if len(explicit.TextModules) != 0 {
+		t.Fatalf("TextModules = %v, want empty", explicit.TextModules)
+	}
+
+	plan := planLayoutReload(base, base, explicit, false, theme.BarBottom)
+	if !plan.Changes.Drawer || !plan.Changes.LabelModules || plan.Changes.TextModules {
+		t.Fatalf("changes = %+v, want drawer + labels only", plan.Changes)
+	}
+
+	// A delayed self-save that already matches the live label state is a no-op.
+	live := base
+	labels := []string{"cpu", "wifi"}
+	live.LabelModules = labels
+	next := base
+	next.LabelModules = slices.Clone(labels)
+	if plan := planLayoutReload(base, live, next, false, theme.BarBottom); plan.Changes.LabelModules {
+		t.Fatalf("live-matching label self-save changed %+v", plan.Changes)
+	}
+
+	// Label and text changes are independent but both dirty the plan.
+	next.LabelModules = []string{"cpu"}
+	next.TextModules = []string{"cpu"}
+	plan = planLayoutReload(base, base, next, false, theme.BarBottom)
+	if !plan.Changes.LabelModules || !plan.Changes.TextModules {
+		t.Fatalf("independent changes = %+v, want both label and text", plan.Changes)
+	}
+
+	// Explicit drawer matches the omitted default state.
+	reloadConfigDir(t)
+	writeReloadConfig(t, "[bar]\ntray_mode = \"drawer\"\n")
+	drawer := layoutReloadSettingsState(loadReloadValues(t))
+	if !drawer.BarState.Drawer || !reloadStatesEqual(drawer, base) {
+		t.Fatalf("explicit drawer state = %+v, want default %+v", drawer, base)
+	}
+}
+
+func TestLoadAndSeedDefaultsMatchReloadState(t *testing.T) {
+	reloadConfigDir(t)
+	values, loadErr, seedErr := settings.LoadAndSeed()
+	if loadErr != nil || seedErr != nil {
+		t.Fatalf("LoadAndSeed() = load %v, seed %v", loadErr, seedErr)
+	}
+	seeded := layoutReloadSettingsState(values)
+	reloaded := layoutReloadSettingsState(loadReloadValues(t))
+	if !reloadStatesEqual(seeded, reloaded) {
+		t.Fatalf("LoadAndSeed state = %+v\nreloaded state = %+v", seeded, reloaded)
+	}
+	if !reloaded.BarState.Drawer {
+		t.Fatal("seeded default state is not drawer")
+	}
+	if !slices.Equal(reloaded.Modules, settings.DefaultModules()) {
+		t.Fatalf("seeded modules = %+v, want DefaultModules()", reloaded.Modules)
+	}
+	if len(reloaded.TextModules) != 0 || len(reloaded.LabelModules) != 0 {
+		t.Fatalf("seeded display lists = text:%v labels:%v, want empty", reloaded.TextModules, reloaded.LabelModules)
 	}
 }

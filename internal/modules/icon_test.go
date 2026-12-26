@@ -171,14 +171,14 @@ func TestIconModuleWidthAndGap(t *testing.T) {
 
 	t.Run("cpu icon and value", func(t *testing.T) {
 		canvas := newIconCanvas()
-		left, right := DrawCPU(canvas, faces, 1, nextLeft, 12, true, ModeIcon)
+		left, right := DrawCPU(canvas, faces, 1, nextLeft, 12, true, ModeIconText)
 		wantWidth := iconInkWidth(t, faces, cpuIcon) + iconValueGap + int32(faces.MeasureStringBold("12%"))
 		assertBox(t, "cpu", left, right, wantWidth)
 	})
 
 	t.Run("wifi icon only", func(t *testing.T) {
 		canvas := newIconCanvas()
-		left, right := DrawWiFi(canvas, faces, 1, nextLeft, "wifi home", 76, true, false, true, 4, ModeIcon)
+		left, right := DrawWiFi(canvas, faces, 1, nextLeft, "home", 76, true, false, true, 4, ModeIcon)
 		assertBox(t, "wifi", left, right, iconInkWidth(t, faces, wifiStrength4))
 	})
 
@@ -198,7 +198,7 @@ func TestIconModuleWidthAndGap(t *testing.T) {
 func TestIconAndValueShareABaseline(t *testing.T) {
 	faces := iconFaces(t)
 	canvas := newIconCanvas()
-	left, _ := DrawCPU(canvas, faces, 1, 1900, 12, true, ModeIcon)
+	left, _ := DrawCPU(canvas, faces, 1, 1900, 12, true, ModeIconText)
 	iconWidth := iconInkWidth(t, faces, cpuIcon)
 
 	iconMinX, iconMinY, iconMaxX, iconMaxY, ok := inkBounds(canvas, left, left+iconWidth)
@@ -257,7 +257,7 @@ func TestWiFiStateGlyphs(t *testing.T) {
 	faces := iconFaces(t)
 	for _, tt := range tests {
 		canvas := newIconCanvas()
-		left, right := DrawWiFi(canvas, faces, 1, 1900, "wifi home", tt.strength, tt.hasStrength,
+		left, right := DrawWiFi(canvas, faces, 1, 1900, "home", tt.strength, tt.hasStrength,
 			tt.disconnected, true, tt.connectivity, ModeIcon)
 		wantWidth := iconInkWidth(t, faces, tt.want)
 		if width := right - left; width != wantWidth {
@@ -437,7 +437,7 @@ func TestIconModuleForegrounds(t *testing.T) {
 	}
 
 	disconnected := newIconCanvas()
-	DrawWiFi(disconnected, faces, 1, 1900, "wifi --", 0, false, true, true, 0, ModeIcon)
+	DrawWiFi(disconnected, faces, 1, 1900, "", 0, false, true, true, 0, ModeIcon)
 	if !hasInkColor(disconnected, 0, disconnected.W, theme.NetworkDisconnectedForeground) {
 		t.Error("disconnected Wi-Fi did not draw in the disconnected colour")
 	}
@@ -452,7 +452,7 @@ func TestIconModuleForegrounds(t *testing.T) {
 func TestEthernetKeepsItsTextLabel(t *testing.T) {
 	faces := iconFaces(t)
 	canvas := newIconCanvas()
-	left, right := DrawWiFi(canvas, faces, 1, 1900, "eth enp5s0", 0, false, false, false, 0, ModeIcon)
+	left, right := DrawWiFi(canvas, faces, 1, 1900, "enp5s0", 0, false, false, false, 0, ModeIcon)
 	wantWidth := int32(faces.MeasureStringBold("eth enp5s0"))
 	if width := right - left; width != wantWidth {
 		t.Fatalf("ethernet width = %d, want text width %d", width, wantWidth)
@@ -471,12 +471,12 @@ func TestMissingIconFallsBackToText(t *testing.T) {
 			return DrawCPU(c, textFaces, 1, 1900, 12, true, ModeIcon)
 		}},
 		{"wifi", "wifi home", func(c *render.Canvas) (int32, int32) {
-			return DrawWiFi(c, textFaces, 1, 1900, "wifi home", 76, true, false, true, 4, ModeIcon)
+			return DrawWiFi(c, textFaces, 1, 1900, "home", 76, true, false, true, 4, ModeIcon)
 		}},
 		{"volume", "vol --", func(c *render.Canvas) (int32, int32) {
 			return DrawVolume(c, textFaces, 1, 1900, 85, false, true, ModeIcon)
 		}},
-		{"battery", "bat --", func(c *render.Canvas) (int32, int32) {
+		{"battery", "bat 79%", func(c *render.Canvas) (int32, int32) {
 			return DrawBattery(c, textFaces, 1, 1900, 79, 2, true, ModeIcon)
 		}},
 	}
@@ -516,9 +516,9 @@ func TestValueGapsAreConsistent(t *testing.T) {
 		icon rune
 		draw func(*render.Canvas) (int32, int32)
 	}{
-		{"cpu", cpuIcon, func(c *render.Canvas) (int32, int32) { return DrawCPU(c, faces, 1, 1900, 12, true, ModeIcon) }},
-		{"memory", memoryIcon, func(c *render.Canvas) (int32, int32) { return DrawMemory(c, faces, 1, 1900, 5.8, true, ModeIcon) }},
-		{"disk", diskIcon, func(c *render.Canvas) (int32, int32) { return DrawDisk(c, faces, 1, 1900, 68, true, ModeIcon) }},
+		{"cpu", cpuIcon, func(c *render.Canvas) (int32, int32) { return DrawCPU(c, faces, 1, 1900, 12, true, ModeIconText) }},
+		{"memory", memoryIcon, func(c *render.Canvas) (int32, int32) { return DrawMemory(c, faces, 1, 1900, 5.8, true, ModeIconText) }},
+		{"disk", diskIcon, func(c *render.Canvas) (int32, int32) { return DrawDisk(c, faces, 1, 1900, 68, true, ModeIconText) }},
 	}
 	for _, tt := range tests {
 		canvas := newIconCanvas()
@@ -570,7 +570,7 @@ func TestRightChainDoesNotOverlap(t *testing.T) {
 		return DrawVolume(c, f, s, n, 85, false, true, ModeIcon)
 	})
 	draw("wifi", func(c *render.Canvas, f *render.FaceSet, s, n int32) (int32, int32) {
-		return DrawWiFi(c, f, s, n, "wifi home", 76, true, false, true, 4, ModeIcon)
+		return DrawWiFi(c, f, s, n, "home", 76, true, false, true, 4, ModeIcon)
 	})
 	draw("disk", func(c *render.Canvas, f *render.FaceSet, s, n int32) (int32, int32) {
 		return DrawDisk(c, f, s, n, 67, true, ModeIcon)

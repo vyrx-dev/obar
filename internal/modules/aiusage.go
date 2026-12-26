@@ -22,12 +22,15 @@ const aiUsageIcon rune = '\U000F16A3'
 // text label with no icon.
 func DrawAIUsage(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32, percent, longPercent int, ok bool, mode Mode) (int32, int32) {
 	if !ok {
-		return drawRightAlignedModule(canvas, faces, scale, nextLeft, "ai --", theme.ModuleForeground)
+		return drawModule(canvas, faces, scale, nextLeft, mode, aiUsageIcon, "--", "ai --", theme.ModuleForeground)
 	}
 	value := fmt.Sprintf("%d%%", percent)
 	zone := aiUsageZoneForeground(longPercent)
 	if mode == ModeText || !hasModuleIcon(faces, aiUsageIcon) {
 		return drawAIUsageText(canvas, faces, scale, nextLeft, value, zone)
+	}
+	if mode == ModeIcon {
+		value = ""
 	}
 	return drawRightAlignedIconModuleColours(canvas, faces, scale, nextLeft, aiUsageIcon, value, zone, theme.ModuleForeground)
 }

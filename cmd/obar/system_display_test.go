@@ -3,11 +3,23 @@ package main
 import (
 	"testing"
 
+	"github.com/vyrx-dev/obar/internal/modules"
 	"github.com/vyrx-dev/obar/internal/system"
+	"github.com/vyrx-dev/obar/internal/theme"
 )
 
 func allSystemEnabled() enabledSystemModules {
-	return enabledSystemModules{cpu: true, memory: true, disk: true, recording: true}
+	return enabledSystemModules{
+		cpu: true, memory: true, disk: true, recording: true,
+		cpuMode: modules.ModeText, memoryMode: modules.ModeText, diskMode: modules.ModeText,
+	}
+}
+
+func iconOnlySystemEnabled() enabledSystemModules {
+	return enabledSystemModules{
+		cpu: true, memory: true, disk: true, recording: true,
+		cpuMode: modules.ModeIcon, memoryMode: modules.ModeIcon, diskMode: modules.ModeIcon,
+	}
 }
 
 func TestSystemDisplayFromIgnoresSubTenthMemoryDrift(t *testing.T) {
@@ -70,7 +82,7 @@ func TestSystemDisplayFromMatchesBankersRounding(t *testing.T) {
 	// 5.26 formats as "5.3"; the repaint gate must not suppress the transition.
 	a := system.Snapshot{MemoryGiB: 5.25, MemoryOK: true}
 	b := system.Snapshot{MemoryGiB: 5.26, MemoryOK: true}
-	enabled := enabledSystemModules{memory: true}
+	enabled := enabledSystemModules{memory: true, memoryMode: modules.ModeText}
 	if systemDisplayFrom(a, enabled) == systemDisplayFrom(b, enabled) {
 		t.Fatalf("5.25 -> 5.26 GiB suppressed by repaint gate: %+v", systemDisplayFrom(a, enabled))
 	}
@@ -121,5 +133,68 @@ func TestSystemDisplayFromIgnoresCPUWhenDisabled(t *testing.T) {
 	if got := systemDisplayFrom(a, enabled); got != systemDisplayFrom(b, enabled) {
 		t.Fatalf("CPU change invalidated the display while CPU is disabled: %+v vs %+v",
 			systemDisplayFrom(a, enabled), systemDisplayFrom(b, enabled))
+	}
+}
+
+func TestSystemDisplayFromIconOnlySuppressesDetailUnlessCritical(t *testing.T) {
+	enabled := iconOnlySystemEnabled()
+	base := system.Snapshot{
+		CPUPercent:  11,
+		CPUOK:       true,
+		MemoryGiB:   5.6,
+		MemoryOK:    true,
+		DiskPercent: 55,
+		DiskOK:      true,
+	}
+	quiet := base
+	quiet.CPUPercent = 90
+	quiet.MemoryGiB = 8.2
+	quiet.DiskPercent = 88
+	if got, want := systemDisplayFrom(quiet, enabled), systemDisplayFrom(base, enabled); got != want {
+		t.Fatalf("icon-only detail drift repainted: %+v, want %+v", got, want)
+	}
+
+	critical := base
+	critical.CPUPercent = theme.CPUCriticalUsage
+	if systemDisplayFrom(critical, enabled) == systemDisplayFrom(base, enabled) {
+		t.Fatal("icon-only CPU crossing the critical threshold was suppressed")
+	}
+	unavailable := base
+	unavailable.CPUOK = false
+	if systemDisplayFrom(unavailable, enabled) == systemDisplayFrom(base, enabled) {
+		t.Fatal("icon-only CPU availability change was suppressed")
+	}
+	noMemory := base
+	noMemory.MemoryOK = false
+	if systemDisplayFrom(noMemory, enabled) == systemDisplayFrom(base, enabled) {
+		t.Fatal("icon-only memory availability change was suppressed")
+	}
+	noDisk := base
+	noDisk.DiskOK = false
+	if systemDisplayFrom(noDisk, enabled) == systemDisplayFrom(base, enabled) {
+		t.Fatal("icon-only disk availability change was suppressed")
+	}
+}
+
+func TestSystemDisplayFromIconTextKeepsValueDetail(t *testing.T) {
+	enabled := enabledSystemModules{
+		cpu: true, memory: true, disk: true,
+		cpuMode: modules.ModeIconText, memoryMode: modules.ModeIconText, diskMode: modules.ModeIconText,
+	}
+	base := system.Snapshot{CPUPercent: 11, CPUOK: true, MemoryGiB: 5.6, MemoryOK: true, DiskPercent: 55, DiskOK: true}
+	changed := base
+	changed.CPUPercent = 12
+	if systemDisplayFrom(changed, enabled) == systemDisplayFrom(base, enabled) {
+		t.Fatal("icon+text CPU percent change was suppressed")
+	}
+	changed = base
+	changed.MemoryGiB = 5.7
+	if systemDisplayFrom(changed, enabled) == systemDisplayFrom(base, enabled) {
+		t.Fatal("icon+text memory change was suppressed")
+	}
+	changed = base
+	changed.DiskPercent = 56
+	if systemDisplayFrom(changed, enabled) == systemDisplayFrom(base, enabled) {
+		t.Fatal("icon+text disk change was suppressed")
 	}
 }

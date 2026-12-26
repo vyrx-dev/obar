@@ -9,6 +9,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
+	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/bluetooth"
 	"github.com/vyrx-dev/obar/internal/menu"
 )
@@ -343,30 +344,41 @@ func bluetoothDeviceRow(device bluetooth.Device, connected bool, pending map[dbu
 	return row
 }
 
-// bluetoothTextLabel is the short bar label for text mode: one connected
-// device shows its kind, several show only the count, and none or a powered-off
-// adapter shows plain `bt`. Full names and battery stay in the card.
-func bluetoothTextLabel(snapshot bluetooth.Snapshot) string {
+// bluetoothTextLabel derives the short bar label and connected device info in
+// one traversal: one connected device shows its kind, several show only the
+// count, and none or a powered-off adapter shows plain `bt`. Name is the first
+// connected named device in device-path order; unnamed devices are skipped so
+// a bare BlueZ address fallback never reaches the bar. Full names and battery
+// stay in the card.
+func bluetoothTextLabel(snapshot bluetooth.Snapshot) bar.BluetoothLabel {
+	label := bar.BluetoothLabel{Text: "bt"}
 	if !snapshot.Powered {
-		return "bt"
+		return label
 	}
 	connected := 0
 	kind := "bt"
+	var namePath dbus.ObjectPath
 	for _, device := range snapshot.Devices {
 		if !device.Connected {
 			continue
 		}
 		connected++
 		kind = bluetoothTextKind(device)
+		if device.Named && device.Name != "" && (label.Name == "" || device.Path < namePath) {
+			label.Name = device.Name
+			namePath = device.Path
+		}
 	}
+	label.Connected = connected
 	switch {
 	case connected > 1:
-		return fmt.Sprintf("bt %d", connected)
+		label.Text = fmt.Sprintf("bt %d", connected)
 	case connected == 1:
-		return kind
+		label.Text = kind
 	default:
-		return "bt"
+		label.Text = "bt"
 	}
+	return label
 }
 
 // bluetoothTextKind maps one connected device's BlueZ Icon onto its short word.

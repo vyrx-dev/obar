@@ -209,6 +209,11 @@ func validateReloadTOML(doc map[string]any) error {
 				return err
 			}
 		}
+		if val, present := tbl["labels"]; present {
+			if _, err := validateReloadStrings("modules.labels", val); err != nil {
+				return err
+			}
+		}
 		if val, present := tbl["hidden"]; present {
 			if _, err := validateReloadStrings("modules.hidden", val); err != nil {
 				return err

@@ -32,10 +32,15 @@ func barTestFaces(t *testing.T) *render.FaceSet {
 // drawModuleBoxes runs the real draw path with no clients, so every label is a
 // placeholder, and returns each module box's logical width.
 func drawModuleBoxes(t *testing.T, textIDs []string) map[string]int32 {
+	return drawModuleBoxesWithModes(t, textIDs, nil)
+}
+
+func drawModuleBoxesWithModes(t *testing.T, textIDs, labelIDs []string) map[string]int32 {
 	t.Helper()
 	b := &Bar{scale: 1, faces: barTestFaces(t), niri: &niri.Client{}}
 	b.githubUnread = func() (int, bool, bool) { return 3, true, true }
-	b.SetTextModules(textIDs)
+	b.SetLayout(fullLayout())
+	b.SetModuleModes(textIDs, labelIDs)
 	width := int32(1920)
 	height := int32(theme.BarHeight)
 	pixels := make([]byte, width*height*4)
@@ -83,6 +88,26 @@ func TestDrawDerivesTheModuleBoxes(t *testing.T) {
 	for _, name := range []string{"cpu", "memory", "disk", "github"} {
 		if textWidths[name] <= iconWidths[name] {
 			t.Fatalf("%s text width %d is not wider than its icon width %d", name, textWidths[name], iconWidths[name])
+		}
+	}
+}
+
+func TestLabelModeWidensModulesWithSyntheticValues(t *testing.T) {
+	iconWidths := drawModuleBoxes(t, nil)
+	labels := []string{"cpu", "memory", "disk", "ai", "github", "updates"}
+	labelWidths := drawModuleBoxesWithModes(t, nil, labels)
+	for _, name := range labels {
+		if labelWidths[name] <= iconWidths[name] {
+			t.Fatalf("%s icon+text width %d is not wider than its icon width %d",
+				name, labelWidths[name], iconWidths[name])
+		}
+	}
+	// With no data, Wi-Fi and battery stay icon-only/placeholder in both modes
+	// and volume is never a label module.
+	for _, name := range []string{"wifi", "battery"} {
+		if labelWidths[name] != iconWidths[name] {
+			t.Fatalf("%s unavailable width changed in label mode: %d vs %d",
+				name, labelWidths[name], iconWidths[name])
 		}
 	}
 }

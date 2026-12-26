@@ -18,7 +18,7 @@ func TestAIUsageIconAndPercent(t *testing.T) {
 	}
 	canvas := newIconCanvas()
 	const nextLeft int32 = 1900
-	left, right := DrawAIUsage(canvas, faces, 1, nextLeft, 62, -1, true, ModeIcon)
+	left, right := DrawAIUsage(canvas, faces, 1, nextLeft, 62, -1, true, ModeIconText)
 
 	inkWidth := iconInkWidth(t, faces, aiUsageIcon)
 	wantWidth := inkWidth + iconValueGap + int32(faces.MeasureStringBold("62%"))
@@ -87,7 +87,7 @@ func TestAIUsageLongWindowTintsOnlyTheGlyph(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			canvas := newIconCanvas()
-			left, right := DrawAIUsage(canvas, faces, 1, nextLeft, 8, tc.long, true, ModeIcon)
+			left, right := DrawAIUsage(canvas, faces, 1, nextLeft, 8, tc.long, true, ModeIconText)
 			if !hasInkColor(canvas, left, left+inkWidth, tc.wantGlyph) {
 				t.Fatalf("glyph did not take the %s tone %#v", tc.name, tc.wantGlyph)
 			}
@@ -112,16 +112,27 @@ func TestAIUsageHighValueWithNoLongWindowStaysNormal(t *testing.T) {
 	}
 }
 
-func TestAIUsageWithoutDataIsPlainText(t *testing.T) {
+func TestAIUsageWithoutDataUsesTextPlaceholder(t *testing.T) {
 	faces := iconFaces(t)
 	canvas := newIconCanvas()
-	left, right := DrawAIUsage(canvas, faces, 1, 1900, 0, -1, false, ModeIcon)
+	left, right := DrawAIUsage(canvas, faces, 1, 1900, 0, -1, false, ModeText)
 	wantWidth := int32(faces.MeasureStringBold("ai --"))
 	if width := right - left; width != wantWidth {
 		t.Fatalf("AI usage placeholder width = %d, want %d", width, wantWidth)
 	}
 	if !hasInkColor(canvas, left, right, theme.ModuleForeground) {
 		t.Fatal("AI usage placeholder is not in the normal colour")
+	}
+	iconCanvas := newIconCanvas()
+	iconLeft, iconRight := DrawAIUsage(iconCanvas, faces, 1, 1900, 0, -1, false, ModeIcon)
+	if width, want := iconRight-iconLeft, iconInkWidth(t, faces, aiUsageIcon); width != want {
+		t.Fatalf("AI usage placeholder icon width = %d, want %d", width, want)
+	}
+	iconTextCanvas := newIconCanvas()
+	iconTextLeft, iconTextRight := DrawAIUsage(iconTextCanvas, faces, 1, 1900, 0, -1, false, ModeIconText)
+	wantWidth = int32(faces.MeasureStringBold("--")) + iconInkWidth(t, faces, aiUsageIcon) + iconValueGap
+	if width := iconTextRight - iconTextLeft; width != wantWidth {
+		t.Fatalf("AI usage placeholder icon+text width = %d, want %d", width, wantWidth)
 	}
 }
 

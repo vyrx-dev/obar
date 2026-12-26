@@ -22,6 +22,7 @@ type layoutReloadState struct {
 	MediaPlayer   string
 	WallpaperDir  string
 	TextModules   []string
+	LabelModules  []string
 	Modules       []settings.Module
 }
 
@@ -44,6 +45,7 @@ type layoutReloadChanges struct {
 	MediaPlayer    bool
 	WallpaperDir   bool
 	TextModules    bool
+	LabelModules   bool
 	Modules        bool
 }
 
@@ -61,7 +63,7 @@ type layoutReloadPlan struct {
 
 // layoutReloadSettingsState converts decoded settings values into effective
 // state. Missing keys reset to their shipped defaults: bottom bar, opaque
-// surface, normal tray, full media label, timer progress on, automatic
+// surface, drawer tray, full media label, timer progress on, automatic
 // overlays, sharp menus, default disk folders, icons and default modules.
 func layoutReloadSettingsState(values settings.Values) layoutReloadState {
 	state, _, _ := initialBarState(values, false, theme.BarBottom, false, "")
@@ -83,6 +85,7 @@ func layoutReloadSettingsState(values settings.Values) layoutReloadState {
 		MediaPlayer:   values.MediaPlayer,
 		WallpaperDir:  values.WallpaperDir,
 		TextModules:   values.TextModules,
+		LabelModules:  values.LabelModules,
 		Modules:       values.Modules,
 	}
 }
@@ -127,6 +130,7 @@ func planLayoutReload(previous, live, next layoutReloadState, positionFlagged bo
 			MediaPlayer:    changed(previous.MediaPlayer, live.MediaPlayer, next.MediaPlayer),
 			WallpaperDir:   changed(previous.WallpaperDir, live.WallpaperDir, next.WallpaperDir),
 			TextModules:    !slices.Equal(next.TextModules, previous.TextModules) && !slices.Equal(next.TextModules, live.TextModules),
+			LabelModules:   !slices.Equal(next.LabelModules, previous.LabelModules) && !slices.Equal(next.LabelModules, live.LabelModules),
 			Modules:        !slices.Equal(next.Modules, previous.Modules) && !slices.Equal(next.Modules, live.Modules),
 		},
 		TargetEdge: targetEdge,

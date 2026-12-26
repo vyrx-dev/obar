@@ -59,22 +59,22 @@ func TestVerifiedDistroGlyphsExistInTheIconFont(t *testing.T) {
 	}
 }
 
-func TestUpdateLabel(t *testing.T) {
-	faces := iconFaces(t)
+func TestUpdateValueAndText(t *testing.T) {
 	cases := []struct {
-		name   string
-		status lastupdate.Status
-		mode   Mode
-		want   string
+		name      string
+		status    lastupdate.Status
+		wantValue string
+		wantText  string
 	}{
-		{"icon", updateStatus(8, false), ModeIcon, "\uf2dc  8d"},
-		{"missing", updateStatus(0, true), ModeIcon, "\uf2dc  --"},
-		{"text", updateStatus(8, false), ModeText, "update 8d"},
-		{"text missing", updateStatus(0, true), ModeText, "update --"},
+		{"ok", updateStatus(8, false), "8d", "update 8d"},
+		{"missing", updateStatus(0, true), "--", "update --"},
 	}
 	for _, tc := range cases {
-		if got := updateLabel(faces, tc.status, tc.mode); got != tc.want {
-			t.Errorf("%s: updateLabel() = %q, want %q", tc.name, got, tc.want)
+		if got := updateValue(tc.status); got != tc.wantValue {
+			t.Errorf("%s: updateValue() = %q, want %q", tc.name, got, tc.wantValue)
+		}
+		if got := updateText(tc.status); got != tc.wantText {
+			t.Errorf("%s: updateText() = %q, want %q", tc.name, got, tc.wantText)
 		}
 	}
 }
@@ -114,7 +114,7 @@ func TestUpdateTextModeWidthColourAndGap(t *testing.T) {
 	for _, tt := range tests {
 		canvas := newIconCanvas()
 		left, right := DrawUpdate(canvas, faces, 1, 1900, tt.status, ModeText)
-		label := updateLabel(faces, tt.status, ModeText)
+		label := updateText(tt.status)
 		wantWidth := int32(faces.MeasureStringBold(label))
 		if width := right - left; width != wantWidth {
 			t.Fatalf("%s width = %d, want %d for %q", tt.name, width, wantWidth, label)
