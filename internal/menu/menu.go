@@ -2110,7 +2110,7 @@ func (m *Menu) frameStep() {
 	current := m.anim
 	promptAnim := m.promptAnim
 	pageAnim := m.pageAnim
-	wallpaperRunning := m.wallpaperMotion.Active || m.wallpaperMotion.Pending != 0
+	wallpaperRunning := m.wallpaperMotion.Active
 	spinning, spinStart := m.spinActive, m.spinStart
 	layoutScrolling := m.layoutScrollOn.Load()
 	if !current.active && !promptAnim.active && !pageAnim.active && !wallpaperRunning && !spinning && !layoutScrolling {
@@ -2181,7 +2181,6 @@ func (m *Menu) frameStep() {
 		}
 	}
 	wallpaperActive := wallpaperRunning
-	wallpaperAdvanced := false
 	wallpaperFinished := false
 	if wallpaperRunning {
 		now := time.Now()
@@ -2189,16 +2188,7 @@ func (m *Menu) frameStep() {
 			now = m.clock()
 		}
 		offset, active := m.wallpaperMotion.OffsetAt(now)
-		if !active && m.wallpaperMotion.Pending != 0 {
-			if m.wallpaperMotion.Duration <= 0 {
-				m.wallpaperMotion.Duration = theme.WallpaperSnapDuration
-			}
-			if m.wallpaperMotion.Advance(now) != 0 {
-				wallpaperAdvanced = true
-			}
-			offset, active = m.wallpaperMotion.OffsetAt(now)
-		}
-		if !active && m.wallpaperMotion.Pending == 0 {
+		if !active {
 			m.wallpaperMotion.Active = false
 			m.wallpaperMotion.From = 0
 			m.wallpaperMotion.Started = time.Time{}
@@ -2231,10 +2221,10 @@ func (m *Menu) frameStep() {
 		if m.wallpaper != nil {
 			hoverChanged := m.refreshWallpaperHoverLocked()
 			shortChanged := m.wallpaperSyncShortListLocked()
-			if wallpaperAdvanced || hoverChanged || wallpaperFinished || shortChanged {
+			if hoverChanged || wallpaperFinished || shortChanged {
 				m.publishDrawStateLocked()
 			}
-			if wallpaperAdvanced || shortChanged {
+			if shortChanged {
 				wallpaperRequest = m.wallpaperRequestLocked()
 			}
 		}
@@ -2301,7 +2291,7 @@ func (m *Menu) frameStep() {
 // stalled animation has to keep its fallback timer armed.
 func (m *Menu) animationActiveLocked() bool {
 	return m.anim.active || m.promptAnim.active || m.pageAnim.active ||
-		m.wallpaperMotion.Active || m.wallpaperMotion.Pending != 0 ||
+		m.wallpaperMotion.Active ||
 		m.spinActive || m.layoutScrollOn.Load()
 }
 

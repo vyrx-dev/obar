@@ -12,7 +12,7 @@ const (
 	// DefaultDuration is the 180 ms ease-out used for one carousel leg.
 	DefaultDuration = 180 * time.Millisecond
 	// ActiveLimit bounds one active leg in card slots.
-	ActiveLimit = 2.0
+	ActiveLimit = 1.0
 	// MaxSlot is the farthest slot in the fixed draw snapshot (-4..+4).
 	MaxSlot = 4
 	// SnapshotSlots is the number of fixed draw snapshot slots.
@@ -54,13 +54,12 @@ type Slot struct {
 }
 
 // Motion is the carousel's continuous slot-space offset. OffsetAt eases From
-// toward zero over Duration; Step retargets from the live offset and queues
-// excess integer steps in Pending for Advance to drain in bounded legs.
+// toward zero over Duration; Step retargets from the live offset in a single
+// bounded leg, so input that stops produces no trailing movement.
 type Motion struct {
 	Duration time.Duration
 	From     float64
 	Started  time.Time
-	Pending  int
 	Active   bool
 }
 
@@ -84,8 +83,7 @@ func easeOutCubic(t float64) float64 {
 }
 
 // OffsetAt reports the live slot-space offset at now. It returns 0, false when
-// the motion is settled or the current leg has reached its duration; a queued
-// Pending delta is not applied until Advance is called by the frame driver.
+// the motion is settled or the current leg has reached its duration.
 func (m *Motion) OffsetAt(now time.Time) (offset float64, active bool) {
 	if m == nil || !m.Active {
 		return 0, false
@@ -113,123 +111,34 @@ func (m *Motion) OffsetAt(now time.Time) (offset float64, active bool) {
 	return offset, active
 }
 
-// Step advances the logical selection by delta slots at now. It returns the
-// immediate slot delta represented by the new active leg (immediate + pending
-// always equals the original delta). Opposite pending steps are cancelled
-// first, a desired offset within [-2,2] starts immediately from the live
-// offset, and excess steps are coalesced into Pending.
+// Step retargets the logical selection by delta slots at now from the live
+// offset, clamping the single leg to [-ActiveLimit, ActiveLimit]. It returns
+// delta (0 for a nil motion or a zero delta). There is no queued trailing leg:
+// once input stops, the current leg settles within Duration.
 func (m *Motion) Step(delta int, now time.Time) int {
 	if m == nil || delta == 0 {
 		return 0
 	}
-	// Reversals cancel opposite pending steps before retargeting the live leg.
-	if m.Pending != 0 && ((m.Pending > 0) != (delta > 0)) {
-		cancel := delta
-		if cancel < 0 {
-			cancel = -cancel
-		}
-		pending := m.Pending
-		if pending < 0 {
-			pending = -pending
-		}
-		if cancel > pending {
-			cancel = pending
-		}
-		if m.Pending > 0 {
-			m.Pending -= cancel
-		} else {
-			m.Pending += cancel
-		}
-		if delta > 0 {
-			delta -= cancel
-		} else {
-			delta += cancel
-		}
-		if delta == 0 {
-			return 0
-		}
-	}
-
 	live, active := m.OffsetAt(now)
 	if !active {
 		live = 0
 	}
-	candidate := live + float64(delta)
-	applied := delta
-	if candidate > ActiveLimit {
-		allowed := int(math.Floor(ActiveLimit - live))
-		if allowed < 0 {
-			allowed = 0
-		}
-		if allowed > delta {
-			allowed = delta
-		}
-		applied = allowed
-	} else if candidate < -ActiveLimit {
-		allowed := int(math.Ceil(-ActiveLimit - live))
-		if allowed > 0 {
-			allowed = 0
-		}
-		if allowed < delta {
-			allowed = delta
-		}
-		applied = allowed
+	target := live + float64(delta)
+	if target > ActiveLimit {
+		target = ActiveLimit
+	} else if target < -ActiveLimit {
+		target = -ActiveLimit
 	}
-	m.Pending += delta - applied
-
-	if applied == 0 {
-		// The existing leg continues undisturbed while the queued steps wait.
-		return 0
-	}
-	target := live + float64(applied)
 	if math.Abs(target) < 1e-9 {
 		m.From = 0
 		m.Started = time.Time{}
 		m.Active = false
-		return applied
+		return delta
 	}
 	m.From = target
 	m.Started = now
 	m.Active = true
-	return applied
-}
-
-// Advance starts the next bounded leg from Pending after the current leg has
-// completed. It returns the slot delta applied to the new leg; 0 means the
-// current leg is still moving or nothing was queued.
-func (m *Motion) Advance(now time.Time) int {
-	if m == nil {
-		return 0
-	}
-	if m.Pending == 0 {
-		if m.Active {
-			if _, active := m.OffsetAt(now); !active {
-				m.From = 0
-				m.Started = time.Time{}
-				m.Active = false
-			}
-		}
-		return 0
-	}
-	if m.Active {
-		if _, active := m.OffsetAt(now); active {
-			return 0
-		}
-	}
-	step := m.Pending
-	if step > int(ActiveLimit) {
-		step = int(ActiveLimit)
-	} else if step < -int(ActiveLimit) {
-		step = -int(ActiveLimit)
-	}
-	m.Pending -= step
-	m.From = float64(step)
-	m.Started = now
-	m.Active = step != 0
-	if !m.Active {
-		m.From = 0
-	}
-	return step
+	return delta
 }
 
 // Reset settles the carousel immediately. Multi-step page jumps and filter
@@ -240,7 +149,6 @@ func (m *Motion) Reset() {
 	}
 	m.From = 0
 	m.Started = time.Time{}
-	m.Pending = 0
 	m.Active = false
 }
 
@@ -428,8 +336,9 @@ func slotBefore(a, b int, offset float64) bool {
 }
 
 // PreviewSlots returns the ordered preview demand slots: the seven settled
-// slots 0,-1,1,-2,2,-3,3 plus one directional outer slot when the live leg
-// spans more than one slot. The returned count is capped at DemandCapacity.
+// slots 0,-1,1,-2,2,-3,3 plus one directional outer slot when a manually
+// constructed leg spans more than one slot. The returned count is capped at
+// DemandCapacity.
 func PreviewSlots(motion Motion, now time.Time) ([DemandCapacity]int, int) {
 	var slots [DemandCapacity]int
 	count := copy(slots[:], SettledSlots[:])

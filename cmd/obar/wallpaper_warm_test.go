@@ -49,10 +49,10 @@ func TestStartWallpaperWarmUsesCanonicalDimensionsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := string(data)
-	if !strings.Contains(args, "-extent 272x153") || !strings.Contains(args, "-thumbnail 272x153^") {
-		t.Fatalf("warm child args = %q, want canonical 272x153 thumbnail/extent", args)
+	if !strings.Contains(args, "-extent 208x117") || !strings.Contains(args, "-thumbnail 208x117^") {
+		t.Fatalf("warm child args = %q, want canonical 208x117 thumbnail/extent", args)
 	}
-	if strings.Contains(args, "-extent 544x306") || strings.Contains(args, "-thumbnail 544x306^") {
+	if strings.Contains(args, "-extent 416x234") || strings.Contains(args, "-thumbnail 416x234^") {
 		t.Fatalf("warm child args = %q, unexpectedly used a scale-dependent output size", args)
 	}
 	_ = source

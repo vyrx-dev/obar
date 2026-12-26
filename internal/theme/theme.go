@@ -197,21 +197,21 @@ const (
 	// bar-side band, so the label row never sits against the card's top edge on
 	// a bottom bar. A top bar mirrors the two bands.
 	LayoutScreenEdgeInset int32 = 12
-	// The wallpaper picker is a 720x235 Astra-style card: a 336x32 search
-	// field, a 272x153 focal preview, 144x81 side previews and 44 px outer
-	// peeks with a uniform 12 px image gap.
-	// 12 + 44 + 12 + 144 + 12 + 272 + 12 + 144 + 12 + 44 + 12 = 720.
-	WallpaperMenuWidth          int32 = 720
-	WallpaperMenuHeight         int32 = 235
+	// The wallpaper picker is a 920x199 refined card: a borderless full-width
+	// top search row, a 208x117 focal preview, 160x90 side previews (focal is
+	// 1.30x side) and 115 px outer peeks with a uniform 40 px image gap.
+	// 1 + 115 + 40 + 160 + 40 + 208 + 40 + 160 + 40 + 115 + 1 = 920.
+	WallpaperMenuWidth          int32 = 920
+	WallpaperMenuHeight         int32 = 199
 	WallpaperScreenMargin       int32 = 12
-	WallpaperCarouselInset      int32 = 12
-	WallpaperPreviewWidth       int32 = 272
-	WallpaperPreviewHeight      int32 = 153
-	WallpaperSidePreviewWidth   int32 = 144
-	WallpaperSidePreviewHeight  int32 = 81
-	WallpaperPreviewGap         int32 = 12
+	WallpaperCarouselInset      int32 = 1
+	WallpaperPreviewWidth       int32 = 208
+	WallpaperPreviewHeight      int32 = 117
+	WallpaperSidePreviewWidth   int32 = 160
+	WallpaperSidePreviewHeight  int32 = 90
+	WallpaperPreviewGap         int32 = 40
 	WallpaperFocalRadius        int32 = 10
-	WallpaperSideRadius         int32 = 6
+	WallpaperSideRadius         int32 = 8
 	WallpaperSelectionWidth     int32 = 2
 	WallpaperSelectionGap       int32 = 1
 	WallpaperHoverWidth         int32 = 1
@@ -224,18 +224,18 @@ const (
 	// The old label aliases remain meaningful for cards that read them.
 	WallpaperLabelGap    int32 = WallpaperCaptionGap
 	WallpaperLabelHeight int32 = WallpaperFocalCaptionHeight
-	// The search field is 336x32 r6, centred with 8 px above and 8 px below
-	// before the carousel image band starts at y=48.
-	WallpaperSearchWidth      int32 = 336
+	// The borderless search row spans W - 2*PadX at y=8..40 with a soft 28 px
+	// circular magnifier badge at the left, centred placeholder/query text and
+	// a 28 px clear button inset 2 px at the top-right.
 	WallpaperSearchTop        int32 = 8
 	WallpaperSearchHeight     int32 = 32
 	WallpaperSearchGap        int32 = 8
-	WallpaperSearchRadius     int32 = 6
-	WallpaperSearchPadX       int32 = 12
+	WallpaperSearchPadX       int32 = 16
+	WallpaperSearchBadgeSize  int32 = 28
 	WallpaperSearchIconSize   int32 = 14
-	WallpaperSearchTextGap    int32 = 8
-	WallpaperSearchClearSize  int32 = 24
-	WallpaperSearchClearInset int32 = 4
+	WallpaperSearchTextGap    int32 = 12
+	WallpaperSearchClearSize  int32 = 28
+	WallpaperSearchClearInset int32 = 2
 	// The applied checkmark is a 20 px circle inset 6 px from a card's top-right.
 	WallpaperAppliedBadgeSize  int32 = 20
 	WallpaperAppliedBadgeInset int32 = 6
@@ -530,21 +530,16 @@ func OSDCapsuleRadiusValue() int32 {
 	return OSDCapsuleRadius
 }
 
-// WallpaperFocalRadiusValue, WallpaperSideRadiusValue and
-// WallpaperSearchRadiusValue are the wallpaper picker's rounded-photo and
-// search-field radii at paint time. An unset border_radius keeps the dedicated
-// picker tokens; an explicit value (including an explicit 0) caps or squares
-// them so the picker respects the same override as the card chrome.
+// WallpaperFocalRadiusValue and WallpaperSideRadiusValue are the wallpaper
+// picker's rounded-photo radii at paint time. An unset border_radius keeps the
+// dedicated picker tokens; an explicit value (including an explicit 0) caps or
+// squares them so the picker respects the same override as the card chrome.
 func WallpaperFocalRadiusValue() int32 {
 	return wallpaperRadiusValue(WallpaperFocalRadius)
 }
 
 func WallpaperSideRadiusValue() int32 {
 	return wallpaperRadiusValue(WallpaperSideRadius)
-}
-
-func WallpaperSearchRadiusValue() int32 {
-	return wallpaperRadiusValue(WallpaperSearchRadius)
 }
 
 func wallpaperRadiusValue(base int32) int32 {
