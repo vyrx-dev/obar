@@ -3,6 +3,7 @@ package wallpaper
 import (
 	"bytes"
 	"context"
+	"image"
 	"image/color"
 	"image/jpeg"
 	"os"
@@ -231,5 +232,24 @@ func TestCachePruneDeletesOldestUntilUnderBudget(t *testing.T) {
 	entries := cacheEntries(t, cacheDir)
 	if len(entries) != 2 || entries[0] != "bbb.jpg" || entries[1] != "ccc.jpg" {
 		t.Fatalf("entries after size prune = %v, want [bbb.jpg ccc.jpg]", entries)
+	}
+}
+
+func TestCancelledDecodeCannotRefillClearedMemory(t *testing.T) {
+	cache := NewCacheAt("")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	source := filepath.Join(t.TempDir(), "source.png")
+	writeTestPNG(t, source, 16, 9, color.Black)
+	_, err := cache.cached(ctx, source, 16, 9, func(string) (*image.RGBA, error) {
+		cancel()
+		cache.ClearMemory()
+		return image.NewRGBA(image.Rect(0, 0, 16, 9)), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cache.memory) != 0 || cache.order.Len() != 0 {
+		t.Fatal("late decode repopulated closed cache")
 	}
 }

@@ -5,11 +5,12 @@ import (
 	"image"
 	"log"
 	"math/rand/v2"
+	"runtime/debug"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
+	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/wallpaper"
 	"github.com/vyrx-dev/obar/internal/wl"
@@ -32,6 +33,47 @@ func (d *wallpaperDirs) Set(value string) error {
 // mode, the right-click editor and the left-hold bar drag keep their gestures.
 func wallpaperPickerPress(button uint32, emptyBackground bool) bool {
 	return button == wl.BtnMiddle && emptyBackground
+}
+
+// Closing pickers keep their surfaces until the slide ends or the output
+// goes away. Settlement runs off the main loop and owns only the old picker.
+// The main loop alone consumes scan results, including stale generations.
+type closingWallpaperPickers struct {
+	mu    sync.Mutex
+	menus map[*bar.Bar]map[*menu.Menu]struct{}
+}
+
+func (c *closingWallpaperPickers) add(b *bar.Bar, m *menu.Menu) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.menus == nil {
+		c.menus = make(map[*bar.Bar]map[*menu.Menu]struct{})
+	}
+	if c.menus[b] == nil {
+		c.menus[b] = make(map[*menu.Menu]struct{})
+	}
+	c.menus[b][m] = struct{}{}
+}
+
+func (c *closingWallpaperPickers) onSettled(b *bar.Bar, m *menu.Menu) func() {
+	return func() {
+		c.mu.Lock()
+		delete(c.menus[b], m)
+		if len(c.menus[b]) == 0 {
+			delete(c.menus, b)
+		}
+		c.mu.Unlock()
+		m.Destroy()
+		debug.FreeOSMemory()
+	}
+}
+
+func (c *closingWallpaperPickers) take(b *bar.Bar) map[*menu.Menu]struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	closing := c.menus[b]
+	delete(c.menus, b)
+	return closing
 }
 
 // wallpaperMenuCards maps a scan page onto the card rows the picker draws.
@@ -93,10 +135,10 @@ type wallpaperScanResult struct {
 
 // wallpaperThumbResult is one decoded preview crossing to the main loop.
 type wallpaperThumbResult struct {
-	generation uint64
-	need       menu.WallpaperNeed
-	image      *image.NRGBA
-	err        error
+	generation  uint64
+	need        menu.WallpaperNeed
+	image, side *image.NRGBA
+	err         error
 }
 
 // randomWallpaperIndex is the uniformly random initial centre. menu takes the
@@ -108,13 +150,24 @@ func randomWallpaperIndex(count int) int {
 	return rand.IntN(count)
 }
 
+func deliverWallpaperScan(ctx context.Context, roots []string, generation uint64, out chan<- wallpaperScanResult) {
+	scanWallpapers(ctx, roots, generation, func(result wallpaperScanResult) bool {
+		select {
+		case out <- result:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	})
+}
+
 const wallpaperScanPageSize = 24
 
 // wallpaperWarmDelay keeps the cache backfill off the startup path. It starts
 // once the first frame is on screen, so a cold start stays a single frame.
 const wallpaperWarmDelay = 5 * time.Second
 
-// startWallpaperWarm fills the canonical 204x115 preview cache once, one
+// startWallpaperWarm fills the canonical 272x153 preview cache once, one
 // child at a time, after the first frame. It pauses while a picker is open and
 // returns when the ctx is cancelled, so a shut-down bar leaves no child behind
 // and a warm bar owns no timer. Without a preview tool it stays silent; the
@@ -150,94 +203,76 @@ func scanWallpapers(ctx context.Context, dirs []string, generation uint64, emit 
 	emit(wallpaperScanResult{generation: generation, skipped: stats.Skipped, done: true, err: err})
 }
 
-// wallpaperPreviewRequest is one visible preview handed to the single decode
-// worker. The worker drops a request whose generation a newer open replaced.
-type wallpaperPreviewRequest struct {
-	generation uint64
-	need       menu.WallpaperNeed
-}
-
-// wallpaperPreviewWorker decodes visible previews one at a time. A persistent
-// goroutine is cheaper and calmer than one goroutine per request, and stale
-// generations are dropped before and after the decode.
+// The menu submits one need at a time, choosing the next only after the
+// main loop delivers the result. A single replaceable slot lets a new open
+// take over even while a cancelled generation is finishing its decode.
 type wallpaperPreviewWorker struct {
-	latest   atomic.Uint64
-	requests chan wallpaperPreviewRequest
-	results  chan<- wallpaperThumbResult
-	decode   func(context.Context, menu.WallpaperNeed) (*image.NRGBA, error)
-
-	cancelMu sync.Mutex
-	cancel   context.CancelFunc
+	mu         sync.Mutex
+	generation uint64
+	ctx        context.Context
+	cancel     context.CancelFunc
+	pending    *menu.WallpaperNeed
+	running    bool
+	results    chan<- wallpaperThumbResult
+	decode     func(context.Context, menu.WallpaperNeed) (*image.NRGBA, error)
 }
 
 func newWallpaperPreviewWorker(decode func(context.Context, menu.WallpaperNeed) (*image.NRGBA, error), results chan<- wallpaperThumbResult) *wallpaperPreviewWorker {
-	worker := &wallpaperPreviewWorker{
-		requests: make(chan wallpaperPreviewRequest, 32),
-		results:  results,
-		decode:   decode,
-	}
-	go worker.run()
-	return worker
+	return &wallpaperPreviewWorker{results: results, decode: decode}
 }
 
-// setGeneration makes gen the only generation worth decoding, cancels an
-// in-flight child and drops queued requests from the previous one.
 func (w *wallpaperPreviewWorker) setGeneration(generation uint64) {
-	w.latest.Store(generation)
-	w.cancelMu.Lock()
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if w.cancel != nil {
 		w.cancel()
-		w.cancel = nil
 	}
-	w.cancelMu.Unlock()
-	for {
-		select {
-		case <-w.requests:
-		default:
-			return
-		}
-	}
+	w.generation = generation
+	w.pending = nil
+	w.ctx, w.cancel = context.WithCancel(context.Background())
 }
 
 func (w *wallpaperPreviewWorker) request(generation uint64, need menu.WallpaperNeed) {
-	if generation != w.latest.Load() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if generation != w.generation {
 		return
 	}
-	select {
-	case w.requests <- wallpaperPreviewRequest{generation: generation, need: need}:
-	default:
+	w.pending = &need
+	if !w.running {
+		w.running = true
+		go w.run()
 	}
 }
 
 func (w *wallpaperPreviewWorker) run() {
-	for request := range w.requests {
-		if request.generation != w.latest.Load() {
+	for {
+		w.mu.Lock()
+		if w.pending == nil {
+			w.running = false
+			w.mu.Unlock()
+			return
+		}
+		ctx, generation, need := w.ctx, w.generation, *w.pending
+		w.pending = nil
+		w.mu.Unlock()
+
+		thumb, err := w.decode(ctx, need)
+		if ctx.Err() != nil {
 			continue
 		}
-		ctx, cancel := context.WithCancel(context.Background())
-		w.cancelMu.Lock()
-		w.cancel = cancel
-		w.cancelMu.Unlock()
-
-		thumb, err := w.decode(ctx, request.need)
-		cancel()
-
-		w.cancelMu.Lock()
-		w.cancel = nil
-		w.cancelMu.Unlock()
-
-		if request.generation != w.latest.Load() {
-			continue
+		side := need.SideThumbnail(thumb)
+		select {
+		case w.results <- wallpaperThumbResult{generation: generation, need: need, image: thumb, side: side, err: err}:
+		case <-ctx.Done():
 		}
-		w.results <- wallpaperThumbResult{generation: request.generation, need: request.need, image: thumb, err: err}
 	}
 }
 
 // decodeWallpaperThumbnail renders one preview through the shared canonical
-// 204x115 cache entry and resizes it in memory to the physical request size.
-// With the external tool the bar only decodes the small JPEG; without it only
-// small sources are decoded in-process. The source stays out of the bar either
-// way.
+// 272x153 cache entry and resizes it in memory to the physical request size.
+// The external tool keeps the source out of the bar. The in-process
+// fallback is limited to small sources.
 func decodeWallpaperThumbnail(ctx context.Context, cache *wallpaper.Cache, tool *wallpaper.PreviewTool, need menu.WallpaperNeed) (*image.NRGBA, error) {
 	canonical, err := cache.PreviewCanonical(ctx, need.Path, tool)
 	if err != nil {

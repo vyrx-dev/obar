@@ -4,16 +4,20 @@ import (
 	"context"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/notify"
+	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wallpaper"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
@@ -379,4 +383,169 @@ func TestWallpaperApplyReportsUnchangedPath(t *testing.T) {
 	if result.changed {
 		t.Fatal("re-applying the same path reported changed")
 	}
+}
+
+func TestWallpaperPreviewWorkerKeepsLatestWhileBusy(t *testing.T) {
+	out := make(chan wallpaperThumbResult)
+	started, release := make(chan struct{}), make(chan struct{})
+	worker := newWallpaperPreviewWorker(func(ctx context.Context, need menu.WallpaperNeed) (*image.NRGBA, error) {
+		if need.Path == "busy" {
+			close(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+		return nil, ctx.Err()
+	}, out)
+	t.Cleanup(func() { worker.setGeneration(3) })
+	worker.setGeneration(1)
+	worker.request(1, menu.WallpaperNeed{Path: "busy"})
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("decode never started")
+	}
+	for range 100 {
+		worker.request(1, menu.WallpaperNeed{Path: "obsolete"})
+	}
+	worker.request(1, menu.WallpaperNeed{Path: "latest"})
+	close(release)
+	for _, want := range []string{"busy", "latest"} {
+		select {
+		case got := <-out:
+			if got.need.Path != want {
+				t.Fatalf("decoded %q, want %q", got.need.Path, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("lost %s under load", want)
+		}
+	}
+}
+
+func TestWallpaperPreviewWorkerCancelsInFlightOnClose(t *testing.T) {
+	out := make(chan wallpaperThumbResult)
+	started := make(chan struct{})
+	worker := newWallpaperPreviewWorker(func(ctx context.Context, need menu.WallpaperNeed) (*image.NRGBA, error) {
+		if need.Path == "old" {
+			close(started)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return nil, os.ErrInvalid
+	}, out)
+	t.Cleanup(func() { worker.setGeneration(3) })
+	worker.setGeneration(1)
+	worker.request(1, menu.WallpaperNeed{Path: "old"})
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("decode never started")
+	}
+	worker.setGeneration(2)
+	worker.request(2, menu.WallpaperNeed{Path: "new"})
+	select {
+	case got := <-out:
+		if got.generation != 2 || got.need.Path != "new" || got.err != os.ErrInvalid {
+			t.Fatalf("unexpected result %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("closed generation blocked next open")
+	}
+}
+
+func TestWallpaperDecodeUsesOneNativeJPEGAcrossScales(t *testing.T) {
+	path := writeTestWallpaper(t, t.TempDir(), "sample.png")
+	dir := t.TempDir()
+	cache := wallpaper.NewCacheAt(dir)
+	for _, scale := range []int32{2, 1} {
+		need := menu.WallpaperNeed{Path: path, Width: theme.WallpaperPreviewWidth * scale, Height: theme.WallpaperPreviewHeight * scale}
+		img, err := decodeWallpaperThumbnail(context.Background(), cache, nil, need)
+		if err != nil || img == nil || img.Bounds() != image.Rect(0, 0, int(need.Width), int(need.Height)) {
+			t.Fatalf("scale %d failed to decode at physical size: %v", scale, err)
+		}
+		cache.ClearMemory()
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || filepath.Ext(entries[0].Name()) != ".jpg" {
+		t.Fatalf("disk entries %v, err %v", entries, err)
+	}
+	file, err := os.Open(filepath.Join(dir, entries[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	cfg, err := jpeg.DecodeConfig(file)
+	if err != nil || cfg.Width != wallpaper.WarmWidth || cfg.Height != wallpaper.WarmHeight {
+		t.Fatalf("canonical JPEG %+v, err %v", cfg, err)
+	}
+}
+
+func TestWallpaperSettledCloseLeavesReopenedScanIntact(t *testing.T) {
+	var closing closingWallpaperPickers
+	b, old := new(bar.Bar), new(menu.Menu)
+	settled := closing.onSettled(b, old)
+	closing.add(b, old)
+
+	// The main loop is busy while the old picker slides out. Both a stale
+	// result and all pages from the new open are waiting when it settles.
+	scans := make(chan wallpaperScanResult, 8)
+	scans <- wallpaperScanResult{generation: 1, done: true}
+	dir := t.TempDir()
+	for i := 0; i <= wallpaperScanPageSize; i++ {
+		writeTestWallpaper(t, dir, string(rune('a'+i))+".png")
+	}
+	deliverWallpaperScan(context.Background(), []string{dir}, 3, scans)
+	settled()
+	if len(closing.take(b)) != 0 {
+		t.Fatal("old picker still registered")
+	}
+	close(scans)
+	var pages, files int
+	done := false
+	for result := range scans {
+		if result.generation != 3 {
+			continue
+		}
+		if done || result.err != nil {
+			t.Fatalf("unexpected scan result %+v", result)
+		}
+		if result.done {
+			done = true
+			continue
+		}
+		pages++
+		files += len(result.files)
+	}
+	if !done || pages != 2 || files != wallpaperScanPageSize+1 {
+		t.Fatalf("new scan delivered %d pages, %d files, done=%v", pages, files, done)
+	}
+}
+
+func TestWallpaperPreviewWorkerCancelWhileDelivering(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		out := make(chan wallpaperThumbResult)
+		var decoded []string
+		worker := newWallpaperPreviewWorker(func(_ context.Context, need menu.WallpaperNeed) (*image.NRGBA, error) {
+			decoded = append(decoded, need.Path)
+			return image.NewNRGBA(image.Rect(0, 0, 1, 1)), nil
+		}, out)
+		worker.setGeneration(1)
+		worker.request(1, menu.WallpaperNeed{Path: "old"})
+		// With no receiver, the worker is durably blocked after decode.
+		synctest.Wait()
+		if len(decoded) != 1 || !worker.running {
+			t.Fatal("old result did not block on delivery")
+		}
+		worker.setGeneration(2)
+		worker.request(2, menu.WallpaperNeed{Path: "new"})
+		synctest.Wait()
+		if len(decoded) != 2 || decoded[1] != "new" {
+			t.Fatalf("old delivery blocked next decode: %v", decoded)
+		}
+		if got := <-out; got.generation != 2 || got.need.Path != "new" {
+			t.Fatalf("unexpected delivery %+v", got)
+		}
+		worker.setGeneration(3)
+	})
 }

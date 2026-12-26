@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vyrx-dev/obar/internal/theme"
 )
 
 // warmShim installs a fake `magick` that logs each call and echoes a
@@ -442,5 +444,11 @@ func TestWarmKeepsGapAfterFailedChild(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed < 120*time.Millisecond {
 		t.Fatalf("elapsed = %s, want the gap after the failed child too", elapsed)
+	}
+}
+
+func TestWarmSizeMatchesFocalPreview(t *testing.T) {
+	if WarmWidth != int(theme.WallpaperPreviewWidth) || WarmHeight != int(theme.WallpaperPreviewHeight) {
+		t.Fatalf("warm size %dx%d, focal preview %dx%d", WarmWidth, WarmHeight, theme.WallpaperPreviewWidth, theme.WallpaperPreviewHeight)
 	}
 }

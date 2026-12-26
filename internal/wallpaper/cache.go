@@ -20,8 +20,7 @@ import (
 )
 
 // cacheCapacity bounds the decoded RGBA previews kept in memory. A picker page
-// holds five 204×115 previews; twelve leaves room while the row moves. The
-// disk JPEG cache is unbounded.
+// holds five previews; twelve leaves room while the row moves.
 const cacheCapacity = 12
 
 // Cache renders thumbnails once per source and size. The on-disk copy is a q80
@@ -191,7 +190,7 @@ func (c *Cache) prune(keep map[string]struct{}, maxBytes int64, preserveRecentUn
 // is available. Without a tool only sources under FallbackMaxPixels are decoded
 // in-process; larger ones return ErrSourceTooLarge.
 func (c *Cache) Preview(ctx context.Context, path string, width, height int, tool *PreviewTool) (*image.RGBA, error) {
-	return c.cached(path, width, height, func(abs string) (*image.RGBA, error) {
+	return c.cached(ctx, path, width, height, func(abs string) (*image.RGBA, error) {
 		if tool != nil {
 			return tool.Render(ctx, abs, width, height)
 		}
@@ -259,7 +258,7 @@ func (c *Cache) Warm(ctx context.Context, path string, width, height int, tool *
 }
 
 // cached resolves the key and the memory/disk layers around one generator.
-func (c *Cache) cached(path string, width, height int, generate func(string) (*image.RGBA, error)) (*image.RGBA, error) {
+func (c *Cache) cached(ctx context.Context, path string, width, height int, generate func(string) (*image.RGBA, error)) (*image.RGBA, error) {
 	if width <= 0 || height <= 0 {
 		return nil, errBadSize
 	}
@@ -297,7 +296,7 @@ func (c *Cache) cached(path string, width, height int, generate func(string) (*i
 						if !ok {
 							rgba = toRGBA(decoded)
 						}
-						c.store(key, rgba)
+						c.store(ctx, key, rgba)
 						return rgba, nil
 					}
 				}
@@ -309,16 +308,21 @@ func (c *Cache) cached(path string, width, height int, generate func(string) (*i
 	if err != nil {
 		return nil, err
 	}
-	c.store(key, thumb)
+	c.store(ctx, key, thumb)
 	if enabled {
 		c.write(key, thumb)
 	}
 	return thumb, nil
 }
 
-func (c *Cache) store(key string, thumb *image.RGBA) {
+func (c *Cache) store(ctx context.Context, key string, thumb *image.RGBA) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// A disk read or in-process decode can finish after close cancelled
+	// the generation and cleared memory. Do not repopulate the closed LRU.
+	if ctx.Err() != nil {
+		return
+	}
 	if c.memory == nil {
 		c.memory = make(map[string]*list.Element)
 	}

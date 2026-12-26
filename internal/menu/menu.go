@@ -680,12 +680,10 @@ type pageAnimation struct {
 // once per compositor frame like every other card motion, so a closed picker
 // owns no timer.
 type wallpaperAnimation struct {
-	active     bool
-	start      time.Time
-	from       float64
-	to         float64
-	duration   time.Duration
-	generation uint64
+	active   bool
+	start    time.Time
+	from     float64
+	duration time.Duration
 }
 
 type promptAnimation struct {
@@ -903,6 +901,9 @@ func (m *Menu) ResetScroll() {
 // stale row from staying brightened or active.
 func (m *Menu) ClearHover() {
 	m.mu.Lock()
+	if m.wallpaper != nil {
+		m.wallpaper.inside = false
+	}
 	if m.hover == -1 && !m.actionHover && m.actionHoverID == "" && m.transportHover == -1 && !m.cornerHover &&
 		m.headerHover == 0 && m.calendarHover == -1 && m.segmentHoverRow == 0 && m.segmentHover == 0 {
 		m.mu.Unlock()
@@ -923,6 +924,9 @@ func (m *Menu) ClearHover() {
 // volume refresh cannot keep the slider frozen at the dragged value.
 func (m *Menu) ClearInteraction() {
 	m.mu.Lock()
+	if m.wallpaper != nil {
+		m.wallpaper.inside = false
+	}
 	if m.hover == -1 && !m.actionHover && m.actionHoverID == "" && !m.levelDrag && m.segmentPressRow == 0 && m.segmentHoverRow == 0 {
 		m.mu.Unlock()
 		return
@@ -1820,6 +1824,9 @@ func (m *Menu) createLocked(x, height int32) error {
 	popup.Draw = m.draw
 	popup.BlurRegion = m.blurRegion
 	popup.OnFrame = m.frameStep
+	if m.wallpaper != nil {
+		popup.OnConfigure = m.wallpaperConfigured
+	}
 
 	m.catcher, m.popup = catcher, popup
 	if m.pointer != nil {
@@ -1856,6 +1863,14 @@ func (m *Menu) createLocked(x, height int32) error {
 // inside; right-clicks inside it are ignored, outside clicks of either button
 // use the unified module-anchored close.
 func (m *Menu) catcherPress(x, y int32, button uint32) bool {
+	var info wl.OutputInfo
+	if m.output != nil {
+		info = m.output.Snapshot()
+	}
+	return m.catcherPressOn(x, y, info.Height, button)
+}
+
+func (m *Menu) catcherPressOn(x, y, outputHeight int32, button uint32) bool {
 	m.mu.Lock()
 	if !m.open {
 		m.mu.Unlock()
@@ -1866,8 +1881,10 @@ func (m *Menu) catcherPress(x, y int32, button uint32) bool {
 		m.mu.Unlock()
 		return false
 	}
-	info := m.output.Snapshot()
-	screenHeight := info.Height / m.scale
+	screenHeight := int32(0)
+	if m.scale > 0 {
+		screenHeight = outputHeight / m.scale
+	}
 	if m.prompt != nil {
 		promptHeight := m.promptCardHeight(m.prompt != nil && m.prompt.error != "")
 		cardTop := m.cardTopLocked(screenHeight, promptHeight)
@@ -1889,6 +1906,15 @@ func (m *Menu) catcherPress(x, y int32, button uint32) bool {
 	if button != wl.BtnLeft {
 		m.mu.Unlock()
 		return false
+	}
+	if m.wallpaper != nil {
+		localX, localY, ok := m.wallpaperCatcherLocalLocked(x, y, screenHeight)
+		m.mu.Unlock()
+		if !ok {
+			return false
+		}
+		m.handleClick(localX, localY, wl.BtnLeft, 0)
+		return true
 	}
 	if x < m.popupX || x >= m.popupX+m.cardWidth {
 		m.mu.Unlock()
@@ -2159,7 +2185,6 @@ func (m *Menu) frameStep() {
 		}
 	}
 	wallpaperActive := wallpaperAnim.active
-	wallpaperGeneration := wallpaperAnim.generation
 	wallpaperOffset := int32(0)
 	if wallpaperActive {
 		elapsed := time.Since(wallpaperAnim.start)
@@ -2168,8 +2193,9 @@ func (m *Menu) frameStep() {
 			m.wallpaperAnim = wallpaperAnim
 		} else {
 			t := render.EaseOutCubic(float64(elapsed) / float64(wallpaperAnim.duration))
-			wallpaperOffset = int32(math.Round(wallpaperAnim.from + (wallpaperAnim.to-wallpaperAnim.from)*t))
+			wallpaperOffset = int32(math.Round(wallpaperAnim.from * (1 - t)))
 		}
+		m.wallpaperOffset.Store(wallpaperOffset)
 	}
 	if promptAnim.active || promptFinished {
 		m.promptProgress.Store(int64(promptProgress*1000 + 0.5))
@@ -2189,16 +2215,15 @@ func (m *Menu) frameStep() {
 			m.pageH.Store(int64(pageHeight))
 		}
 	}
-	if wallpaperActive {
-		m.animMu.Lock()
-		current := m.animGeneration == wallpaperGeneration
-		m.animMu.Unlock()
-		if current {
-			m.wallpaperOffset.Store(wallpaperOffset)
-			if popup := m.popupSurface(); popup != nil {
-				popup.Invalidate()
-			}
+	if wallpaperActive || menuActive {
+		m.mu.Lock()
+		if m.wallpaper != nil && m.refreshWallpaperHoverLocked() {
+			m.publishDrawStateLocked()
 		}
+		m.mu.Unlock()
+	}
+	if wallpaperActive {
+		m.Invalidate()
 	}
 	if spinning {
 		// One continuous turn every spinTurnDuration, phased from the scan
@@ -2451,7 +2476,7 @@ func (m *Menu) storeDrawStateLocked() {
 	if m.wallpaper != nil {
 		// The picker carries its own 12/10 px bands, independent of the
 		// caller's bar inset.
-		topPad, bottomPad = m.wallpaperBandsLocked()
+		topPad, bottomPad = theme.WallpaperSearchTop-theme.MenuBorderWidth, theme.MenuBarSideInset
 	} else if m.layout != nil {
 		// The editor mirrors the bar-side band with a wider screen-facing one,
 		// so its label row never sits on the bottom-bar card's top edge.
@@ -2707,7 +2732,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	}
 
 	if state.wallpaper != nil {
-		m.drawWallpaper(canvas, state.wallpaper, card, top, scale, withContent)
+		m.drawWallpaper(canvas, state.wallpaper, card, scale, withContent)
 		drawCardBorder(canvas, card, position, state.borderLeft, state.borderRight, tl, tr, br, bl, border)
 		return
 	}
@@ -5262,10 +5287,10 @@ func (m *Menu) handleClick(x, y int32, button uint32, pressID uint64) {
 		return
 	}
 	if m.wallpaper != nil {
-		apply, path, needs, visible := m.wallpaperPressLocked(x, y, button)
+		apply, path, update := m.wallpaperPressLocked(x, y, button)
 		m.mu.Unlock()
-		if visible != nil && len(needs) > 0 {
-			visible(needs)
+		if update != nil {
+			update()
 		}
 		if apply != nil {
 			apply(path)
@@ -5652,6 +5677,17 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 	m.mu.Lock()
 	if !m.open || m.prompt != nil {
 		m.mu.Unlock()
+		return
+	}
+	if m.wallpaper != nil {
+		m.wallpaper.pointerX, m.wallpaper.pointerY, m.wallpaper.inside = x, y, inside
+		if !m.refreshWallpaperHoverLocked() {
+			m.mu.Unlock()
+			return
+		}
+		m.publishDrawStateLocked()
+		m.mu.Unlock()
+		m.Invalidate()
 		return
 	}
 	if m.layout != nil {
@@ -6214,10 +6250,10 @@ func (m *Menu) handleAxisScroll(x, y int32, event wl.ScrollEvent) {
 			m.mu.Unlock()
 			return
 		}
-		needs, visible := m.wallpaperStepLocked(notches)
+		update := m.wallpaperStepLocked(notches)
 		m.mu.Unlock()
-		if visible != nil && len(needs) > 0 {
-			visible(needs)
+		if update != nil {
+			update()
 		}
 		return
 	}
@@ -6385,15 +6421,14 @@ func (m *Menu) handleKey(event wl.KeyEvent) {
 	if m.wallpaper != nil {
 		var apply func(string)
 		var path string
-		var needs []WallpaperNeed
-		var visible func([]WallpaperNeed)
+		var update func()
 		closeCard := false
 		query := m.wallpaper.query
 		switch event.Key {
 		case wl.KeyEscape:
 			if query != "" {
 				// The first Escape clears the filter; a second one dismisses.
-				needs, visible = m.wallpaperSetQueryLocked("")
+				update = m.wallpaperSetQueryLocked("")
 			} else {
 				closeCard = true
 			}
@@ -6402,27 +6437,27 @@ func (m *Menu) handleKey(event wl.KeyEvent) {
 		case wl.KeyBackspace:
 			if query != "" {
 				runes := []rune(query)
-				needs, visible = m.wallpaperSetQueryLocked(string(runes[:len(runes)-1]))
+				update = m.wallpaperSetQueryLocked(string(runes[:len(runes)-1]))
 			}
 		case wl.KeyLeft:
-			needs, visible = m.wallpaperStepLocked(-1)
+			update = m.wallpaperStepLocked(-1)
 		case wl.KeyRight:
-			needs, visible = m.wallpaperStepLocked(1)
+			update = m.wallpaperStepLocked(1)
 		case wl.KeyPageUp:
-			needs, visible = m.wallpaperStepLocked(-wallpaperPageStep)
+			update = m.wallpaperStepLocked(-wallpaperPageStep)
 		case wl.KeyPageDown:
-			needs, visible = m.wallpaperStepLocked(wallpaperPageStep)
+			update = m.wallpaperStepLocked(wallpaperPageStep)
 		default:
 			if event.Rune >= 0x20 && event.Rune != 0x7f {
 				runes := []rune(query)
 				if len(runes) < wallpaperSearchLimit {
-					needs, visible = m.wallpaperSetQueryLocked(string(append(runes, event.Rune)))
+					update = m.wallpaperSetQueryLocked(string(append(runes, event.Rune)))
 				}
 			}
 		}
 		m.mu.Unlock()
-		if visible != nil && len(needs) > 0 {
-			visible(needs)
+		if update != nil {
+			update()
 		}
 		if closeCard {
 			m.Close()
@@ -6755,6 +6790,20 @@ func scrollCardHeight(header Header, items []Item, limit, topPad, bottomPad int3
 	return height
 }
 
+func (m *Menu) cardHeightLimitLocked() int32 {
+	if m.output == nil {
+		return m.maxHeight
+	}
+	return cardHeightLimit(m.maxHeight, m.output.Snapshot().Height, m.scale, m.placement)
+}
+
+func cardHeightLimit(limit, outputHeight, scale int32, placement theme.BarPlacement) int32 {
+	if outputHeight <= 0 || scale <= 0 {
+		return limit
+	}
+	return min(limit, max(1, outputHeight/scale-placement.Offset()-theme.MenuScreenSideInset))
+}
+
 // clampedCardHeight keeps a long list on screen and caps it at the menu's own
 // maximum; body rows past the cap scroll. A clamped card is sized to its last
 // fully visible row instead of to the arbitrary cap.
@@ -6769,14 +6818,7 @@ func (m *Menu) clampedCardHeightLocked(header Header, items []Item) int32 {
 		return m.wallpaperCardHeightLocked()
 	}
 	height := cardHeight(header, items) + m.contentPadsLocked()
-	limit := m.maxHeight
-	if m.output != nil {
-		if info := m.output.Snapshot(); info.Height > 0 && m.scale > 0 {
-			if available := info.Height/m.scale - m.placement.Offset() - 8; available > 0 && available < limit {
-				limit = available
-			}
-		}
-	}
+	limit := m.cardHeightLimitLocked()
 	if height > limit {
 		top, bottom := m.barInsetPads()
 		return scrollCardHeight(header, items, limit, top, bottom)
@@ -6884,6 +6926,9 @@ func slideDelta(progress float64, position theme.BarPosition, height int32) int3
 // frost can never drift from the card it belongs to.
 func (m *Menu) cardRects(state *drawState, width, height, scale int32, progress float64) (rect, rect, bool) {
 	contentWidth, contentHeight := state.cardWidth*scale, state.cardHeight*scale
+	if state.wallpaper != nil {
+		contentWidth, contentHeight = min(contentWidth, width), min(contentHeight, height)
+	}
 	if contentWidth <= 0 || contentHeight <= 0 {
 		return rect{}, rect{}, false
 	}

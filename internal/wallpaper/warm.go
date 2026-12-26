@@ -6,13 +6,14 @@ import (
 	"log"
 	"sync"
 	"time"
+
+	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// The picker's base preview size. The warm pass scales it like the picker does
-// so every entry key matches the request on every output.
+// One native focal preview on disk, independent of output scale.
 const (
-	WarmWidth  = 204
-	WarmHeight = 115
+	WarmWidth  = int(theme.WallpaperPreviewWidth)
+	WarmHeight = int(theme.WallpaperPreviewHeight)
 	// WarmGap spaces the children out. With one child at a time plus this gap
 	// the pass stays in the background instead of bursting at startup.
 	WarmGap = 120 * time.Millisecond
@@ -91,7 +92,7 @@ func (g *PauseGate) Wait(ctx context.Context) bool {
 
 // WarmOptions describes one startup pass over the resolved wallpaper
 // directories. Sizes are the canonical cache sizes to fill; an empty list
-// falls back to the canonical 204x115 preview. Pause blocks while the picker is
+// falls back to the canonical focal preview. Pause blocks while the picker is
 // open; when nil, Paused is polled as a fallback and a nil Paused never pauses.
 type WarmOptions struct {
 	Dirs   []string

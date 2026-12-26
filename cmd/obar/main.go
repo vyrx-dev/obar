@@ -1361,12 +1361,7 @@ func main() {
 	notifyHistoryMenus := make(map[*bar.Bar]*menu.Menu)
 	layoutMenus := make(map[*bar.Bar]*menu.Menu)
 	wallpaperMenus := make(map[*bar.Bar]*menu.Menu)
-	// closingWallpaperMenus tracks pickers whose close animation is still
-	// running, so an output removal or edge change can destroy them
-	// synchronously instead of waiting for the settled hook. SetCloseSettled
-	// runs off the main loop, so closingWallpaperMu guards every access.
-	var closingWallpaperMu sync.Mutex
-	closingWallpaperMenus := make(map[*bar.Bar]map[*menu.Menu]struct{})
+	var closingWallpapers closingWallpaperPickers
 	var notifyHistoryMenu *menu.Menu
 
 	// The toggle updates every output immediately and persists off the dispatch
@@ -1510,7 +1505,7 @@ func main() {
 	}
 	mediaSeekResults := make(chan mediaSeekResult, 4)
 	wallpaperScans := make(chan wallpaperScanResult, 8)
-	wallpaperThumbs := make(chan wallpaperThumbResult, 32)
+	wallpaperThumbs := make(chan wallpaperThumbResult)
 	wallpaperApplies := make(chan wallpaperApplyResult, 4)
 	wallpaperCommandResults := make(chan wallpaperCommandResult, 4)
 	wallpaperWarmStarts := make(chan struct{}, 1)
@@ -2420,12 +2415,7 @@ func main() {
 		}
 		if m != nil {
 			if bar != nil {
-				closingWallpaperMu.Lock()
-				if closingWallpaperMenus[bar] == nil {
-					closingWallpaperMenus[bar] = make(map[*menu.Menu]struct{})
-				}
-				closingWallpaperMenus[bar][m] = struct{}{}
-				closingWallpaperMu.Unlock()
+				closingWallpapers.add(bar, m)
 			}
 			// The picker is not reused. Close runs the slide-out and its
 			// settled hook destroys the surfaces afterwards, so the card is
@@ -2454,36 +2444,7 @@ func main() {
 					}
 				})
 			m.SetMaxHeight(theme.MenuMaxCardHeight)
-			m.SetCloseSettled(func() {
-				// The picker is not reused: destroying the surfaces once the
-				// close animation has hidden the card keeps a closed picker at
-				// zero buffers and zero preview memory. Drop it from the
-				// closing set first so a later destroyBarMenus cannot destroy
-				// it a second time.
-				closingWallpaperMu.Lock()
-				if closers := closingWallpaperMenus[b]; closers != nil {
-					delete(closers, m)
-					if len(closers) == 0 {
-						delete(closingWallpaperMenus, b)
-					}
-				}
-				closingWallpaperMu.Unlock()
-				m.Destroy()
-				// Drop results already queued for the closed generation. A
-				// picker open again owns live results, so leave them alone.
-				if !wallpaperPickerOpen.Paused() {
-				drain:
-					for {
-						select {
-						case <-wallpaperThumbs:
-						case <-wallpaperScans:
-						default:
-							break drain
-						}
-					}
-				}
-				debug.FreeOSMemory()
-			})
+			m.SetCloseSettled(closingWallpapers.onSettled(b, m))
 			wallpaperMenus[b] = m
 		}
 		onApply := func(path string) {
@@ -2506,10 +2467,8 @@ func main() {
 			previous := wallpaper.LoadState(wallpaperStatePath).Path
 			go applyWallpaper(wallpaperManager, wallpaperStatePath, generation, outputs, path, previous, wallpaperApplies)
 		}
-		onVisible := func(needs []menu.WallpaperNeed) {
-			for _, need := range needs {
-				wallpaperWorker.request(generation, need)
-			}
+		onVisible := func(need menu.WallpaperNeed) {
+			wallpaperWorker.request(generation, need)
 		}
 		ensureWallpaperRoots()
 		if len(wallpaperRoots) == 0 {
@@ -2536,14 +2495,7 @@ func main() {
 		wallpaperPickerOpen.SetPaused(true)
 		ctx, cancel := context.WithCancel(context.Background())
 		wallpaperScanCancel = cancel
-		go scanWallpapers(ctx, wallpaperRoots, generation, func(result wallpaperScanResult) bool {
-			select {
-			case wallpaperScans <- result:
-				return true
-			case <-ctx.Done():
-				return false
-			}
-		})
+		go deliverWallpaperScan(ctx, wallpaperRoots, generation, wallpaperScans)
 	}
 	// stopBluetoothAgent unregisters the card-scoped agent and stops the two
 	// forwarding goroutines. A nil agent or channel is a no-op.
@@ -4465,11 +4417,7 @@ func main() {
 		}
 		// A picker mid close-animation is not in wallpaperMenus, but it still
 		// owns surfaces; destroy it now that its bar is going away.
-		closingWallpaperMu.Lock()
-		closingSet := closingWallpaperMenus[b]
-		delete(closingWallpaperMenus, b)
-		closingWallpaperMu.Unlock()
-		for closing := range closingSet {
+		for closing := range closingWallpapers.take(b) {
 			destroy(closing)
 		}
 		reconcileDemand()
@@ -4923,11 +4871,6 @@ func main() {
 			faces.Small = small
 		} else {
 			log.Printf("obar: media album font: %v (using 12 px)", err)
-		}
-		if smallBold, err := load(theme.ModuleFontPattern, 11); err == nil {
-			faces.SmallBold = smallBold
-		} else {
-			log.Printf("obar: wallpaper filename font: %v (using 12 px)", err)
 		}
 		if tiny, err := load(theme.WorkspaceFontPattern, 10); err == nil {
 			faces.Tiny = tiny
@@ -6006,9 +5949,9 @@ func main() {
 				wallpaperThumbFailureOnce.Do(func() {
 					log.Printf("obar: wallpaper preview: %v", result.err)
 				})
-				continue
+				result.image = nil
 			}
-			wallpaperMenu.SetWallpaperThumbnail(result.need.Path, result.need.Width, result.need.Height, result.image)
+			wallpaperMenu.SetWallpaperThumbnail(result.need, result.image, result.side)
 		case result := <-wallpaperApplies:
 			wallpaperApplyGate.finish()
 			if result.err != nil {
