@@ -2230,10 +2230,11 @@ func (m *Menu) frameStep() {
 		m.mu.Lock()
 		if m.wallpaper != nil {
 			hoverChanged := m.refreshWallpaperHoverLocked()
-			if wallpaperAdvanced || hoverChanged || wallpaperFinished {
+			shortChanged := m.wallpaperSyncShortListLocked()
+			if wallpaperAdvanced || hoverChanged || wallpaperFinished || shortChanged {
 				m.publishDrawStateLocked()
 			}
-			if wallpaperAdvanced {
+			if wallpaperAdvanced || shortChanged {
 				wallpaperRequest = m.wallpaperRequestLocked()
 			}
 		}
@@ -6449,7 +6450,7 @@ func (m *Menu) handleKey(event wl.KeyEvent) {
 		closeCard := false
 		state := m.wallpaper
 		query := state.query
-		if m.wallpaperLayoutLocked(0).tooSmall {
+		if m.wallpaperLayoutLocked().tooSmall {
 			m.mu.Unlock()
 			m.Close()
 			return

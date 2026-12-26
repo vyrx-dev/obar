@@ -22,20 +22,17 @@ import (
 // peeks. Paging and recentring stay inside the card and only the focal card
 // applies a wallpaper.
 const (
-	wallpaperSlotRange       = carousel.MaxSlot
-	wallpaperDrawSlots       = carousel.SnapshotSlots
-	wallpaperPageStep        = 3
-	wallpaperSearchLimit     = 64
-	wallpaperSearchGlyph     = '\uf002'
-	wallpaperClearGlyph      = '\uf00d'
-	wallpaperCheckGlyph      = '\uf00c'
-	wallpaperSearchGlyphText = "\uf002"
-	wallpaperClearGlyphText  = "\uf00d"
-	wallpaperCheckGlyphText  = "\uf00c"
-	wallpaperMaxK            = 17
-	wallpaperMinK            = 6
-	wallpaperFullHeight      = 82
-	wallpaperTooSmallText    = "window too small"
+	wallpaperSlotRange    = carousel.MaxSlot
+	wallpaperDrawSlots    = carousel.SnapshotSlots
+	wallpaperPageStep     = 3
+	wallpaperSearchLimit  = 64
+	wallpaperSearchGlyph  = "\uf002"
+	wallpaperClearGlyph   = "\uf00d"
+	wallpaperCheckGlyph   = "\uf00c"
+	wallpaperMaxK         = 17
+	wallpaperMinK         = 6
+	wallpaperFullHeight   = 82
+	wallpaperTooSmallText = "window too small"
 )
 
 var wallpaperSearchPlaceholder = "Search wallpapers…"
@@ -109,10 +106,10 @@ type wallpaperState struct {
 	onVisible          func(WallpaperNeed)
 	captions           wallpaperCaptionCache
 	searchCache        wallpaperSearchCache
-	shortPrefValid     bool
-	shortPrefCount     int
-	shortPrefBase      int
-	shortPref          [carousel.SnapshotSlots]int
+	shortPrevValid     bool
+	shortPrevCount     int
+	shortPrevPos       [carousel.SnapshotSlots]float64
+	lastResolved       [wallpaperDrawSlots]int
 }
 
 type wallpaperCaption struct {
@@ -150,9 +147,7 @@ type wallpaperSearchCache struct {
 type wallpaperSlotDraw struct {
 	present    bool
 	slot       int
-	index      int
 	path       string
-	name       string
 	large      *image.NRGBA
 	small      *image.NRGBA
 	focalText  string
@@ -189,17 +184,8 @@ type wallpaperDraw struct {
 	checkFace render.FaceSet
 }
 
-type wallpaperSlotLayout struct {
-	preview      carousel.Rect
-	caption      carousel.Rect
-	hit          rect
-	visible      bool
-	fullyVisible bool
-}
-
-// wallpaperLayout is card-local, in physical pixels at the layout scale.
-// It carries both the settled slot rectangles used by hit testing/cache and
-// the floating metrics used by the fractional draw path.
+// wallpaperLayout is card-local, in physical pixels at the layout scale. It
+// carries the floating metrics used by the fractional draw and hit-test paths.
 type wallpaperLayout struct {
 	width, height       int32
 	scale               int32
@@ -212,7 +198,6 @@ type wallpaperLayout struct {
 	centerX, centerY    float64
 	focalW, focalH      int32
 	sideW, sideH        int32
-	slots               [wallpaperDrawSlots]wallpaperSlotLayout
 }
 
 func newWallpaperState(cards []WallpaperCard, emptyText string, scanning bool, random func(int) int, onApply func(string), onVisible func(WallpaperNeed)) *wallpaperState {
@@ -262,17 +247,8 @@ func (s *wallpaperState) rebuildMatches() {
 	}
 	s.matches = matches
 	s.version++
-	s.shortPrefValid = false
-	if len(matches) == 0 {
-		s.index = 0
-		return
-	}
-	if s.index >= len(matches) {
-		s.index = len(matches) - 1
-	}
-	if s.index < 0 {
-		s.index = 0
-	}
+	s.shortPrevValid = false
+	s.index = max(0, min(s.index, len(matches)-1))
 }
 
 // OpenWallpaperPicker opens the carousel on the shared card. The picker is not
@@ -338,7 +314,7 @@ func wallpaperCardWidthFor(screenWidth int32) int32 {
 	if screenWidth <= 0 {
 		return theme.WallpaperMenuWidth
 	}
-	return wallpaperLayoutFor(screenWidth-2*theme.WallpaperScreenMargin, theme.MenuMaxCardHeight, 1, 0).width
+	return wallpaperLayoutFor(screenWidth-2*theme.WallpaperScreenMargin, theme.MenuMaxCardHeight, 1).width
 }
 
 // AddWallpaperCards appends one scan page without resetting the centred card.
@@ -447,10 +423,6 @@ func wallpaperNeedKey(card WallpaperCard) wallpaperKey {
 	return wallpaperKey{path: card.Path, size: card.Size, modTime: card.ModTime}
 }
 
-func wallpaperNeedKeyFromNeed(need WallpaperNeed) wallpaperKey {
-	return wallpaperKey{path: need.Path, size: need.Size, modTime: need.ModTime}
-}
-
 // SideThumbnail runs on the decode worker. It checks the current geometry,
 // source metadata and demand window before spending time scaling, then
 // releases the menu lock for the entire resize.
@@ -470,13 +442,38 @@ func (need WallpaperNeed) SideThumbnail(thumb *image.NRGBA) *image.NRGBA {
 	return side
 }
 
+// wallpaperDemandLocked resolves the live preview window into ordered match
+// indices so need validation and preview requests share one demand model.
+func (m *Menu) wallpaperDemandLocked() (layout wallpaperLayout, indices [carousel.DemandCapacity]int, count int, ok bool) {
+	layout = m.wallpaperLayoutLocked()
+	if layout.tooSmall || m.wallpaper == nil {
+		return layout, indices, 0, false
+	}
+	motion := m.wallpaperMotionCopyLocked()
+	slots, slotCount := carousel.PreviewSlots(motion, m.wallpaperNow())
+	resolved := m.wallpaperResolveSlotsLocked(m.wallpaperBaseIndexLocked(), m.wallpaperOffsetFloat())
+	matches := m.wallpaper.matches
+	for i := 0; i < slotCount; i++ {
+		slot := slots[i]
+		if slot < -wallpaperSlotRange || slot > wallpaperSlotRange {
+			continue
+		}
+		index := resolved[slot+wallpaperSlotRange]
+		if index < 0 || index >= len(matches) {
+			continue
+		}
+		indices[count] = index
+		count++
+	}
+	return layout, indices, count, true
+}
+
 func (m *Menu) wallpaperNeedCurrentLocked(need WallpaperNeed) bool {
-	state := m.wallpaper
-	if m.destroyed || !m.open || state == nil {
+	if m.destroyed || !m.open || m.wallpaper == nil {
 		return false
 	}
-	layout := m.wallpaperLayoutLocked(0)
-	if layout.tooSmall {
+	layout, indices, count, ok := m.wallpaperDemandLocked()
+	if !ok {
 		return false
 	}
 	fw, fh := layout.focalTarget()
@@ -484,20 +481,8 @@ func (m *Menu) wallpaperNeedCurrentLocked(need WallpaperNeed) bool {
 	if need.Width != fw || need.Height != fh || need.SideWidth != sw || need.SideHeight != sh {
 		return false
 	}
-	motion := m.wallpaperMotionCopyLocked()
-	slots, count := carousel.PreviewSlots(motion, m.wallpaperNow())
-	base := m.wallpaperBaseIndexLocked()
-	resolved := m.wallpaperResolveSlotsLocked(base, m.wallpaperOffsetFloat())
 	for i := 0; i < count; i++ {
-		slot := slots[i]
-		if slot < -wallpaperSlotRange || slot > wallpaperSlotRange {
-			continue
-		}
-		index := resolved[slot+wallpaperSlotRange]
-		if index < 0 || index >= len(state.matches) {
-			continue
-		}
-		card := state.matches[index]
+		card := m.wallpaper.matches[indices[i]]
 		if card.Path == need.Path && card.Size == need.Size && card.ModTime == need.ModTime {
 			return true
 		}
@@ -519,7 +504,7 @@ func (m *Menu) SetWallpaperThumbnail(need WallpaperNeed, thumb, side *image.NRGB
 	current := m.wallpaperNeedCurrentLocked(need)
 	if thumb == nil {
 		if current {
-			state.failed[wallpaperNeedKeyFromNeed(need)] = true
+			state.failed[wallpaperKey{path: need.Path, size: need.Size, modTime: need.ModTime}] = true
 		}
 	} else if (need.SideWidth == 0 || side != nil) && current {
 		state.thumbs = slices.Insert(state.thumbs, 0, wallpaperThumb{
@@ -562,139 +547,71 @@ func (m *Menu) SetWallpaperError(text string) {
 	m.Invalidate()
 }
 
-// wallpaperWrap maps any index into the card list, including a negative one.
-func wallpaperWrap(index, count int) int {
-	return carousel.WrapIndex(index, 0, count)
-}
-
 // wallpaperLayoutFor resolves the responsive picker geometry for an available
 // card width/height (logical px before scale) at an output scale. Limit H is
 // the card's available height; the returned height is 82 + 9*k so the bottom
-// inset lands exactly at the card edge. Offset is accepted for compatibility
-// with callers that describe a live frame; geometry is derived from the motion
-// model in draw and hit tests instead.
-func wallpaperLayoutFor(availableW, availableH, scale int32, _ float64) wallpaperLayout {
+// inset lands exactly at the card edge.
+func wallpaperLayoutFor(availableW, availableH, scale int32) wallpaperLayout {
 	if scale < 1 {
 		scale = 1
 	}
 	widthLogical := min(theme.WallpaperMenuWidth, max(1, availableW))
 	limitH := min(theme.WallpaperMenuHeight, max(1, availableH))
-	clipWLogical := widthLogical - 2*theme.WallpaperCarouselInset
-	if clipWLogical < 0 {
-		clipWLogical = 0
-	}
-	maxWidthK := (clipWLogical - 6) / 16
-	if maxWidthK < 0 {
-		maxWidthK = 0
-	}
-	maxHeightK := (limitH - wallpaperFullHeight) / 9
-	if maxHeightK < 0 {
-		maxHeightK = 0
-	}
+	clipWLogical := max(0, widthLogical-2*theme.WallpaperCarouselInset)
+	maxWidthK := max(0, (clipWLogical-6)/16)
+	maxHeightK := max(0, (limitH-wallpaperFullHeight)/9)
 	k := min(wallpaperMaxK, maxWidthK, maxHeightK)
+	fieldW := min(theme.WallpaperSearchWidth, max(0, widthLogical-32))
+	fieldX := (widthLogical - fieldW) / 2
+	search := rect{fieldX * scale, theme.WallpaperSearchTop * scale, fieldW * scale, theme.WallpaperSearchHeight * scale}
+	clear := rect{
+		search.x + search.w - theme.WallpaperSearchClearSize*scale,
+		search.y + theme.WallpaperSearchClearInset*scale,
+		theme.WallpaperSearchClearSize * scale,
+		theme.WallpaperSearchClearSize * scale,
+	}
 	if k < wallpaperMinK {
-		heightLogical := wallpaperFullHeight + 9*k
-		if heightLogical > limitH {
-			heightLogical = limitH
-		}
-		if heightLogical < 1 {
-			heightLogical = 1
-		}
-		layout := wallpaperLayout{
+		heightLogical := min(limitH, max(1, wallpaperFullHeight+9*k))
+		return wallpaperLayout{
 			width:     widthLogical * scale,
 			height:    heightLogical * scale,
 			scale:     scale,
+			search:    search,
+			clear:     clear,
+			clip:      rect{theme.WallpaperCarouselInset * scale, 0, clipWLogical * scale, heightLogical * scale},
 			tooSmall:  true,
 			focalOnly: true,
 			k:         int(k),
-			clip:      rect{theme.WallpaperCarouselInset * scale, 0, clipWLogical * scale, heightLogical * scale},
 		}
-		fieldW := min(theme.WallpaperSearchWidth, max(0, widthLogical-32))
-		fieldX := (widthLogical - fieldW) / 2
-		layout.search = rect{fieldX * scale, theme.WallpaperSearchTop * scale, fieldW * scale, theme.WallpaperSearchHeight * scale}
-		layout.clear = rect{layout.search.x + layout.search.w - theme.WallpaperSearchClearSize*scale, layout.search.y + theme.WallpaperSearchClearInset*scale, theme.WallpaperSearchClearSize * scale, theme.WallpaperSearchClearSize * scale}
-		return layout
 	}
-	focalWLogical := 16 * k
-	focalHLogical := 9 * k
+	focalWLogical, focalHLogical := 16*k, 9*k
 	heightLogical := wallpaperFullHeight + focalHLogical
-	focalOnly := k < wallpaperMaxK
 	s := float64(scale)
-	focalR := float64(theme.WallpaperFocalRadiusValue()) * float64(k) / float64(wallpaperMaxK)
-	sideR := float64(theme.WallpaperSideRadiusValue()) * float64(k) / float64(wallpaperMaxK)
+	width, height := widthLogical*scale, heightLogical*scale
 	metrics := carousel.Metrics{
 		FocalW: float64(focalWLogical) * s,
 		FocalH: float64(focalHLogical) * s,
 		SideW:  float64(theme.WallpaperSidePreviewWidth) * s,
 		SideH:  float64(theme.WallpaperSidePreviewHeight) * s,
-		FocalR: focalR * s,
-		SideR:  sideR * s,
+		FocalR: float64(theme.WallpaperFocalRadiusValue()) * float64(k) / float64(wallpaperMaxK) * s,
+		SideR:  float64(theme.WallpaperSideRadiusValue()) * float64(k) / float64(wallpaperMaxK) * s,
 		Gap:    float64(theme.WallpaperPreviewGap) * s,
 	}
-	width := widthLogical * scale
-	height := heightLogical * scale
-	centerX := float64(width) / 2
-	centerY := (float64(theme.WallpaperFocalTop) + float64(focalHLogical)/2) * s
-	fieldW := min(theme.WallpaperSearchWidth, max(0, widthLogical-32))
-	fieldX := (widthLogical - fieldW) / 2
-	field := rect{fieldX * scale, theme.WallpaperSearchTop * scale, fieldW * scale, theme.WallpaperSearchHeight * scale}
-	clear := rect{
-		field.x + field.w - theme.WallpaperSearchClearSize*scale,
-		field.y + theme.WallpaperSearchClearInset*scale,
-		theme.WallpaperSearchClearSize * scale,
-		theme.WallpaperSearchClearSize * scale,
-	}
-	showIcon := fieldW >= 2*theme.WallpaperSearchPadX+theme.WallpaperSearchIconSize+theme.WallpaperSearchTextGap+theme.WallpaperSearchClearSize+48
-	layout := wallpaperLayout{
+	return wallpaperLayout{
 		width: width, height: height, scale: scale,
-		search: field, clear: clear,
+		search: search, clear: clear,
 		clip:      rect{theme.WallpaperCarouselInset * scale, 0, clipWLogical * scale, height},
-		showIcon:  showIcon,
-		focalOnly: focalOnly,
+		showIcon:  fieldW >= 2*theme.WallpaperSearchPadX+theme.WallpaperSearchIconSize+theme.WallpaperSearchTextGap+theme.WallpaperSearchClearSize+48,
+		focalOnly: k < wallpaperMaxK,
 		k:         int(k),
 		metrics:   metrics,
-		centerX:   centerX,
-		centerY:   centerY,
+		centerX:   float64(width) / 2,
+		centerY:   (float64(theme.WallpaperFocalTop) + float64(focalHLogical)/2) * s,
 		focalW:    int32(focalWLogical) * scale,
 		focalH:    int32(focalHLogical) * scale,
 		sideW:     theme.WallpaperSidePreviewWidth * scale,
 		sideH:     theme.WallpaperSidePreviewHeight * scale,
 	}
-	clipLeft := float64(layout.clip.x)
-	clipRight := float64(layout.clip.x + layout.clip.w)
-	minVisible := float64(theme.WallpaperSideMinVisible * scale)
-	for slot := -wallpaperSlotRange; slot <= wallpaperSlotRange; slot++ {
-		card := carousel.CardAt(metrics, centerX, centerY, float64(slot))
-		p := card.Rect
-		left := math.Max(p.X, clipLeft)
-		right := math.Min(p.X+p.W, clipRight)
-		visibleW := right - left
-		visible := visibleW > 0 && (slot == 0 || visibleW >= minVisible)
-		if focalOnly && slot != 0 {
-			visible = false
-		}
-		full := visible && p.X >= clipLeft-1e-9 && p.X+p.W <= clipRight+1e-9 && p.Y >= 0 && p.Y+p.H <= float64(height)
-		capH := theme.WallpaperSideCaptionHeight
-		if slot == 0 {
-			capH = theme.WallpaperFocalCaptionHeight
-		}
-		capY := p.Y + p.H + float64(theme.WallpaperCaptionGap)*s
-		caption := carousel.Rect{X: p.X, Y: capY, W: p.W, H: float64(capH) * s}
-		hit := rect{}
-		if visible {
-			hitTop, hitBottom := p.Y, p.Y+p.H
-			if full {
-				hitBottom = caption.Y + caption.H
-			}
-			pixel := carousel.RoundPhysical(0, 0, carousel.Rect{X: left, Y: hitTop, W: right - left, H: hitBottom - hitTop}, 1)
-			hit = rect{pixel.X, pixel.Y, pixel.W, pixel.H}
-		}
-		layout.slots[slot+wallpaperSlotRange] = wallpaperSlotLayout{
-			preview: p, caption: caption, hit: hit,
-			visible: visible, fullyVisible: full,
-		}
-	}
-	return layout
 }
 
 func (l wallpaperLayout) focalTarget() (int32, int32) {
@@ -711,12 +628,27 @@ func (l wallpaperLayout) sideTarget() (int32, int32) {
 	return l.sideW, l.sideH
 }
 
-func (m *Menu) wallpaperCardHeightLocked() int32 {
-	return wallpaperLayoutFor(m.cardWidth, m.cardHeightLimitLocked(), 1, 0).height
+func (l wallpaperLayout) visibleSlot(slot int, offset float64) (card carousel.Slot, left, right float64, full, ok bool) {
+	card = carousel.CardAt(l.metrics, l.centerX, l.centerY, float64(slot)+offset)
+	clipLeft := float64(l.clip.x)
+	clipRight := float64(l.clip.x + l.clip.w)
+	left = math.Max(card.Rect.X, clipLeft)
+	right = math.Min(card.Rect.X+card.Rect.W, clipRight)
+	ok = right > left && (slot == 0 || right-left >= float64(theme.WallpaperSideMinVisible*l.scale))
+	full = ok && card.Rect.X >= clipLeft-1e-9 && card.Rect.X+card.Rect.W <= clipRight+1e-9
+	return
 }
 
-func (m *Menu) wallpaperLayoutLocked(_ float64) wallpaperLayout {
-	return wallpaperLayoutFor(min(m.cardWidth, m.surfaceW), min(m.height, m.surfaceH), m.scale, 0)
+func pointInRect(r rect, x, y int32) bool {
+	return x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h
+}
+
+func (m *Menu) wallpaperCardHeightLocked() int32 {
+	return wallpaperLayoutFor(m.cardWidth, m.cardHeightLimitLocked(), 1).height
+}
+
+func (m *Menu) wallpaperLayoutLocked() wallpaperLayout {
+	return wallpaperLayoutFor(min(m.cardWidth, m.surfaceW), min(m.height, m.surfaceH), m.scale)
 }
 
 // A compositor may grant less space than requested. The first paint already
@@ -727,17 +659,14 @@ func (m *Menu) wallpaperConfigured(width, height int32) {
 		m.mu.Unlock()
 		return
 	}
-	before := m.wallpaperLayoutLocked(0)
+	before := m.wallpaperLayoutLocked()
 	m.surfaceW, m.surfaceH = width, height
-	after := m.wallpaperLayoutLocked(0)
-	beforeFW, beforeFH := before.focalTarget()
-	afterFW, afterFH := after.focalTarget()
-	beforeSW, beforeSH := before.sideTarget()
-	afterSW, afterSH := after.sideTarget()
+	after := m.wallpaperLayoutLocked()
 	if after.focalOnly {
 		m.stopWallpaperAnimationLocked()
 	}
-	if beforeFW != afterFW || beforeFH != afterFH || beforeSW != afterSW || beforeSH != afterSH ||
+	if before.focalW != after.focalW || before.focalH != after.focalH ||
+		before.sideW != after.sideW || before.sideH != after.sideH ||
 		before.tooSmall != after.tooSmall || before.focalOnly != after.focalOnly {
 		m.wallpaper.thumbs = nil
 		m.wallpaper.inFlight = WallpaperNeed{}
@@ -749,32 +678,38 @@ func (m *Menu) wallpaperConfigured(width, height int32) {
 	update()
 }
 
-// wallpaperCatcherLocalLocked translates a screen-space catcher click into
-// popup-local logical coordinates using the same physical-pixel plate geometry
-// as cardRects so outside clicks after compositor resizing dismiss the picker
-// instead of mapping into the focal preview.
-func (m *Menu) wallpaperCatcherLocalLocked(x, y, screenHeight int32) (int32, int32, bool) {
+// wallpaperCardPlateLocked resolves the configured surface size and the shared
+// card/plate rectangles in physical pixels for both pointer entry points.
+func (m *Menu) wallpaperCardPlateLocked() (card, plate rect, surfaceW, surfaceH, scale int32, ok bool) {
 	frame := m.drawState.Load()
-	surfaceW, surfaceH := m.surfaceW, m.surfaceH
+	surfaceW, surfaceH = m.surfaceW, m.surfaceH
 	if surfaceW <= 0 {
 		surfaceW = m.cardWidth
 	}
 	if surfaceH <= 0 {
 		surfaceH = m.height
 	}
-	scale := max(m.scale, 1)
+	scale = max(m.scale, 1)
 	if frame == nil || surfaceW <= 0 || surfaceH <= 0 {
+		return rect{}, rect{}, 0, 0, 0, false
+	}
+	card, plate, ok = m.cardRects(frame, surfaceW*scale, surfaceH*scale, scale, m.progressValue())
+	return card, plate, surfaceW, surfaceH, scale, ok
+}
+
+// wallpaperCatcherLocalLocked translates a screen-space catcher click into
+// popup-local logical coordinates using the same physical-pixel plate geometry
+// as cardRects so outside clicks after compositor resizing dismiss the picker
+// instead of mapping into the focal preview.
+func (m *Menu) wallpaperCatcherLocalLocked(x, y, screenHeight int32) (int32, int32, bool) {
+	_, plate, surfaceW, surfaceH, scale, ok := m.wallpaperCardPlateLocked()
+	if !ok {
 		return 0, 0, false
 	}
-	surfaceTop := m.cardTopLocked(screenHeight, surfaceH)
 	localX := x - m.popupX
-	localY := y - surfaceTop
-	if localX < 0 || localX >= surfaceW || localY < 0 || localY >= surfaceH {
-		return 0, 0, false
-	}
-	_, plate, ok := m.cardRects(frame, surfaceW*scale, surfaceH*scale, scale, m.progressValue())
-	px, py := localX*scale, localY*scale
-	if !ok || px < plate.x || px >= plate.x+plate.w || py < plate.y || py >= plate.y+plate.h {
+	localY := y - m.cardTopLocked(screenHeight, surfaceH)
+	if localX < 0 || localX >= surfaceW || localY < 0 || localY >= surfaceH ||
+		!pointInRect(plate, localX*scale, localY*scale) {
 		return 0, 0, false
 	}
 	return localX, localY, true
@@ -823,58 +758,53 @@ func (m *Menu) wallpaperBaseIndexLocked() int {
 }
 
 // wallpaperResolveSlotsLocked resolves every draw slot around base at the live
-// offset, preserving short-list orientation from the previous snapshot when a
-// nearest-occurrence tie would otherwise flip a card across the centre.
+// offset. Short lists remember each item's previous visual position across a
+// settled frame so a rest tie never flips a card across the centre.
 func (m *Menu) wallpaperResolveSlotsLocked(base int, offset float64) [wallpaperDrawSlots]int {
 	state := m.wallpaper
 	if state == nil {
-		var empty [wallpaperDrawSlots]int
-		for i := range empty {
-			empty[i] = -1
-		}
-		return empty
+		return carousel.ResolvedSlots(0, 0, offset, nil)
 	}
 	count := len(state.matches)
-	var shifted [carousel.SnapshotSlots]int
-	var preferred []int
-	if state.shortPrefValid && state.shortPrefCount == count && count > 0 && count < carousel.SnapshotSlots {
-		delta := base - state.shortPrefBase
-		if delta != 0 && math.Abs(offset) < 1e-9 {
-			// A settled jump or direct recentre has no motion offset to
-			// compensate the base change, so keep canonical orientations.
-			preferred = nil
-		} else {
-			for i := 0; i < count; i++ {
-				shifted[i] = state.shortPref[i] - delta
-			}
-			preferred = shifted[:count]
-		}
+	var preferred []float64
+	if state.shortPrevValid && state.shortPrevCount == count &&
+		count > 0 && count < carousel.SnapshotSlots && math.Abs(offset) <= 1e-9 {
+		preferred = state.shortPrevPos[:count]
 	}
 	return carousel.ResolvedSlots(base, count, offset, preferred)
 }
 
-func (m *Menu) wallpaperRememberSlotsLocked(base int, resolved [wallpaperDrawSlots]int) {
+func (m *Menu) wallpaperRecordShortPositionsLocked(resolved [wallpaperDrawSlots]int, offset float64) {
 	state := m.wallpaper
-	if state == nil {
-		return
-	}
 	count := len(state.matches)
+	state.shortPrevPos = [carousel.SnapshotSlots]float64{}
 	if count <= 0 || count >= carousel.SnapshotSlots {
-		state.shortPrefValid = false
-		state.shortPrefCount = 0
+		state.shortPrevValid = false
+		state.shortPrevCount = 0
 		return
 	}
-	var pref [carousel.SnapshotSlots]int
 	for slot := -wallpaperSlotRange; slot <= wallpaperSlotRange; slot++ {
-		item := resolved[slot+wallpaperSlotRange]
-		if item >= 0 && item < count {
-			pref[item] = slot
+		if item := resolved[slot+wallpaperSlotRange]; item >= 0 && item < count {
+			state.shortPrevPos[item] = float64(slot) + offset
 		}
 	}
-	state.shortPref = pref
-	state.shortPrefCount = count
-	state.shortPrefBase = base
-	state.shortPrefValid = true
+	state.shortPrevCount = count
+	state.shortPrevValid = true
+}
+
+// wallpaperSyncShortListLocked re-resolves a short list on every live frame and
+// refreshes its previous visual positions right up to settlement. It reports
+// whether the published slot assignment changed and must repaint.
+func (m *Menu) wallpaperSyncShortListLocked() bool {
+	state := m.wallpaper
+	if state == nil || len(state.matches) == 0 || len(state.matches) >= carousel.SnapshotSlots {
+		return false
+	}
+	offset := m.wallpaperOffsetFloat()
+	base := m.wallpaperBaseIndexLocked()
+	resolved := m.wallpaperResolveSlotsLocked(base, offset)
+	m.wallpaperRecordShortPositionsLocked(resolved, offset)
+	return resolved != state.lastResolved
 }
 
 func (s *wallpaperState) thumbnailFor(card WallpaperCard, layout wallpaperLayout) wallpaperThumb {
@@ -898,26 +828,14 @@ func (m *Menu) wallpaperRequestLocked() func() {
 	if state == nil || state.onVisible == nil || state.inFlight.Path != "" {
 		return nil
 	}
-	layout := m.wallpaperLayoutLocked(0)
-	if layout.tooSmall {
+	layout, indices, count, ok := m.wallpaperDemandLocked()
+	if !ok {
 		return nil
 	}
-	motion := m.wallpaperMotionCopyLocked()
-	slots, count := carousel.PreviewSlots(motion, m.wallpaperNow())
-	base := m.wallpaperBaseIndexLocked()
-	resolved := m.wallpaperResolveSlotsLocked(base, m.wallpaperOffsetFloat())
 	focalW, focalH := layout.focalTarget()
 	sideW, sideH := layout.sideTarget()
 	for i := 0; i < count; i++ {
-		slot := slots[i]
-		if slot < -wallpaperSlotRange || slot > wallpaperSlotRange {
-			continue
-		}
-		index := resolved[slot+wallpaperSlotRange]
-		if index < 0 || index >= len(state.matches) {
-			continue
-		}
-		card := state.matches[index]
+		card := state.matches[indices[i]]
 		key := wallpaperNeedKey(card)
 		if state.failed[key] {
 			continue
@@ -941,6 +859,29 @@ func (m *Menu) wallpaperRequestLocked() func() {
 	return nil
 }
 
+// wallpaperDrawFaces prebuilds the five picker face sets with the shared
+// fallback chain so paint and caption fitting never allocate a temporary set.
+func firstFace(a, b *render.Face) *render.Face {
+	if a != nil {
+		return a
+	}
+	return b
+}
+
+func wallpaperDrawFaces(faces *render.FaceSet) (focal, side, text, icon, check render.FaceSet) {
+	if faces == nil {
+		return
+	}
+	fallback := faces.Fallback
+	iconPrimary := firstFace(firstFace(faces.Action, faces.Icon), firstFace(faces.Fallback, faces.Primary))
+	focal = render.FaceSet{Primary: firstFace(faces.Bold, faces.Primary), Fallback: fallback}
+	side = render.FaceSet{Primary: firstFace(faces.Small, faces.Primary), Fallback: fallback}
+	text = render.FaceSet{Primary: faces.Primary, Fallback: fallback}
+	icon = render.FaceSet{Primary: iconPrimary, Fallback: fallback}
+	check = render.FaceSet{Primary: firstFace(faces.EventIcon, iconPrimary), Fallback: fallback}
+	return
+}
+
 // wallpaperDrawLocked snapshots existing images only, never requesting or
 // scaling. The snapshot has nine fixed slots and pre-fitted captions, search
 // and fallback text, so every paint frame performs zero fitting allocations.
@@ -949,14 +890,11 @@ func (m *Menu) wallpaperDrawLocked() *wallpaperDraw {
 	if state == nil {
 		return nil
 	}
-	layout := m.wallpaperLayoutLocked(0)
+	layout := m.wallpaperLayoutLocked()
+	offset := m.wallpaperOffsetFloat()
 	base := m.wallpaperBaseIndexLocked()
-	resolved := m.wallpaperResolveSlotsLocked(base, m.wallpaperOffsetFloat())
-	if len(state.matches) > 0 {
-		m.ensureWallpaperCaptionsLocked(layout, resolved)
-	} else {
-		state.captions.valid = false
-	}
+	resolved := m.wallpaperResolveSlotsLocked(base, offset)
+	m.ensureWallpaperCaptionsLocked(layout, resolved)
 	m.ensureWallpaperSearchLocked(layout)
 	draw := &wallpaperDraw{
 		hover:       m.hover,
@@ -971,37 +909,10 @@ func (m *Menu) wallpaperDrawLocked() *wallpaperDraw {
 		searching:   state.searching,
 		appliedPath: state.appliedPath,
 	}
-	if m.faces != nil {
-		focal := m.faces.Bold
-		if focal == nil {
-			focal = m.faces.Primary
-		}
-		side := m.faces.Small
-		if side == nil {
-			side = m.faces.Primary
-		}
-		draw.focalFace = render.FaceSet{Primary: focal, Fallback: m.faces.Fallback}
-		draw.sideFace = render.FaceSet{Primary: side, Fallback: m.faces.Fallback}
-		draw.textFace = render.FaceSet{Primary: m.faces.Primary, Fallback: m.faces.Fallback}
-		icon := m.faces.Action
-		if icon == nil {
-			icon = m.faces.Icon
-		}
-		if icon == nil {
-			icon = m.faces.Fallback
-		}
-		if icon == nil {
-			icon = m.faces.Primary
-		}
-		draw.iconFace = render.FaceSet{Primary: icon, Fallback: m.faces.Fallback}
-		check := m.faces.EventIcon
-		if check == nil {
-			check = icon
-		}
-		draw.checkFace = render.FaceSet{Primary: check, Fallback: m.faces.Fallback}
-	}
+	draw.focalFace, draw.sideFace, draw.textFace, draw.iconFace, draw.checkFace = wallpaperDrawFaces(m.faces)
+	state.lastResolved = resolved
+	m.wallpaperRecordShortPositionsLocked(resolved, offset)
 	if len(state.matches) == 0 {
-		m.wallpaperRememberSlotsLocked(base, resolved)
 		if len(state.cards) > 0 {
 			draw.emptyText = "no wallpapers found"
 			draw.scanning = false
@@ -1009,7 +920,6 @@ func (m *Menu) wallpaperDrawLocked() *wallpaperDraw {
 		m.fitWallpaperFallbackTextLocked(draw, layout)
 		return draw
 	}
-	m.wallpaperRememberSlotsLocked(base, resolved)
 	for slot := -wallpaperSlotRange; slot <= wallpaperSlotRange; slot++ {
 		index := resolved[slot+wallpaperSlotRange]
 		if index < 0 || index >= len(state.matches) {
@@ -1019,53 +929,39 @@ func (m *Menu) wallpaperDrawLocked() *wallpaperDraw {
 		thumb := state.thumbnailFor(card, layout)
 		caption := state.captions.entries[wallpaperNeedKey(card)]
 		draw.slots[slot+wallpaperSlotRange] = wallpaperSlotDraw{
-			present:    true,
-			slot:       slot,
-			index:      index,
-			path:       card.Path,
-			name:       card.Name,
-			large:      thumb.large,
-			small:      thumb.small,
-			focalText:  caption.focalText,
-			sideText:   caption.sideText,
-			focalWidth: caption.focalWidth,
-			sideWidth:  caption.sideWidth,
-			applied:    state.appliedPath != "" && state.appliedPath == card.Path,
+			present: true, slot: slot, path: card.Path,
+			large: thumb.large, small: thumb.small,
+			focalText: caption.focalText, sideText: caption.sideText,
+			focalWidth: caption.focalWidth, sideWidth: caption.sideWidth,
+			applied: state.appliedPath != "" && state.appliedPath == card.Path,
 		}
 	}
 	m.fitWallpaperFallbackTextLocked(draw, layout)
 	return draw
 }
 
+func fitWallpaperText(face *render.FaceSet, text string, limit int32) (string, int32) {
+	if text == "" || face.Primary == nil {
+		return "", 0
+	}
+	fit := fitTextMiddleBy(face.MeasureString, text, limit)
+	if fit == "" {
+		return "", 0
+	}
+	return fit, int32(face.MeasureString(fit))
+}
+
 // fitWallpaperFallbackTextLocked pre-fits the bounded-message, error and empty
 // strings so paint never calls a text-fit helper or allocates a string.
 func (m *Menu) fitWallpaperFallbackTextLocked(draw *wallpaperDraw, layout wallpaperLayout) {
 	if layout.tooSmall {
-		if draw.textFace.Primary != nil {
-			draw.tooSmallText = fitTextMiddleBy(draw.textFace.MeasureString,
-				wallpaperTooSmallText, max(0, layout.width-24*layout.scale))
-			if draw.tooSmallText != "" {
-				draw.tooSmallWidth = int32(draw.textFace.MeasureString(draw.tooSmallText))
-			}
-		}
-		return
-	}
-	if draw.sideFace.Primary == nil {
+		draw.tooSmallText, draw.tooSmallWidth = fitWallpaperText(
+			&draw.textFace, wallpaperTooSmallText, max(0, layout.width-24*layout.scale))
 		return
 	}
 	limit := max(0, layout.clip.w-24*layout.scale)
-	if draw.errorText != "" {
-		draw.errorFitText = fitTextMiddleBy(draw.sideFace.MeasureString, draw.errorText, limit)
-		if draw.errorFitText != "" {
-			draw.errorFitWidth = int32(draw.sideFace.MeasureString(draw.errorFitText))
-		}
-	}
-	if draw.emptyText != "" {
-		draw.emptyFitText = fitTextMiddleBy(draw.sideFace.MeasureString, draw.emptyText, limit)
-		if draw.emptyFitText != "" {
-			draw.emptyFitWidth = int32(draw.sideFace.MeasureString(draw.emptyFitText))
-		}
-	}
+	draw.errorFitText, draw.errorFitWidth = fitWallpaperText(&draw.sideFace, draw.errorText, limit)
+	draw.emptyFitText, draw.emptyFitWidth = fitWallpaperText(&draw.sideFace, draw.emptyText, limit)
 }
 
 func (m *Menu) ensureWallpaperCaptionsLocked(layout wallpaperLayout, resolved [wallpaperDrawSlots]int) {
@@ -1074,6 +970,10 @@ func (m *Menu) ensureWallpaperCaptionsLocked(layout wallpaperLayout, resolved [w
 		return
 	}
 	cache := &state.captions
+	if len(state.matches) == 0 {
+		cache.valid = false
+		return
+	}
 	base := m.wallpaperBaseIndexLocked()
 	focalW, _ := layout.focalTarget()
 	sideW, _ := layout.sideTarget()
@@ -1090,27 +990,15 @@ func (m *Menu) ensureWallpaperCaptionsLocked(layout wallpaperLayout, resolved [w
 	} else {
 		clear(cache.entries)
 	}
-	cache.valid = true
-	cache.base = base
-	cache.count = len(state.matches)
-	cache.version = state.version
-	cache.focalW = focalW
-	cache.sideW = sideW
-	cache.scale = layout.scale
-	cache.faces = m.faces
+	cache.valid, cache.base, cache.count = true, base, len(state.matches)
+	cache.version, cache.focalW, cache.sideW = state.version, focalW, sideW
+	cache.scale, cache.faces = layout.scale, m.faces
 	if m.faces == nil {
 		return
 	}
-	focalFace := m.faces.Bold
-	if focalFace == nil {
-		focalFace = m.faces.Primary
-	}
-	sideFace := m.faces.Small
-	if sideFace == nil {
-		sideFace = m.faces.Primary
-	}
-	focalSet := render.FaceSet{Primary: focalFace, Fallback: m.faces.Fallback}
-	sideSet := render.FaceSet{Primary: sideFace, Fallback: m.faces.Fallback}
+	focalSet, sideSet, _, _, _ := wallpaperDrawFaces(m.faces)
+	focalMeasure := func(r rune) int32 { return int32(focalSet.MeasureString(string(r))) }
+	sideMeasure := func(r rune) int32 { return int32(sideSet.MeasureString(string(r))) }
 	for slot := -wallpaperSlotRange; slot <= wallpaperSlotRange; slot++ {
 		index := resolved[slot+wallpaperSlotRange]
 		if index < 0 || index >= len(state.matches) {
@@ -1121,12 +1009,8 @@ func (m *Menu) ensureWallpaperCaptionsLocked(layout wallpaperLayout, resolved [w
 		if _, exists := cache.entries[key]; exists {
 			continue
 		}
-		focalText := render.EllipsizeMiddle(func(r rune) int32 {
-			return int32(focalSet.MeasureString(string(r)))
-		}, card.Name, focalW)
-		sideText := render.EllipsizeMiddle(func(r rune) int32 {
-			return int32(sideSet.MeasureString(string(r)))
-		}, card.Name, sideW)
+		focalText := render.EllipsizeMiddle(focalMeasure, card.Name, focalW)
+		sideText := render.EllipsizeMiddle(sideMeasure, card.Name, sideW)
 		cache.entries[key] = wallpaperCaption{
 			focalText: focalText, sideText: sideText,
 			focalWidth: int32(focalSet.MeasureString(focalText)),
@@ -1147,30 +1031,20 @@ func (m *Menu) ensureWallpaperSearchLocked(layout wallpaperLayout) {
 		cache.textX == textX && cache.textWidth == textW {
 		return
 	}
-	cache.valid = true
-	cache.query = state.query
-	cache.fieldW = layout.search.w
-	cache.scale = layout.scale
-	cache.faces = m.faces
-	cache.icon = layout.showIcon
-	cache.textX = textX
-	cache.textWidth = textW
-	cache.placeholderText = ""
-	cache.placeholderWidth = 0
-	cache.queryText = ""
-	cache.queryWidth = 0
+	*cache = wallpaperSearchCache{
+		valid: true, query: state.query, fieldW: layout.search.w, scale: layout.scale,
+		faces: m.faces, icon: layout.showIcon, textX: textX, textWidth: textW,
+	}
 	if m.faces == nil || m.faces.Primary == nil {
 		return
 	}
 	face := render.FaceSet{Primary: m.faces.Primary, Fallback: m.faces.Fallback}
 	measure := func(r rune) int32 { return int32(face.MeasureString(string(r))) }
-	placeholder := render.EllipsizeMiddle(measure, wallpaperSearchPlaceholder, textW)
-	cache.placeholderText = placeholder
-	cache.placeholderWidth = int32(face.MeasureString(placeholder))
+	cache.placeholderText = render.EllipsizeMiddle(measure, wallpaperSearchPlaceholder, textW)
+	cache.placeholderWidth = int32(face.MeasureString(cache.placeholderText))
 	if state.query != "" {
-		query := fitTextTailFor(face, state.query, textW)
-		cache.queryText = query
-		cache.queryWidth = int32(face.MeasureString(query))
+		cache.queryText = fitTextTail(measure, state.query, textW)
+		cache.queryWidth = int32(face.MeasureString(cache.queryText))
 	}
 }
 
@@ -1186,38 +1060,30 @@ func (l wallpaperLayout) searchTextArea() (int32, int32) {
 	return x, max(0, right-x)
 }
 
-// fitTextTailFor trims an overflowing query to its trailing suffix with a
+// fitTextTail trims an overflowing query to its trailing suffix with a
 // leading ellipsis, keeping the most recently typed characters visible.
-func fitTextTailFor(face render.FaceSet, text string, maxWidth int32) string {
-	if text == "" || maxWidth <= 0 {
-		return ""
-	}
-	measure := func(r rune) int32 { return int32(face.MeasureString(string(r))) }
-	return fitTextTail(measure, text, maxWidth)
-}
-
 func fitTextTail(measure func(rune) int32, text string, maxWidth int32) string {
 	if text == "" || maxWidth <= 0 {
 		return ""
 	}
-	total := int64(0)
+	total := int32(0)
 	for _, r := range text {
-		total += int64(measure(r))
+		total += measure(r)
 	}
-	if total <= int64(maxWidth) {
+	if total <= maxWidth {
 		return text
 	}
 	const ellipsis = '…'
-	ellipsisWidth := int64(measure(ellipsis))
-	if ellipsisWidth > int64(maxWidth) {
+	ellipsisWidth := measure(ellipsis)
+	if ellipsisWidth > maxWidth {
 		return ""
 	}
-	budget := int64(maxWidth) - ellipsisWidth
-	tailWidth := int64(0)
+	budget := maxWidth - ellipsisWidth
+	tailWidth := int32(0)
 	start := len(text)
 	for start > 0 {
 		r, size := utf8.DecodeLastRuneInString(text[:start])
-		width := int64(measure(r))
+		width := measure(r)
 		if tailWidth+width > budget {
 			break
 		}
@@ -1239,7 +1105,7 @@ func (m *Menu) wallpaperStepLocked(steps int) func() {
 	if state == nil || steps == 0 || len(state.matches) < 2 {
 		return nil
 	}
-	layout := m.wallpaperLayoutLocked(0)
+	layout := m.wallpaperLayoutLocked()
 	if layout.tooSmall {
 		return nil
 	}
@@ -1255,7 +1121,7 @@ func (m *Menu) wallpaperStepLocked(steps int) func() {
 	offset, _ := m.wallpaperMotion.OffsetAt(now)
 	m.animMu.Unlock()
 	m.wallpaperOffset.Store(math.Float64bits(offset))
-	state.index = wallpaperWrap(state.index+steps, len(state.matches))
+	state.index = carousel.WrapIndex(state.index+steps, 0, len(state.matches))
 	state.errorText = ""
 	return m.wallpaperChangedLocked()
 }
@@ -1267,8 +1133,9 @@ func (m *Menu) wallpaperJumpLocked(steps int) func() {
 	if state == nil || steps == 0 || len(state.matches) < 2 {
 		return nil
 	}
-	state.index = wallpaperWrap(state.index+steps, len(state.matches))
+	state.index = carousel.WrapIndex(state.index+steps, 0, len(state.matches))
 	state.errorText = ""
+	state.shortPrevValid = false
 	m.resetWallpaperMotionLocked()
 	return m.wallpaperChangedLocked()
 }
@@ -1286,18 +1153,15 @@ func (m *Menu) wallpaperPressLocked(x, y int32, button uint32) (apply func(strin
 		return nil, "", nil, false
 	}
 	state := m.wallpaper
-	layout := m.wallpaperLayoutLocked(0)
+	layout := m.wallpaperLayoutLocked()
 	if layout.tooSmall {
 		return nil, "", nil, true
 	}
-	pointIn := func(r rect, x, y int32) bool {
-		return x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h
-	}
-	if state.query != "" && pointIn(layout.clear, px, py) {
+	if state.query != "" && pointInRect(layout.clear, px, py) {
 		state.searching = true
 		return nil, "", m.wallpaperSetQueryLocked(""), false
 	}
-	if pointIn(layout.search, px, py) {
+	if pointInRect(layout.search, px, py) {
 		if state.searching {
 			return nil, "", nil, false
 		}
@@ -1309,13 +1173,10 @@ func (m *Menu) wallpaperPressLocked(x, y int32, button uint32) (apply func(strin
 		state.searching = false
 		blurred = true
 	}
-	if m.wallpaperMovingLocked() {
-		if blurred {
-			return nil, "", m.wallpaperChangedLocked(), false
-		}
-		return nil, "", nil, false
+	slot, ok := int32(0), false
+	if !m.wallpaperMovingLocked() {
+		slot, ok = m.wallpaperSlotAtLocalLocked(px, py)
 	}
-	slot, ok := m.wallpaperSlotAtLocalLocked(px, py)
 	if !ok {
 		if blurred {
 			return nil, "", m.wallpaperChangedLocked(), false
@@ -1336,35 +1197,20 @@ func (m *Menu) wallpaperPressLocked(x, y int32, button uint32) (apply func(strin
 // empty path when there is nothing to apply.
 func (m *Menu) wallpaperApplyLocked() (path string, apply func(string)) {
 	state := m.wallpaper
-	if state == nil || len(state.matches) == 0 {
+	if state == nil || len(state.matches) == 0 || m.wallpaperLayoutLocked().tooSmall {
 		return "", nil
 	}
-	if m.wallpaperLayoutLocked(0).tooSmall {
-		return "", nil
-	}
-	card := state.matches[wallpaperWrap(state.index, len(state.matches))]
+	card := state.matches[carousel.WrapIndex(state.index, 0, len(state.matches))]
 	return card.Path, state.onApply
 }
 
 func (m *Menu) wallpaperClickLocalLocked(x, y int32) (int32, int32, bool) {
-	frame := m.drawState.Load()
-	surfaceW, surfaceH := m.surfaceW, m.surfaceH
-	if surfaceW <= 0 {
-		surfaceW = m.cardWidth
-	}
-	if surfaceH <= 0 {
-		surfaceH = m.height
-	}
-	scale := max(m.scale, 1)
-	if frame == nil || x < 0 || x >= surfaceW || y < 0 || y >= surfaceH {
+	card, plate, surfaceW, surfaceH, scale, ok := m.wallpaperCardPlateLocked()
+	if !ok || x < 0 || x >= surfaceW || y < 0 || y >= surfaceH {
 		return 0, 0, false
 	}
-	card, plate, ok := m.cardRects(frame, surfaceW*scale, surfaceH*scale, scale, m.progressValue())
 	px, py := x*scale, y*scale
-	if !ok || px < plate.x || px >= plate.x+plate.w || py < plate.y || py >= plate.y+plate.h {
-		return 0, 0, false
-	}
-	if px < card.x || px >= card.x+card.w || py < card.y || py >= card.y+card.h {
+	if !pointInRect(plate, px, py) || !pointInRect(card, px, py) {
 		return 0, 0, false
 	}
 	return px - card.x, py - card.y, true
@@ -1384,36 +1230,23 @@ func (m *Menu) wallpaperSlotAtLocalLocked(px, py int32) (int32, bool) {
 	if state == nil || len(state.matches) == 0 || state.errorText != "" {
 		return 0, false
 	}
-	layout := m.wallpaperLayoutLocked(0)
+	layout := m.wallpaperLayoutLocked()
 	if layout.tooSmall {
 		return 0, false
 	}
 	offset := m.wallpaperOffsetFloat()
-	base := m.wallpaperBaseIndexLocked()
-	resolved := m.wallpaperResolveSlotsLocked(base, offset)
-	clipLeft := float64(layout.clip.x)
-	clipRight := float64(layout.clip.x + layout.clip.w)
-	minVisible := float64(theme.WallpaperSideMinVisible * layout.scale)
+	resolved := m.wallpaperResolveSlotsLocked(m.wallpaperBaseIndexLocked(), offset)
 	fx, fy := float64(px), float64(py)
 	for slot := -wallpaperSlotRange; slot <= wallpaperSlotRange; slot++ {
-		if layout.focalOnly && slot != 0 {
+		if (layout.focalOnly && slot != 0) || resolved[slot+wallpaperSlotRange] < 0 {
 			continue
 		}
-		if resolved[slot+wallpaperSlotRange] < 0 {
-			continue
-		}
-		card := carousel.CardAt(layout.metrics, layout.centerX, layout.centerY, float64(slot)+offset)
-		left := math.Max(card.Rect.X, clipLeft)
-		right := math.Min(card.Rect.X+card.Rect.W, clipRight)
-		if right <= left {
-			continue
-		}
-		if slot != 0 && right-left < minVisible {
+		card, left, right, full, ok := layout.visibleSlot(slot, offset)
+		if !ok {
 			continue
 		}
 		top := card.Rect.Y
 		bottom := card.Rect.Y + card.Rect.H
-		full := card.Rect.X >= clipLeft-1e-9 && card.Rect.X+card.Rect.W <= clipRight+1e-9
 		if full {
 			capHeight := theme.WallpaperSideCaptionHeight
 			if card.Focus >= 0.5 {
@@ -1458,7 +1291,7 @@ func (m *Menu) stopWallpaperAnimationLocked() {
 // outline and captions. All text and image pointers come from the published
 // snapshot; no fitting, scaling, requesting or allocation happens on a paint.
 func (m *Menu) drawWallpaper(canvas *render.Canvas, state *wallpaperDraw, card rect, scale int32, withContent func(color.RGBA) color.RGBA) {
-	layout := wallpaperLayoutFor(card.w/scale, card.h/scale, scale, 0)
+	layout := wallpaperLayoutFor(card.w/scale, card.h/scale, scale)
 	if layout.tooSmall {
 		m.drawWallpaperMessage(canvas, card, state, withContent)
 		return
@@ -1484,59 +1317,41 @@ func (m *Menu) drawWallpaper(canvas *render.Canvas, state *wallpaperDraw, card r
 	canvas = &carouselCanvas
 	offset := m.wallpaperOffsetFloat()
 	order := carousel.OrderedSlots(offset)
-	clipLeft := float64(layout.clip.x)
-	clipRight := float64(layout.clip.x + layout.clip.w)
-	minVisible := float64(theme.WallpaperSideMinVisible * scale)
 	for _, slot := range order {
 		entry := state.slots[slot+wallpaperSlotRange]
-		if !entry.present {
+		if !entry.present || layout.focalOnly && slot != 0 {
 			continue
 		}
-		if layout.focalOnly && slot != 0 {
+		geometry, _, _, fullVisible, ok := layout.visibleSlot(slot, offset)
+		if !ok {
 			continue
 		}
-		geometry := carousel.CardAt(layout.metrics, layout.centerX, layout.centerY, float64(slot)+offset)
-		geometry.Slot = slot
-		geometry.Index = entry.index
-		rectX := float64(card.x) + geometry.Rect.X
-		rectY := float64(card.y) + geometry.Rect.Y
-		cr := carousel.Rect{X: rectX, Y: rectY, W: geometry.Rect.W, H: geometry.Rect.H}
-		left := math.Max(geometry.Rect.X, clipLeft)
-		right := math.Min(geometry.Rect.X+geometry.Rect.W, clipRight)
-		visibleW := right - left
-		if visibleW <= 0 {
-			continue
+		cr := carousel.Rect{
+			X: float64(card.x) + geometry.Rect.X, Y: float64(card.y) + geometry.Rect.Y,
+			W: geometry.Rect.W, H: geometry.Rect.H,
 		}
-		if slot != 0 && visibleW < minVisible {
-			continue
-		}
-		fullVisible := geometry.Rect.X >= clipLeft-1e-9 && geometry.Rect.X+geometry.Rect.W <= clipRight+1e-9
-		loaded := entry.large != nil || entry.small != nil
-		if loaded {
+		pixel := carousel.RoundPhysical(0, 0, cr, 1)
+		radius := int32(math.Round(geometry.Radius))
+		if entry.large != nil || entry.small != nil {
 			m.drawWallpaperImage(canvas, &entry, geometry, cr)
 		} else {
-			pixel := pixelRectOf(cr)
-			radius := int32(math.Round(geometry.Radius))
 			canvas.FillRoundRect(pixel.X, pixel.Y, pixel.W, pixel.H, radius, theme.MenuArtPlaceholder)
 		}
 		if geometry.Focus < 0.999 {
-			alpha := uint8(math.Round(float64(theme.WallpaperDimOverlay.A) * (1 - geometry.Focus)))
-			if alpha > 0 {
+			if alpha := uint8(math.Round(float64(theme.WallpaperDimOverlay.A) * (1 - geometry.Focus))); alpha > 0 {
 				dim := theme.WallpaperDimOverlay
 				dim.A = alpha
-				pixel := pixelRectOf(cr)
-				canvas.FillRoundRect(pixel.X, pixel.Y, pixel.W, pixel.H, int32(math.Round(geometry.Radius)), dim)
+				canvas.FillRoundRect(pixel.X, pixel.Y, pixel.W, pixel.H, radius, dim)
 			}
 		}
 		if state.hover == int32(slot+wallpaperSlotRange) && slot != 0 && geometry.Focus < 0.5 {
-			pixel := pixelRectOf(cr)
 			hoverWidth := max(int32(1), int32(math.Round(float64(theme.WallpaperHoverWidth)*float64(scale))))
-			radius := int32(math.Round(geometry.Radius)) + hoverWidth
 			canvas.StrokeRoundRectCorners(pixel.X-hoverWidth, pixel.Y-hoverWidth, pixel.W+2*hoverWidth, pixel.H+2*hoverWidth,
-				radius, radius, radius, radius, hoverWidth, withContent(theme.WallpaperHoverStroke))
+				radius+hoverWidth, radius+hoverWidth, radius+hoverWidth, radius+hoverWidth, hoverWidth,
+				withContent(theme.WallpaperHoverStroke))
 		}
 		if geometry.Focus > 0.001 {
-			m.drawWallpaperSelectionOutline(canvas, geometry, cr, scale, withContent)
+			m.drawWallpaperSelectionOutline(canvas, pixel, radius, geometry.Focus, scale, withContent)
 		}
 		if entry.applied {
 			m.drawWallpaperAppliedBadge(canvas, state, cr, scale, withContent)
@@ -1548,17 +1363,11 @@ func (m *Menu) drawWallpaper(canvas *render.Canvas, state *wallpaperDraw, card r
 		if captionY >= float64(card.y)+float64(layout.height) {
 			continue
 		}
-		face := &state.sideFace
-		text := entry.sideText
-		textWidth := entry.sideWidth
-		captionHeight := theme.WallpaperSideCaptionHeight * scale
-		colour := theme.MenuSecondaryForeground
+		face, text, textWidth := &state.sideFace, entry.sideText, entry.sideWidth
+		captionHeight, colour := theme.WallpaperSideCaptionHeight*scale, theme.MenuSecondaryForeground
 		if geometry.Focus >= 0.5 {
-			face = &state.focalFace
-			text = entry.focalText
-			textWidth = entry.focalWidth
-			captionHeight = theme.WallpaperFocalCaptionHeight * scale
-			colour = theme.MenuForeground
+			face, text, textWidth = &state.focalFace, entry.focalText, entry.focalWidth
+			captionHeight, colour = theme.WallpaperFocalCaptionHeight*scale, theme.MenuForeground
 		}
 		if text == "" || face.Primary == nil {
 			continue
@@ -1579,18 +1388,10 @@ func noWallpaperSlots(state *wallpaperDraw) bool {
 	return true
 }
 
-func pixelRectOf(r carousel.Rect) carousel.PixelRect {
-	return carousel.RoundPhysical(0, 0, r, 1)
-}
-
 func (m *Menu) drawWallpaperImage(canvas *render.Canvas, entry *wallpaperSlotDraw, geometry carousel.Slot, cr carousel.Rect) {
-	radius := geometry.Radius
-	source := entry.large
-	if source == nil {
-		source = entry.small
-	}
 	useSmall := geometry.Focus <= 0.001 && entry.small != nil
-	if useSmall {
+	source := entry.large
+	if useSmall || source == nil {
 		source = entry.small
 	}
 	if source == nil {
@@ -1599,10 +1400,10 @@ func (m *Menu) drawWallpaperImage(canvas *render.Canvas, entry *wallpaperSlotDra
 	bounds := source.Bounds()
 	if exactFloatRect(cr) && int32(bounds.Dx()) == int32(math.Round(cr.W)) &&
 		int32(bounds.Dy()) == int32(math.Round(cr.H)) && (useSmall || geometry.Focus >= 0.999) {
-		canvas.DrawImageRoundRect(source, int32(math.Round(cr.X)), int32(math.Round(cr.Y)), int32(math.Round(radius)))
+		canvas.DrawImageRoundRect(source, int32(math.Round(cr.X)), int32(math.Round(cr.Y)), int32(math.Round(geometry.Radius)))
 		return
 	}
-	canvas.DrawImageRoundRectFractional(source, cr.X, cr.Y, cr.W, cr.H, radius)
+	canvas.DrawImageRoundRectFractional(source, cr.X, cr.Y, cr.W, cr.H, geometry.Radius)
 }
 
 func exactFloatRect(r carousel.Rect) bool {
@@ -1610,12 +1411,9 @@ func exactFloatRect(r carousel.Rect) bool {
 		r.W == math.Round(r.W) && r.H == math.Round(r.H)
 }
 
-func (m *Menu) drawWallpaperSelectionOutline(canvas *render.Canvas, geometry carousel.Slot, cr carousel.Rect, scale int32, withContent func(color.RGBA) color.RGBA) {
-	pixel := pixelRectOf(cr)
-	radius := int32(math.Round(geometry.Radius))
+func (m *Menu) drawWallpaperSelectionOutline(canvas *render.Canvas, pixel carousel.PixelRect, radius int32, focus float64, scale int32, withContent func(color.RGBA) color.RGBA) {
 	sep := max(int32(1), int32(math.Round(float64(theme.WallpaperSelectionGap)*float64(scale))))
 	outline := max(int32(1), int32(math.Round(float64(theme.WallpaperSelectionWidth)*float64(scale))))
-	focus := geometry.Focus
 	dark := withContent(theme.MenuBackground)
 	dark.A = uint8(math.Round(float64(dark.A) * focus))
 	silver := withContent(theme.AccentForeground)
@@ -1638,13 +1436,14 @@ func (m *Menu) drawWallpaperAppliedBadge(canvas *render.Canvas, state *wallpaper
 	cx := int32(math.Round(cr.X + cr.W - inset - size/2))
 	cy := int32(math.Round(cr.Y + inset + size/2))
 	canvas.FillCircle(cx, cy, radius, withContent(theme.MenuBackground))
-	m.drawGlyphCentred(canvas, &state.checkFace, cx, cy, wallpaperCheckGlyph, wallpaperCheckGlyphText, withContent(theme.AccentForeground))
+	m.drawGlyphCentred(canvas, &state.checkFace, cx, cy, wallpaperCheckGlyph, withContent(theme.AccentForeground))
 }
 
-func (m *Menu) drawGlyphCentred(canvas *render.Canvas, face *render.FaceSet, cx, cy int32, glyph rune, text string, col color.RGBA) {
+func (m *Menu) drawGlyphCentred(canvas *render.Canvas, face *render.FaceSet, cx, cy int32, text string, col color.RGBA) {
 	if face == nil || face.Primary == nil {
 		return
 	}
+	glyph, _ := utf8.DecodeRuneInString(text)
 	bounds, ok := face.InkBounds(glyph)
 	if !ok {
 		return
@@ -1655,16 +1454,12 @@ func (m *Menu) drawGlyphCentred(canvas *render.Canvas, face *render.FaceSet, cx,
 }
 
 func (m *Menu) drawWallpaperSearch(canvas *render.Canvas, state *wallpaperDraw, layout wallpaperLayout, card rect, scale int32, withContent func(color.RGBA) color.RGBA) {
-	field := layout.search
+	field, clear := layout.search, layout.clear
 	field.x += card.x
 	field.y += card.y
-	clear := layout.clear
 	clear.x += card.x
 	clear.y += card.y
-	radius := int32(math.Round(float64(theme.WallpaperSearchRadiusValue()) * float64(scale)))
-	if maxR := field.h / 2; radius > maxR {
-		radius = maxR
-	}
+	radius := min(int32(math.Round(float64(theme.WallpaperSearchRadiusValue())*float64(scale))), field.h/2)
 	border := theme.MenuDivider
 	if state.searching {
 		border = theme.AccentForeground
@@ -1676,10 +1471,9 @@ func (m *Menu) drawWallpaperSearch(canvas *render.Canvas, state *wallpaperDraw, 
 	pad := theme.WallpaperSearchPadX * scale
 	textX := field.x + pad
 	if layout.showIcon {
-		iconSize := theme.WallpaperSearchIconSize * scale
-		iconCX := field.x + pad + iconSize/2
+		iconCX := field.x + pad + theme.WallpaperSearchIconSize*scale/2
 		iconCY := field.y + field.h/2
-		m.drawGlyphCentred(canvas, &state.iconFace, iconCX, iconCY, wallpaperSearchGlyph, wallpaperSearchGlyphText, withContent(theme.MenuSecondaryForeground))
+		m.drawGlyphCentred(canvas, &state.iconFace, iconCX, iconCY, wallpaperSearchGlyph, withContent(theme.MenuSecondaryForeground))
 		textX += (theme.WallpaperSearchIconSize + theme.WallpaperSearchTextGap) * scale
 	}
 	face := &state.textFace
@@ -1688,13 +1482,9 @@ func (m *Menu) drawWallpaperSearch(canvas *render.Canvas, state *wallpaperDraw, 
 	}
 	ascent, descent, _ := face.Metrics()
 	baseline := field.y + (field.h+int32(ascent)-int32(descent))/2
-	text := state.placeText
-	width := state.placeWidth
-	colour := theme.MenuSecondaryForeground
+	text, width, colour := state.placeText, state.placeWidth, theme.MenuSecondaryForeground
 	if state.query != "" {
-		text = state.queryText
-		width = state.queryWidth
-		colour = theme.MenuForeground
+		text, width, colour = state.queryText, state.queryWidth, theme.MenuForeground
 	}
 	if text != "" {
 		canvas.DrawString(face, textX, baseline, text, withContent(colour))
@@ -1702,20 +1492,14 @@ func (m *Menu) drawWallpaperSearch(canvas *render.Canvas, state *wallpaperDraw, 
 	if state.searching {
 		caretX := textX
 		if state.query != "" {
-			caretX = textX + width
-			if maxX := field.x + field.w - pad; caretX > maxX {
-				caretX = maxX
-			}
+			caretX = min(textX+width, field.x+field.w-pad)
 		}
-		caretW := max(int32(1), scale)
 		caretH := 16 * scale
-		caretY := field.y + (field.h-caretH)/2
-		canvas.FillRect(caretX, caretY, caretW, caretH, withContent(theme.MenuForeground))
+		canvas.FillRect(caretX, field.y+(field.h-caretH)/2, max(int32(1), scale), caretH, withContent(theme.MenuForeground))
 	}
 	if state.query != "" {
-		cx := clear.x + clear.w/2
-		cy := clear.y + clear.h/2
-		m.drawGlyphCentred(canvas, &state.iconFace, cx, cy, wallpaperClearGlyph, wallpaperClearGlyphText, withContent(theme.MenuSecondaryForeground))
+		cx, cy := clear.x+clear.w/2, clear.y+clear.h/2
+		m.drawGlyphCentred(canvas, &state.iconFace, cx, cy, wallpaperClearGlyph, withContent(theme.MenuSecondaryForeground))
 	}
 }
 
@@ -1723,11 +1507,8 @@ func (m *Menu) drawWallpaperMessage(canvas *render.Canvas, card rect, state *wal
 	// The too-small fallback is a bounded pre-fitted message inside the card;
 	// no search field or thumbnails are drawn or hit-testable.
 	face := &state.textFace
-	if face.Primary == nil {
-		return
-	}
 	text := state.tooSmallText
-	if text == "" {
+	if face.Primary == nil || text == "" {
 		return
 	}
 	ascent, descent, _ := face.Metrics()

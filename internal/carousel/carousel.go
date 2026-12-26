@@ -318,10 +318,13 @@ var SettledSlots = [WindowSize]int{0, -1, 1, -2, 2, -3, 3}
 // ResolvedSlots assigns every draw slot (-4..+4) to a card index, or -1 for an
 // absent slot. Lists of SnapshotSlots or more wrap every slot circularly.
 // Short lists resolve each distinct card to the occurrence nearest the live
-// visual centre (ordered by |slot+offset|). On an equal-distance tie, preferred
-// (indexed by card index, when non-nil) chooses the closer slot; otherwise the
+// visual centre (minimising |slot+offset|). On an equal-distance tie while
+// moving, the occurrence moving inward toward the centre wins so assignment
+// stays right-continuous in time. At rest, preferred (indexed by card index
+// and holding each item's previous visual position) chooses the closer
+// trajectory; on an exact tie, and when preferred is absent, the
 // positive/right-hand occurrence wins.
-func ResolvedSlots(index, count int, offset float64, preferred []int) [SnapshotSlots]int {
+func ResolvedSlots(index, count int, offset float64, preferred []float64) [SnapshotSlots]int {
 	var out [SnapshotSlots]int
 	for i := range out {
 		out[i] = -1
@@ -335,22 +338,33 @@ func ResolvedSlots(index, count int, offset float64, preferred []int) [SnapshotS
 		}
 		return out
 	}
+	moving := math.Abs(offset) > 1e-9
 	for item := 0; item < count; item++ {
-		bestSlot := 0
-		bestSet := false
-		bestDist, bestTie := 0.0, 0.0
+		bestSlot, bestSet := 0, false
+		bestDist, bestPos := 0.0, 0.0
 		for slot := -MaxSlot; slot <= MaxSlot; slot++ {
 			if WrapIndex(index, slot, count) != item {
 				continue
 			}
-			dist := math.Abs(float64(slot) + offset)
-			tie := -float64(slot)
-			if preferred != nil && item < len(preferred) {
-				tie = math.Abs(float64(slot - preferred[item]))
+			pos := float64(slot) + offset
+			dist := math.Abs(pos)
+			better := !bestSet || dist < bestDist-1e-9
+			if !better && math.Abs(dist-bestDist) <= 1e-9 {
+				switch {
+				case moving:
+					posIn, bestIn := pos*offset > 0, bestPos*offset > 0
+					better = posIn && !bestIn || posIn == bestIn && pos > bestPos
+				case preferred != nil && item < len(preferred):
+					curDiff := math.Abs(pos - preferred[item])
+					bestDiff := math.Abs(bestPos - preferred[item])
+					better = curDiff < bestDiff-1e-9 ||
+						math.Abs(curDiff-bestDiff) <= 1e-9 && pos > bestPos
+				default:
+					better = pos > bestPos
+				}
 			}
-			if !bestSet || dist < bestDist-1e-9 ||
-				(math.Abs(dist-bestDist) <= 1e-9 && tie < bestTie-1e-9) {
-				bestSlot, bestSet, bestDist, bestTie = slot, true, dist, tie
+			if better {
+				bestSlot, bestSet, bestDist, bestPos = slot, true, dist, pos
 			}
 		}
 		if bestSet {

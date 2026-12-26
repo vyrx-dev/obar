@@ -1,6 +1,7 @@
 package carousel
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -315,14 +316,87 @@ func TestResolvedSlotsFollowLiveVisualCenter(t *testing.T) {
 	if got := rest[1+MaxSlot]; got != 1 {
 		t.Fatalf("settled two-card right slot = %d, want 1", got)
 	}
-	// Preferred slot resolves an exact tie in the other direction.
-	preferred := []int{0, -1}
+	// Preferred visual positions resolve an exact tie in the other direction.
+	preferred := []float64{0, -1}
 	prefSlots := ResolvedSlots(0, 2, 0, preferred)
 	if got := prefSlots[-1+MaxSlot]; got != 1 {
 		t.Fatalf("preferred left slot = %d, want 1", got)
 	}
 	if prefSlots[1+MaxSlot] != -1 {
 		t.Fatalf("preferred right slot = %d, want absent", prefSlots[1+MaxSlot])
+	}
+}
+
+func TestResolvedSlotsSameDirectionRetargetingIsRightContinuous(t *testing.T) {
+	for _, count := range []int{2, 3, 4} {
+		for _, direction := range []int{1, -1} {
+			name := fmt.Sprintf("count%d_dir%+d", count, direction)
+			t.Run(name, func(t *testing.T) {
+				sign := float64(direction)
+				// Settled start, then two same-direction steps. After the
+				// retarget the logical base is two slots ahead of the start
+				// and the live leg starts near +-1.422 easing to zero.
+				base := WrapIndex(0, 2*direction, count)
+				offsets := []float64{1.422 * sign, 1.0 * sign, 0.5 * sign}
+				var prevPos [SnapshotSlots]float64
+				for _, offset := range offsets {
+					resolved := ResolvedSlots(base, count, offset, nil)
+					seen := map[int]bool{}
+					for slot := -MaxSlot; slot <= MaxSlot; slot++ {
+						item := resolved[slot+MaxSlot]
+						if item < 0 {
+							continue
+						}
+						if seen[item] {
+							t.Fatalf("offset %v duplicated item %d", offset, item)
+						}
+						seen[item] = true
+						prevPos[item] = float64(slot) + offset
+					}
+					if len(seen) != count {
+						t.Fatalf("offset %v present %d, want %d", offset, len(seen), count)
+					}
+					// Tie at +-1 must match the assignment just inside it so
+					// the shift is right-continuous as the carousel eases.
+					if offset == 1.0*sign {
+						inside := ResolvedSlots(base, count, offset-0.001*sign, nil)
+						if resolved != inside {
+							t.Fatalf("offset %v assignment %v not right-continuous with %v", offset, resolved, inside)
+						}
+					}
+				}
+				// A tiny offset just before settlement keeps the same slots;
+				// settling at zero with preferred visual positions must not flip.
+				epsilon := 0.001 * sign
+				near := ResolvedSlots(base, count, epsilon, nil)
+				settledSlots := map[int]float64{}
+				for slot := -MaxSlot; slot <= MaxSlot; slot++ {
+					if item := near[slot+MaxSlot]; item >= 0 {
+						prevPos[item] = float64(slot) + epsilon
+						settledSlots[item] = float64(slot)
+					}
+				}
+				if len(settledSlots) != count {
+					t.Fatalf("near-settled items = %d, want %d", len(settledSlots), count)
+				}
+				settled := ResolvedSlots(base, count, 0, prevPos[:count])
+				for item, want := range settledSlots {
+					found := false
+					for slot := -MaxSlot; slot <= MaxSlot; slot++ {
+						if settled[slot+MaxSlot] != item {
+							continue
+						}
+						found = true
+						if !almostEqual(float64(slot), want) {
+							t.Fatalf("settlement jumped item %d slot %v -> %v", item, want, float64(slot))
+						}
+					}
+					if !found {
+						t.Fatalf("settlement dropped item %d", item)
+					}
+				}
+			})
+		}
 	}
 }
 

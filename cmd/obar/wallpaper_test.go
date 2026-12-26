@@ -9,10 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+	"unsafe"
 
 	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/menu"
@@ -187,6 +189,79 @@ func TestWallpaperApplyGateSerialisesOneOperation(t *testing.T) {
 	gate.finish()
 	if !gate.begin() {
 		t.Fatal("the gate stayed blocked after the apply finished")
+	}
+}
+
+func TestWallpaperApplyGateSerialisesSharedPickerAndIPCApplies(t *testing.T) {
+	gate := newWallpaperApplyGate()
+	if !gate.begin() {
+		t.Fatal("the interactive picker apply was refused")
+	}
+	if gate.begin() {
+		t.Fatal("an IPC apply started while the interactive apply was in flight")
+	}
+	gate.finish()
+	if !gate.begin() {
+		t.Fatal("the IPC apply was refused after the interactive apply finished")
+	}
+	gate.finish()
+}
+
+func openWallpaperTestPicker(t *testing.T) *menu.Menu {
+	t.Helper()
+	m := menu.New(nil, nil, 1, theme.BarPlacement{}, nil, nil, nil, nil, nil)
+	field := reflect.ValueOf(m).Elem().FieldByName("open")
+	if !field.IsValid() || !field.CanAddr() {
+		t.Fatal("menu open field is unavailable")
+	}
+	reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr())).Elem().SetBool(true)
+	return m
+}
+
+func TestAcceptWallpaperApplyIntentRejectsStaleOrClosedPicker(t *testing.T) {
+	open := openWallpaperTestPicker(t)
+	other := openWallpaperTestPicker(t)
+	closed := menu.New(nil, nil, 1, theme.BarPlacement{}, nil, nil, nil, nil, nil)
+	matching := wallpaperApplyIntent{generation: 7, picker: open, path: "/w/a.jpg"}
+	for _, tc := range []struct {
+		name       string
+		intent     wallpaperApplyIntent
+		generation uint64
+		current    *menu.Menu
+		want       bool
+	}{
+		{"matching open picker", matching, 7, open, true},
+		{"mismatched generation", matching, 8, open, false},
+		{"nil intent picker", wallpaperApplyIntent{generation: 7, path: "/w/a.jpg"}, 7, open, false},
+		{"nil current picker", matching, 7, nil, false},
+		{"different picker pointer", matching, 7, other, false},
+		{"closed picker", wallpaperApplyIntent{generation: 7, picker: closed, path: "/w/a.jpg"}, 7, closed, false},
+	} {
+		if got := acceptWallpaperApplyIntent(tc.intent, tc.generation, tc.current); got != tc.want {
+			t.Fatalf("%s = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestDrainWallpaperApplyIntentsClearsDuplicateAndObsoleteIntents(t *testing.T) {
+	ch := make(chan wallpaperApplyIntent, 4)
+	gate := newWallpaperApplyGate()
+	if !gate.begin() {
+		t.Fatal("could not start the active apply")
+	}
+	picker := openWallpaperTestPicker(t)
+	ch <- wallpaperApplyIntent{generation: 1, picker: picker, path: "/w/a.jpg"}
+	ch <- wallpaperApplyIntent{generation: 1, picker: picker, path: "/w/b.jpg"}
+	ch <- wallpaperApplyIntent{generation: 0, picker: picker, path: "/w/old.jpg"}
+	drainWallpaperApplyIntents(ch)
+	select {
+	case extra := <-ch:
+		t.Fatalf("queued intent survived draining: %+v", extra)
+	default:
+	}
+	gate.finish()
+	if acceptWallpaperApplyIntent(wallpaperApplyIntent{generation: 1, picker: picker}, 2, picker) {
+		t.Fatal("retired-generation intent was accepted after dismissal")
 	}
 }
 

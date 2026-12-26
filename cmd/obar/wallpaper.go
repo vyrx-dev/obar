@@ -135,6 +135,25 @@ type wallpaperApplyIntent struct {
 	path       string
 }
 
+// acceptWallpaperApplyIntent rejects intents from a retired picker generation,
+// a replaced picker, or a picker that is no longer open.
+func acceptWallpaperApplyIntent(intent wallpaperApplyIntent, generation uint64, current *menu.Menu) bool {
+	return intent.generation == generation && current != nil &&
+		current == intent.picker && current.IsOpen()
+}
+
+// drainWallpaperApplyIntents drops queued intents after an apply completes or
+// the picker closes so a stale duplicate can never execute later.
+func drainWallpaperApplyIntents(ch <-chan wallpaperApplyIntent) {
+	for {
+		select {
+		case <-ch:
+		default:
+			return
+		}
+	}
+}
+
 // wallpaperApplyTracker owns the main loop's latest applied path and the
 // monotonic apply sequence that orders interactive and IPC completions.
 type wallpaperApplyTracker struct {
@@ -182,6 +201,7 @@ type wallpaperCommandResult struct {
 	path     string
 	changed  bool
 	stateErr error
+	err      error
 }
 type wallpaperScanResult struct {
 	generation uint64
