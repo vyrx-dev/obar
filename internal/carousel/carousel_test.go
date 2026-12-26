@@ -273,24 +273,80 @@ func TestWrapAndShortListDeduplication(t *testing.T) {
 				t.Fatalf("count %d slot %d = %d/%v, want %d/%v", tc.count, slot, got, ok, want, present)
 			}
 		}
+	}
+	// Every short list (< SnapshotSlots) assigns each distinct card once.
+	for count := 1; count < SnapshotSlots; count++ {
 		seen := map[int]bool{}
 		for slot := -MaxSlot; slot <= MaxSlot; slot++ {
-			if got, ok := SlotIndex(0, slot, tc.count); ok {
+			if got, ok := SlotIndex(0, slot, count); ok {
 				if seen[got] {
-					t.Fatalf("count %d duplicated index %d", tc.count, got)
+					t.Fatalf("count %d duplicated index %d", count, got)
 				}
 				seen[got] = true
 			}
 		}
-		if len(seen) != tc.count {
-			t.Fatalf("count %d present = %d, want all distinct", tc.count, len(seen))
+		if len(seen) != count {
+			t.Fatalf("count %d present = %d, want all distinct", count, len(seen))
 		}
 	}
-	// Circular lists of five or more wrap every slot.
-	for slot := -MaxSlot; slot <= MaxSlot; slot++ {
-		got, ok := SlotIndex(0, slot, 5)
-		if !ok || got != WrapIndex(0, slot, 5) {
-			t.Fatalf("count 5 slot %d = %d/%v", slot, got, ok)
+	// Lists of SnapshotSlots or more wrap every slot.
+	for _, count := range []int{SnapshotSlots, 10} {
+		for slot := -MaxSlot; slot <= MaxSlot; slot++ {
+			got, ok := SlotIndex(1, slot, count)
+			if !ok || got != WrapIndex(1, slot, count) {
+				t.Fatalf("count %d slot %d = %d/%v", count, slot, got, ok)
+			}
+		}
+	}
+}
+
+func TestResolvedSlotsFollowLiveVisualCenter(t *testing.T) {
+	// Two cards stepping right: base=1, offset=+1 keeps old item 0 at visual
+	// position 0 (slot -1) instead of teleporting it to slot +2.
+	slots := ResolvedSlots(1, 2, 1, nil)
+	if got := slots[-1+MaxSlot]; got != 0 {
+		t.Fatalf("slot -1 item = %d, want 0", got)
+	}
+	if got := slots[0+MaxSlot]; got != 1 {
+		t.Fatalf("slot 0 item = %d, want 1", got)
+	}
+	// Deterministic default tie prefers the right-hand occurrence at rest.
+	rest := ResolvedSlots(0, 2, 0, nil)
+	if got := rest[1+MaxSlot]; got != 1 {
+		t.Fatalf("settled two-card right slot = %d, want 1", got)
+	}
+	// Preferred slot resolves an exact tie in the other direction.
+	preferred := []int{0, -1}
+	prefSlots := ResolvedSlots(0, 2, 0, preferred)
+	if got := prefSlots[-1+MaxSlot]; got != 1 {
+		t.Fatalf("preferred left slot = %d, want 1", got)
+	}
+	if prefSlots[1+MaxSlot] != -1 {
+		t.Fatalf("preferred right slot = %d, want absent", prefSlots[1+MaxSlot])
+	}
+}
+
+func TestShortListItemPositionsStayContinuousThroughFirstFrame(t *testing.T) {
+	// At the first frame of a right step, base shifts by +1 and offset starts
+	// at +1, so nearest-occurrence resolution must preserve every visual
+	// position from the settled canonical layout for lists of 2, 3 and 4.
+	for _, count := range []int{2, 3, 4} {
+		before := ResolvedSlots(0, count, 0, nil)
+		after := ResolvedSlots(1, count, 1, nil)
+		posBefore := map[int]float64{}
+		posAfter := map[int]float64{}
+		for slot := -MaxSlot; slot <= MaxSlot; slot++ {
+			if item := before[slot+MaxSlot]; item >= 0 {
+				posBefore[item] = float64(slot)
+			}
+			if item := after[slot+MaxSlot]; item >= 0 {
+				posAfter[item] = float64(slot) + 1
+			}
+		}
+		for item := 0; item < count; item++ {
+			if !almostEqual(posBefore[item], posAfter[item]) {
+				t.Fatalf("count %d item %d moved on first frame %v -> %v", count, item, posBefore[item], posAfter[item])
+			}
 		}
 	}
 }

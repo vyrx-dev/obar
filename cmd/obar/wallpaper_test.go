@@ -126,8 +126,14 @@ func TestScanWallpapersStopsWhenTheCardCloses(t *testing.T) {
 func TestLoadWallpaperThumbnailUsesTheAskedSize(t *testing.T) {
 	dir := t.TempDir()
 	path := writeTestWallpaper(t, dir, "wide.png")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cache := wallpaper.NewCacheAt(t.TempDir())
-	thumb, err := decodeWallpaperThumbnail(context.Background(), cache, nil, menu.WallpaperNeed{Path: path, Width: 159, Height: 90})
+	thumb, err := decodeWallpaperThumbnail(context.Background(), cache, nil, menu.WallpaperNeed{
+		Path: path, Size: info.Size(), ModTime: info.ModTime().UnixNano(), Width: 159, Height: 90,
+	})
 	if err != nil {
 		t.Fatalf("thumbnail = %v", err)
 	}
@@ -205,7 +211,7 @@ func TestWallpaperApplyStartsEveryOutput(t *testing.T) {
 	manager := wallpaper.NewManager()
 	defer manager.StopAll()
 	out := make(chan wallpaperApplyResult, 1)
-	go applyWallpaper(manager, statePath, 7, []string{"eDP-1", "HDMI-A-1"}, "/w/a.jpg", "", out)
+	go applyWallpaper(manager, statePath, 7, 1, []string{"eDP-1", "HDMI-A-1"}, "/w/a.jpg", "", out)
 	result := <-out
 	if result.err != nil {
 		t.Fatal(result.err)
@@ -257,7 +263,7 @@ func TestWallpaperApplyReportsAMissingChild(t *testing.T) {
 	manager := wallpaper.NewManager()
 	defer manager.Close()
 	out := make(chan wallpaperApplyResult, 1)
-	applyWallpaper(manager, statePath, 1, []string{"eDP-1", "HDMI-A-1"}, "/w/a.jpg", "", out)
+	applyWallpaper(manager, statePath, 1, 1, []string{"eDP-1", "HDMI-A-1"}, "/w/a.jpg", "", out)
 	result := <-out
 	if result.err == nil {
 		t.Fatal("missing swaybg did not report an error")
@@ -375,7 +381,7 @@ func TestWallpaperCommandSuccessPostsAfterApply(t *testing.T) {
 func TestWallpaperApplyReportsUnchangedPath(t *testing.T) {
 	manager := &fakeWallpaperApplier{}
 	out := make(chan wallpaperApplyResult, 1)
-	applyWallpaper(manager, filepath.Join(t.TempDir(), "wallpaper.json"), 1, []string{"eDP-1"}, "/w/same.jpg", "/w/same.jpg", out)
+	applyWallpaper(manager, filepath.Join(t.TempDir(), "wallpaper.json"), 1, 1, []string{"eDP-1"}, "/w/same.jpg", "/w/same.jpg", out)
 	result := <-out
 	if result.err != nil {
 		t.Fatal(result.err)
@@ -456,10 +462,17 @@ func TestWallpaperPreviewWorkerCancelsInFlightOnClose(t *testing.T) {
 
 func TestWallpaperDecodeUsesOneNativeJPEGAcrossScales(t *testing.T) {
 	path := writeTestWallpaper(t, t.TempDir(), "sample.png")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	cache := wallpaper.NewCacheAt(dir)
 	for _, scale := range []int32{2, 1} {
-		need := menu.WallpaperNeed{Path: path, Width: theme.WallpaperPreviewWidth * scale, Height: theme.WallpaperPreviewHeight * scale}
+		need := menu.WallpaperNeed{
+			Path: path, Size: info.Size(), ModTime: info.ModTime().UnixNano(),
+			Width: theme.WallpaperPreviewWidth * scale, Height: theme.WallpaperPreviewHeight * scale,
+		}
 		img, err := decodeWallpaperThumbnail(context.Background(), cache, nil, need)
 		if err != nil || img == nil || img.Bounds() != image.Rect(0, 0, int(need.Width), int(need.Height)) {
 			t.Fatalf("scale %d failed to decode at physical size: %v", scale, err)
@@ -548,4 +561,121 @@ func TestWallpaperPreviewWorkerCancelWhileDelivering(t *testing.T) {
 		}
 		worker.setGeneration(3)
 	})
+}
+
+func TestWallpaperPreviewWorkerDropsStaleSequenceRequests(t *testing.T) {
+	out := make(chan wallpaperThumbResult, 4)
+	started, release := make(chan struct{}), make(chan struct{})
+	worker := newWallpaperPreviewWorker(func(ctx context.Context, need menu.WallpaperNeed) (*image.NRGBA, error) {
+		if need.Path == "old" {
+			close(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return nil, nil
+	}, out)
+	t.Cleanup(func() { worker.setGeneration(9) })
+	worker.setGeneration(1)
+	worker.request(1, menu.WallpaperNeed{Path: "old", Seq: 1})
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("old decode never started")
+	}
+	worker.request(1, menu.WallpaperNeed{Path: "new", Seq: 3})
+	worker.request(1, menu.WallpaperNeed{Path: "stale", Seq: 2})
+	close(release)
+	var got []string
+	for range 2 {
+		select {
+		case result := <-out:
+			got = append(got, result.need.Path)
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for sequenced results")
+		}
+	}
+	if len(got) != 2 || got[0] != "old" || got[1] != "new" {
+		t.Fatalf("sequenced results = %v, want old then new (stale seq dropped)", got)
+	}
+	select {
+	case result := <-out:
+		t.Fatalf("unexpected extra result %+v", result)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestWallpaperDecodeRejectsModifiedSource(t *testing.T) {
+	dir := t.TempDir()
+	path := writeTestWallpaper(t, dir, "sample.png")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := wallpaper.NewCacheAt(t.TempDir())
+	need := menu.WallpaperNeed{
+		Path: path, Size: info.Size(), ModTime: info.ModTime().UnixNano(),
+		Width: 160, Height: 90,
+	}
+	if _, err := decodeWallpaperThumbnail(context.Background(), cache, nil, need); err != nil {
+		t.Fatalf("valid decode: %v", err)
+	}
+	if err := os.WriteFile(path, append([]byte("changed"), mustReadFile(t, path)...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, time.Now().Add(time.Hour), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	img, err := decodeWallpaperThumbnail(context.Background(), cache, nil, need)
+	if err == nil || img != nil {
+		t.Fatalf("modified source decoded with stale metadata: img=%v err=%v", img, err)
+	}
+}
+
+func mustReadFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestWallpaperApplyTrackerOrdersCompletionsAndDirtyReopen(t *testing.T) {
+	tracker := newWallpaperApplyTracker("/disk/initial.jpg")
+	first := tracker.nextSeq()
+	second := tracker.nextSeq()
+	if first >= second {
+		t.Fatalf("sequences not monotonic: %d >= %d", first, second)
+	}
+	if !tracker.complete(second, "/newer.jpg", nil) {
+		t.Fatal("newer completion rejected")
+	}
+	if tracker.complete(first, "/older.jpg", nil) {
+		t.Fatal("older completion overwrote a newer applied path")
+	}
+	if tracker.path != "/newer.jpg" {
+		t.Fatalf("applied path = %q, want /newer.jpg", tracker.path)
+	}
+	if got := tracker.resolvedOpenPath("/disk/stale.jpg"); got != "/disk/stale.jpg" {
+		t.Fatalf("clean reopen = %q, want fresh disk path", got)
+	}
+
+	// A save failure keeps the in-memory newest path authoritative over a
+	// stale state file when the picker reopens, and a late older completion
+	// cannot replace it.
+	tracker = newWallpaperApplyTracker("/disk/old.jpg")
+	older := tracker.nextSeq()
+	newer := tracker.nextSeq()
+	if !tracker.complete(newer, "/memory/new.jpg", os.ErrPermission) {
+		t.Fatal("failed-save completion rejected")
+	}
+	if tracker.complete(older, "/memory/older.jpg", nil) {
+		t.Fatal("stale completion overwrote dirty newer state")
+	}
+	if got := tracker.resolvedOpenPath("/disk/stale.jpg"); got != "/memory/new.jpg" {
+		t.Fatalf("dirty reopen = %q, want in-memory /memory/new.jpg", got)
+	}
 }

@@ -6,8 +6,6 @@ package carousel
 import (
 	"math"
 	"time"
-
-	"github.com/vyrx-dev/obar/internal/render"
 )
 
 const (
@@ -73,6 +71,18 @@ func (m *Motion) duration() time.Duration {
 	return m.Duration
 }
 
+// easeOutCubic starts fast and settles gently: 1 - (1-t)^3, clamped to [0,1].
+// It is inlined here so the carousel geometry has no renderer dependency.
+func easeOutCubic(t float64) float64 {
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+	remaining := 1 - t
+	return 1 - remaining*remaining*remaining
+}
+
 // OffsetAt reports the live slot-space offset at now. It returns 0, false when
 // the motion is settled or the current leg has reached its duration; a queued
 // Pending delta is not applied until Advance is called by the frame driver.
@@ -95,7 +105,7 @@ func (m *Motion) OffsetAt(now time.Time) (offset float64, active bool) {
 		return 0, false
 	}
 	t := float64(elapsed) / float64(duration)
-	offset = m.From * (1 - render.EaseOutCubic(t))
+	offset = m.From * (1 - easeOutCubic(t))
 	if math.Abs(offset) < 1e-9 {
 		offset = 0
 	}
@@ -302,50 +312,69 @@ func WrapIndex(index, delta, count int) int {
 	return index
 }
 
-// ShortSlotOrder visits slots nearest-first for lists shorter than the five
-// visible cards, preferring the right-hand slot on a tie.
-var ShortSlotOrder = [SnapshotSlots]int{0, 1, -1, 2, -2, 3, -3, 4, -4}
-
 // SettledSlots is the fixed priority order of the seven settled preview paths.
 var SettledSlots = [WindowSize]int{0, -1, 1, -2, 2, -3, 3}
 
-// TransitionSlots are the two directional outer slots a transition may need.
-var TransitionSlots = [2]int{-4, 4}
-
-// SlotIndex maps a relative slot (-4..+4) around index to an item index.
-// Lists with at least five cards wrap circularly; short lists assign each
-// distinct card to its nearest slot so no duplicate is drawn.
-func SlotIndex(index, slot, count int) (int, bool) {
+// ResolvedSlots assigns every draw slot (-4..+4) to a card index, or -1 for an
+// absent slot. Lists of SnapshotSlots or more wrap every slot circularly.
+// Short lists resolve each distinct card to the occurrence nearest the live
+// visual centre (ordered by |slot+offset|). On an equal-distance tie, preferred
+// (indexed by card index, when non-nil) chooses the closer slot; otherwise the
+// positive/right-hand occurrence wins.
+func ResolvedSlots(index, count int, offset float64, preferred []int) [SnapshotSlots]int {
+	var out [SnapshotSlots]int
+	for i := range out {
+		out[i] = -1
+	}
 	if count <= 0 {
-		return 0, false
+		return out
 	}
-	if count >= 5 {
-		return WrapIndex(index, slot, count), true
+	if count >= SnapshotSlots {
+		for slot := -MaxSlot; slot <= MaxSlot; slot++ {
+			out[slot+MaxSlot] = WrapIndex(index, slot, count)
+		}
+		return out
 	}
-	var seen [4]int
-	seenCount := 0
-	for _, candidate := range ShortSlotOrder {
-		match := WrapIndex(index, candidate, count)
-		duplicate := false
-		for i := 0; i < seenCount; i++ {
-			if seen[i] == match {
-				duplicate = true
-				break
+	for item := 0; item < count; item++ {
+		bestSlot := 0
+		bestSet := false
+		bestDist, bestTie := 0.0, 0.0
+		for slot := -MaxSlot; slot <= MaxSlot; slot++ {
+			if WrapIndex(index, slot, count) != item {
+				continue
+			}
+			dist := math.Abs(float64(slot) + offset)
+			tie := -float64(slot)
+			if preferred != nil && item < len(preferred) {
+				tie = math.Abs(float64(slot - preferred[item]))
+			}
+			if !bestSet || dist < bestDist-1e-9 ||
+				(math.Abs(dist-bestDist) <= 1e-9 && tie < bestTie-1e-9) {
+				bestSlot, bestSet, bestDist, bestTie = slot, true, dist, tie
 			}
 		}
-		if duplicate {
-			continue
-		}
-		if candidate == slot {
-			return match, true
-		}
-		seen[seenCount] = match
-		seenCount++
-		if seenCount == count {
-			break
+		if bestSet {
+			out[bestSlot+MaxSlot] = item
 		}
 	}
-	return 0, false
+	return out
+}
+
+// SlotIndexAt maps a relative slot (-4..+4) around index to an item index at a
+// live fractional offset. Lists with at least SnapshotSlots cards wrap
+// circularly; short lists assign each distinct card to its nearest occurrence.
+func SlotIndexAt(index, slot, count int, offset float64) (int, bool) {
+	if slot < -MaxSlot || slot > MaxSlot {
+		return 0, false
+	}
+	resolved := ResolvedSlots(index, count, offset, nil)
+	item := resolved[slot+MaxSlot]
+	return item, item >= 0
+}
+
+// SlotIndex maps a relative slot (-4..+4) around index at rest (offset 0).
+func SlotIndex(index, slot, count int) (int, bool) {
+	return SlotIndexAt(index, slot, count, 0)
 }
 
 // OrderedSlots returns the nine draw slots (-4..+4) farthest-to-nearest around
@@ -401,16 +430,4 @@ func PreviewSlots(motion Motion, now time.Time) ([DemandCapacity]int, int) {
 		}
 	}
 	return slots, count
-}
-
-// ClampFocus returns the prominence of a card at pos in [0,1].
-func ClampFocus(pos float64) float64 {
-	focus := 1 - math.Abs(pos)
-	if focus < 0 {
-		return 0
-	}
-	if focus > 1 {
-		return 1
-	}
-	return focus
 }

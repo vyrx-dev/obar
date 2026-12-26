@@ -903,9 +903,8 @@ func (c *Canvas) DrawImage(img *image.NRGBA, x, y int32) {
 		return
 	}
 	stride := int(c.Stride)
-	srcStride := bounds.Dx() * 4
 	for dy := int(y0); dy < int(y1); dy++ {
-		srcRow := img.Pix[(dy-int(y))*srcStride:]
+		srcRow := img.Pix[(dy-int(y))*img.Stride:]
 		dstRow := c.Pix[dy*stride:]
 		for dx := int(x0); dx < int(x1); dx++ {
 			src := srcRow[(dx-int(x))*4:]
@@ -966,14 +965,10 @@ func (c *Canvas) DrawImageScaled(img *image.NRGBA, x, y, width, height int32) {
 			if x1 >= sourceWidth {
 				x1 = sourceWidth - 1
 			}
-			row0 := bounds.Min.Y + y0
-			row1 := bounds.Min.Y + y1
-			col0 := bounds.Min.X + x0
-			col1 := bounds.Min.X + x1
-			p00 := img.Pix[row0*img.Stride+col0*4:]
-			p10 := img.Pix[row0*img.Stride+col1*4:]
-			p01 := img.Pix[row1*img.Stride+col0*4:]
-			p11 := img.Pix[row1*img.Stride+col1*4:]
+			p00 := img.Pix[y0*img.Stride+x0*4:]
+			p10 := img.Pix[y0*img.Stride+x1*4:]
+			p01 := img.Pix[y1*img.Stride+x0*4:]
+			p11 := img.Pix[y1*img.Stride+x1*4:]
 			red := bilinear(p00[0], p10[0], p01[0], p11[0], fx, fy)
 			green := bilinear(p00[1], p10[1], p01[1], p11[1], fx, fy)
 			blue := bilinear(p00[2], p10[2], p01[2], p11[2], fx, fy)
@@ -1016,22 +1011,24 @@ func (c *Canvas) DrawImageRoundRectFractional(img *image.NRGBA, x, y, w, h, radi
 	invH := 1 / h
 	srcMaxX := sourceWidth - 1
 	srcMaxY := sourceHeight - 1
+	maxSourceX := float64(srcMaxX)
+	maxSourceY := float64(srcMaxY)
 	for py := y0; py < y1; py++ {
 		cy := float64(py) + 0.5
 		sourceY := (cy-y)*invH*float64(sourceHeight) - 0.5
+		if sourceY < 0 {
+			sourceY = 0
+		} else if sourceY > maxSourceY {
+			sourceY = maxSourceY
+		}
 		y0i := int(math.Floor(sourceY))
 		fy := sourceY - float64(y0i)
-		if y0i < 0 {
-			y0i, fy = 0, 0
-		}
 		y1i := y0i + 1
 		if y1i > srcMaxY {
 			y1i = srcMaxY
 		}
-		row0 := bounds.Min.Y + y0i
-		row1 := bounds.Min.Y + y1i
-		row0Base := row0 * img.Stride
-		row1Base := row1 * img.Stride
+		row0Base := y0i * img.Stride
+		row1Base := y1i * img.Stride
 		for px := x0; px < x1; px++ {
 			coverage := roundRectCoverageFloat(px, py, x, y, w, h, radius)
 			if coverage <= 0 {
@@ -1039,39 +1036,46 @@ func (c *Canvas) DrawImageRoundRectFractional(img *image.NRGBA, x, y, w, h, radi
 			}
 			cx := float64(px) + 0.5
 			sourceX := (cx-x)*invW*float64(sourceWidth) - 0.5
+			if sourceX < 0 {
+				sourceX = 0
+			} else if sourceX > maxSourceX {
+				sourceX = maxSourceX
+			}
 			x0i := int(math.Floor(sourceX))
 			fx := sourceX - float64(x0i)
-			if x0i < 0 {
-				x0i, fx = 0, 0
-			}
 			x1i := x0i + 1
 			if x1i > srcMaxX {
 				x1i = srcMaxX
 			}
-			col0 := bounds.Min.X + x0i
-			col1 := bounds.Min.X + x1i
-			p00 := img.Pix[row0Base+col0*4:]
-			p10 := img.Pix[row0Base+col1*4:]
-			p01 := img.Pix[row1Base+col0*4:]
-			p11 := img.Pix[row1Base+col1*4:]
-			red := bilinear(p00[0], p10[0], p01[0], p11[0], fx, fy)
-			green := bilinear(p00[1], p10[1], p01[1], p11[1], fx, fy)
-			blue := bilinear(p00[2], p10[2], p01[2], p11[2], fx, fy)
-			alpha := bilinear(p00[3], p10[3], p01[3], p11[3], fx, fy)
-			if alpha == 0 {
+			p00 := img.Pix[row0Base+x0i*4:]
+			p10 := img.Pix[row0Base+x1i*4:]
+			p01 := img.Pix[row1Base+x0i*4:]
+			p11 := img.Pix[row1Base+x1i*4:]
+			a00, a10 := float64(p00[3]), float64(p10[3])
+			a01, a11 := float64(p01[3]), float64(p11[3])
+			alpha := bilinearFloat(a00, a10, a01, a11, fx, fy)
+			if alpha <= 0 {
 				continue
 			}
-			if coverage < 1 {
-				covered := int(math.Round(coverage * 16))
-				if covered <= 0 {
-					continue
-				}
-				alpha = byte(uint32(alpha) * uint32(covered) / 16)
-				if alpha == 0 {
-					continue
-				}
+			// Interpolate premultiplied colour so transparent texels carry no
+			// colour weight, then apply rounded-rect coverage exactly once.
+			red := bilinearFloat(
+				float64(p00[0])*a00/255, float64(p10[0])*a10/255,
+				float64(p01[0])*a01/255, float64(p11[0])*a11/255, fx, fy)
+			green := bilinearFloat(
+				float64(p00[1])*a00/255, float64(p10[1])*a10/255,
+				float64(p01[1])*a01/255, float64(p11[1])*a11/255, fx, fy)
+			blue := bilinearFloat(
+				float64(p00[2])*a00/255, float64(p10[2])*a10/255,
+				float64(p01[2])*a01/255, float64(p11[2])*a11/255, fx, fy)
+			red *= coverage
+			green *= coverage
+			blue *= coverage
+			alpha *= coverage
+			if alpha <= 0 {
+				continue
 			}
-			c.blendPixel(px, py, color.RGBA{R: red, G: green, B: blue, A: alpha})
+			c.blendPremulPixel(px, py, red, green, blue, alpha)
 		}
 	}
 }
@@ -1109,13 +1113,13 @@ func (c *Canvas) DrawImageRoundRect(img *image.NRGBA, x, y, radius int32) {
 	}
 	for py := y0; py < y1; py++ {
 		dy := py - y
-		rowOffset := (int(dy) + bounds.Min.Y) * img.Stride
+		rowOffset := int(dy) * img.Stride
 		for px := x0; px < x1; px++ {
 			dx := px - x
 			corner := radius > 0 && ((dx < radius || dx >= width-radius) && (dy < radius || dy >= height-radius))
-			src := img.Pix[rowOffset+(int(dx)+bounds.Min.X)*4:]
-			alpha := uint32(src[3])
-			if alpha == 0 {
+			src := img.Pix[rowOffset+int(dx)*4:]
+			alpha := float64(src[3])
+			if alpha <= 0 {
 				continue
 			}
 			covered := 16
@@ -1125,25 +1129,15 @@ func (c *Canvas) DrawImageRoundRect(img *image.NRGBA, x, y, radius int32) {
 					continue
 				}
 			}
-			if covered < 16 {
-				alpha = alpha * uint32(covered) / 16
-				if alpha == 0 {
-					continue
-				}
-			}
-			offset := int(py)*int(c.Stride) + int(px)*4
-			if alpha == 255 {
-				c.Pix[offset+0] = src[2]
-				c.Pix[offset+1] = src[1]
-				c.Pix[offset+2] = src[0]
-				c.Pix[offset+3] = 255
+			coverage := float64(covered) / 16
+			sa := alpha * coverage
+			if sa <= 0 {
 				continue
 			}
-			inverse := 255 - alpha
-			c.Pix[offset+0] = byte((uint32(src[2])*alpha + uint32(c.Pix[offset+0])*inverse) / 255)
-			c.Pix[offset+1] = byte((uint32(src[1])*alpha + uint32(c.Pix[offset+1])*inverse) / 255)
-			c.Pix[offset+2] = byte((uint32(src[0])*alpha + uint32(c.Pix[offset+2])*inverse) / 255)
-			c.Pix[offset+3] = byte(alpha + uint32(c.Pix[offset+3])*inverse/255)
+			sr := float64(src[0]) * alpha / 255 * coverage
+			sg := float64(src[1]) * alpha / 255 * coverage
+			sb := float64(src[2]) * alpha / 255 * coverage
+			c.blendPremulPixel(px, py, sr, sg, sb, sa)
 		}
 	}
 }
@@ -1161,11 +1155,11 @@ func (c *Canvas) drawImageExact(img *image.NRGBA, x, y int32) {
 		return
 	}
 	for py := y0; py < y1; py++ {
-		dy := int(py-y) + bounds.Min.Y
+		dy := int(py - y)
 		srcRow := img.Pix[dy*img.Stride:]
 		rowOffset := int(py) * int(c.Stride)
 		for px := x0; px < x1; px++ {
-			dx := int(px-x) + bounds.Min.X
+			dx := int(px - x)
 			src := srcRow[dx*4:]
 			alpha := uint32(src[3])
 			if alpha == 0 {
@@ -1234,6 +1228,47 @@ func roundedCoveredSamples(px, py, x, y, w, h, radius int32) int {
 		}
 	}
 	return inside
+}
+
+func bilinearFloat(p00, p10, p01, p11, fx, fy float64) float64 {
+	top := p00*(1-fx) + p10*fx
+	bottom := p01*(1-fx) + p11*fx
+	return top*(1-fy) + bottom*fy
+}
+
+// blendPremulPixel composites one premultiplied source sample over the
+// premultiplied destination canvas, rounding once per channel.
+func (c *Canvas) blendPremulPixel(px, py int32, sr, sg, sb, sa float64) {
+	if sa <= 0 {
+		return
+	}
+	offset := int(py)*int(c.Stride) + int(px)*4
+	if sa >= 255 {
+		c.Pix[offset+0] = premulByte(sb)
+		c.Pix[offset+1] = premulByte(sg)
+		c.Pix[offset+2] = premulByte(sr)
+		c.Pix[offset+3] = premulByte(sa)
+		return
+	}
+	inv := 255 - sa
+	dstB := float64(c.Pix[offset+0])
+	dstG := float64(c.Pix[offset+1])
+	dstR := float64(c.Pix[offset+2])
+	dstA := float64(c.Pix[offset+3])
+	c.Pix[offset+0] = premulByte(sb + dstB*inv/255)
+	c.Pix[offset+1] = premulByte(sg + dstG*inv/255)
+	c.Pix[offset+2] = premulByte(sr + dstR*inv/255)
+	c.Pix[offset+3] = premulByte(sa + dstA*inv/255)
+}
+
+func premulByte(v float64) byte {
+	if v <= 0 {
+		return 0
+	}
+	if v >= 255 {
+		return 255
+	}
+	return byte(v + 0.5)
 }
 
 func bilinear(p00, p10, p01, p11 byte, fx, fy float64) byte {

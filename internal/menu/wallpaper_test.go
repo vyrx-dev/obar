@@ -3,7 +3,6 @@ package menu
 import (
 	"fmt"
 	"image"
-	"image/color"
 	"math"
 	"strings"
 	"testing"
@@ -589,13 +588,7 @@ func TestWallpaperRandomStartAndAppliedPathAreIndependent(t *testing.T) {
 	if !draw.slots[wallpaperSlotRange+2].applied || draw.slots[wallpaperSlotRange].path != cards[3].Path {
 		t.Fatalf("draw slots = selection %q applied slot %+v", draw.slots[wallpaperSlotRange].path, draw.slots[wallpaperSlotRange+2])
 	}
-	draw.slots[wallpaperSlotRange+2].path = cards[3].Path
-	_ = reflectedTest{
-		name: "remembered applied path does not change the random selection",
-	}
 }
-
-type reflectedTest struct{ name string }
 
 func TestWallpaperShortListDeduplicatesInDrawAndDemand(t *testing.T) {
 	for count := 1; count <= 4; count++ {
@@ -1374,4 +1367,449 @@ func newWallpaperBenchState(b *testing.B) *wallpaperTestState {
 	return state
 }
 
-var _ = color.RGBA{}
+func wallpaperPositions(draw *wallpaperDraw, offset float64) map[string]float64 {
+	positions := make(map[string]float64)
+	if draw == nil {
+		return positions
+	}
+	for _, slot := range draw.slots {
+		if slot.present {
+			positions[slot.path] = float64(slot.slot) + offset
+		}
+	}
+	return positions
+}
+
+func TestWallpaperShortListContinuityAndSettlement(t *testing.T) {
+	// Two items stepping right keep item 0 at visual 0 (slot -1) on the first
+	// frame and slide it smoothly to -1 without wrapping to +2.
+	state := newWallpaperTestMenu(t, wallpaperTestCards(2), "", false)
+	m := state.menu
+	update := m.wallpaperStepLocked(1)
+	if update != nil {
+		update()
+	}
+	draw := m.drawState.Load().wallpaper
+	if draw.slots[wallpaperSlotRange].path != wallpaperTestCards(2)[1].Path {
+		t.Fatalf("first frame centre = %q", draw.slots[wallpaperSlotRange].path)
+	}
+	offset := m.wallpaperOffsetFloat()
+	if math.Abs(offset-1) > 1e-9 {
+		t.Fatalf("first frame offset = %v, want 1", offset)
+	}
+	first := wallpaperPositions(draw, offset)
+	if math.Abs(first[wallpaperTestCards(2)[0].Path]) > 1e-9 {
+		t.Fatalf("item 0 first frame position = %v, want 0", first[wallpaperTestCards(2)[0].Path])
+	}
+	foundSlot := int32(-99)
+	for _, slot := range draw.slots {
+		if slot.present && slot.path == wallpaperTestCards(2)[0].Path {
+			foundSlot = int32(slot.slot)
+		}
+	}
+	if foundSlot != -1 {
+		t.Fatalf("item 0 first frame slot = %d, want -1", foundSlot)
+	}
+	base := state.now
+	for ms := 10; ms <= 180; ms += 10 {
+		state.now = base.Add(time.Duration(ms) * time.Millisecond)
+		m.frameStep()
+		draw = m.drawState.Load().wallpaper
+		offset = m.wallpaperOffsetFloat()
+		pos := wallpaperPositions(draw, offset)
+		want0 := -float64(ms) / 180
+		if got := pos[wallpaperTestCards(2)[0].Path]; got > 0.001 || got < -1.001 {
+			t.Fatalf("%dms item 0 position = %v, out of range", ms, got)
+		}
+		if got := pos[wallpaperTestCards(2)[1].Path]; got < -0.001 || got > 1.001 {
+			t.Fatalf("%dms item 1 position = %v, out of range", ms, got)
+		}
+		_ = want0
+	}
+	draw = m.drawState.Load().wallpaper
+	final := wallpaperPositions(draw, m.wallpaperOffsetFloat())
+	if math.Abs(final[wallpaperTestCards(2)[0].Path]+1) > 1e-9 {
+		t.Fatalf("settled item 0 position = %v, want -1", final[wallpaperTestCards(2)[0].Path])
+	}
+	if math.Abs(final[wallpaperTestCards(2)[1].Path]) > 1e-9 || draw.slots[wallpaperSlotRange].path != wallpaperTestCards(2)[1].Path {
+		t.Fatalf("settled item 1 position = %v centre=%q", final[wallpaperTestCards(2)[1].Path], draw.slots[wallpaperSlotRange].path)
+	}
+
+	// Step, retarget/reverse mid-flight, and settle for list lengths 2, 3, 4:
+	// first-frame identity stays fixed, active frames move uniformly, and the
+	// final selection settles at the centre with every item present once.
+	for _, count := range []int{2, 3, 4} {
+		t.Run(fmt.Sprintf("count%d", count), func(t *testing.T) {
+			cards := wallpaperTestCards(count)
+			state := newWallpaperTestMenu(t, cards, "", false)
+			m := state.menu
+			initialDraw := m.drawState.Load().wallpaper
+			initial := wallpaperPositions(initialDraw, 0)
+			if len(initial) != count {
+				t.Fatalf("initial items = %d, want %d", len(initial), count)
+			}
+			update := m.wallpaperStepLocked(1)
+			if update != nil {
+				update()
+			}
+			firstOffset := m.wallpaperOffsetFloat()
+			firstDraw := m.drawState.Load().wallpaper
+			first := wallpaperPositions(firstDraw, firstOffset)
+			for _, card := range cards {
+				if got, ok := first[card.Path]; !ok || math.Abs(got-initial[card.Path]) > 1e-9 {
+					t.Fatalf("first frame %q = %v ok=%v, want %v", card.Path, got, ok, initial[card.Path])
+				}
+			}
+			state.now = state.now.Add(45 * time.Millisecond)
+			m.frameStep()
+			midOffset := m.wallpaperOffsetFloat()
+			midDraw := m.drawState.Load().wallpaper
+			mid := wallpaperPositions(midDraw, midOffset)
+			delta := midOffset - firstOffset
+			for _, card := range cards {
+				got, ok := mid[card.Path]
+				if !ok {
+					t.Fatalf("mid-flight %q missing", card.Path)
+				}
+				if math.Abs((got-first[card.Path])-delta) > 1e-6 {
+					t.Fatalf("mid-flight %q moved %v, want %v", card.Path, got-first[card.Path], delta)
+				}
+			}
+			// Reverse back to the original selection; the two active cards stay
+			// continuous through the retarget and settlement.
+			update = m.wallpaperStepLocked(-1)
+			if update != nil {
+				update()
+			}
+			reverseDraw := m.drawState.Load().wallpaper
+			reverseOffset := m.wallpaperOffsetFloat()
+			reversed := wallpaperPositions(reverseDraw, reverseOffset)
+			for i := 0; i < min(count, 2); i++ {
+				card := cards[i]
+				if got := reversed[card.Path]; math.Abs(got-mid[card.Path]) > 1e-9 {
+					t.Fatalf("reversal %q jumped %v -> %v", card.Path, mid[card.Path], got)
+				}
+			}
+			state.now = state.now.Add(240 * time.Millisecond)
+			m.frameStep()
+			settledDraw := m.drawState.Load().wallpaper
+			settled := wallpaperPositions(settledDraw, m.wallpaperOffsetFloat())
+			if len(settled) != count {
+				t.Fatalf("settled items = %d, want %d", len(settled), count)
+			}
+			if settledDraw.slots[wallpaperSlotRange].path != cards[0].Path {
+				t.Fatalf("settled centre = %q, want %q", settledDraw.slots[wallpaperSlotRange].path, cards[0].Path)
+			}
+			for _, card := range cards {
+				if got := settled[card.Path]; math.Abs(got-initial[card.Path]) > 1e-9 {
+					t.Fatalf("settled %q position = %v, want %v", card.Path, got, initial[card.Path])
+				}
+			}
+		})
+	}
+}
+
+func TestWallpaperAnimationSweepAllScalesStaysValid(t *testing.T) {
+	for _, scale := range []int32{1, 2, 3} {
+		state := newWallpaperTestMenu(t, wallpaperTestCards(10), "", false)
+		m := state.menu
+		m.scale = scale
+		m.cardWidth = theme.WallpaperMenuWidth
+		m.height = m.wallpaperCardHeightLocked()
+		m.surfaceW, m.surfaceH = m.cardWidth, m.height
+		m.publishDrawStateLocked()
+		for range 9 {
+			req := m.wallpaperRequestLocked()
+			if req == nil {
+				break
+			}
+			req()
+			need := m.wallpaper.inFlight
+			thumb := wallpaperTestThumbnail(need)
+			m.SetWallpaperThumbnail(need, thumb, need.SideThumbnail(thumb))
+		}
+		draw := m.drawState.Load().wallpaper
+		loaded := false
+		if draw != nil {
+			for _, slot := range draw.slots {
+				if slot.present && slot.large != nil {
+					loaded = true
+					break
+				}
+			}
+		}
+		if !loaded {
+			t.Fatalf("scale %d sweep had no loaded thumbnails", scale)
+		}
+		base := state.now
+		update := m.wallpaperStepLocked(1)
+		if update != nil {
+			update()
+		}
+		width, height := m.surfaceW*scale, m.surfaceH*scale
+		pix := make([]byte, width*height*4)
+		for ms := 0; ms <= 180; ms += 2 {
+			state.now = base.Add(time.Duration(ms) * time.Millisecond)
+			m.frameStep()
+			clear(pix)
+			m.draw(pix, width, height, width*4, scale)
+			opaque := 0
+			for off := 3; off < len(pix); off += 4 {
+				if pix[off] != 0 {
+					opaque++
+					if opaque > 64 {
+						break
+					}
+				}
+			}
+			if opaque <= 64 {
+				t.Fatalf("scale %d ms %d draw produced no visible pixels", scale, ms)
+			}
+		}
+	}
+}
+
+func TestWallpaperSearchBoxClearAtCardOriginOnExpandedAndSlidingSurface(t *testing.T) {
+	icon, err := render.LoadFace(theme.NerdFontPattern, 14)
+	if err != nil {
+		t.Skipf("icon font unavailable: %v", err)
+	}
+	for _, progress := range []int32{1000, 550} {
+		t.Run(fmt.Sprintf("progress%d", progress), func(t *testing.T) {
+			state := newWallpaperTestMenu(t, wallpaperTestCards(5), "", false)
+			m := state.menu
+			m.faces.Action = icon
+			m.faces.EventIcon = icon
+			m.anchor = AnchorCenter
+			m.cardWidth = theme.WallpaperMenuWidth
+			m.height = m.wallpaperCardHeightLocked()
+			m.surfaceW, m.surfaceH = theme.WallpaperMenuWidth, 280
+			m.progress.Store(int64(progress))
+			m.publishDrawStateLocked()
+			m.handleKey(wl.KeyEvent{Rune: 'x'})
+			if m.wallpaper.query != "x" || !m.wallpaper.searching {
+				t.Fatalf("search input = %q searching=%v", m.wallpaper.query, m.wallpaper.searching)
+			}
+			before := drawSlideTest(m, m.surfaceW, m.surfaceH)
+			card, plate, ok := m.cardRects(m.drawState.Load(), m.surfaceW, m.surfaceH, 1, m.progressValue())
+			if !ok {
+				t.Fatal("no card rects")
+			}
+			layout := wallpaperLayoutFor(m.cardWidth, m.height, 1, 0)
+			searchX := card.x + layout.search.x + layout.search.w/2
+			searchY := card.y + layout.search.y
+			if searchX < plate.x || searchX >= plate.x+plate.w || searchY < plate.y || searchY >= plate.y+plate.h {
+				t.Fatalf("search point %d,%d outside plate %+v", searchX, searchY, plate)
+			}
+			if got := redAt(before, searchX, searchY); got != theme.AccentForeground.R {
+				t.Fatalf("search border at card origin = %#x, want %#x", got, theme.AccentForeground.R)
+			}
+			clearX := card.x + layout.clear.x + layout.clear.w/2
+			clearY := card.y + layout.clear.y + layout.clear.h/2
+			_, _, update, _ := m.wallpaperPressLocked(clearX, clearY, wl.BtnLeft)
+			if update != nil {
+				update()
+			}
+			if m.wallpaper.query != "" {
+				t.Fatalf("clear hit at card origin left query %q", m.wallpaper.query)
+			}
+			after := drawSlideTest(m, m.surfaceW, m.surfaceH)
+			diff := 0
+			for y := card.y + layout.clear.y; y < card.y+layout.clear.y+layout.clear.h; y++ {
+				for x := card.x + layout.clear.x; x < card.x+layout.clear.x+layout.clear.w; x++ {
+					off := int(y)*int(before.Stride) + int(x)*4
+					if before.Pix[off] != after.Pix[off] || before.Pix[off+1] != after.Pix[off+1] ||
+						before.Pix[off+2] != after.Pix[off+2] || before.Pix[off+3] != after.Pix[off+3] {
+						diff++
+					}
+				}
+			}
+			if diff == 0 {
+				t.Fatal("clear glyph did not render inside its card-origin rect")
+			}
+		})
+	}
+}
+
+func TestWallpaperCardBordersIntactAfterCarouselClip(t *testing.T) {
+	state := newWallpaperTestMenu(t, wallpaperTestCards(5), "", false)
+	m := state.menu
+	m.anchor = AnchorCenter
+	m.publishDrawStateLocked()
+	canvas := drawSlideTest(m, m.surfaceW, m.surfaceH)
+	card := m.cardRectLocked()
+	midY := card.y + card.h/2
+	if got := redAt(canvas, card.x, midY); got != theme.MenuDivider.R {
+		t.Fatalf("left vertical border = %#x, want %#x", got, theme.MenuDivider.R)
+	}
+	if got := redAt(canvas, card.x+card.w-1, midY); got != theme.MenuDivider.R {
+		t.Fatalf("right vertical border = %#x, want %#x", got, theme.MenuDivider.R)
+	}
+	if got := redAt(canvas, card.x+card.w/2, card.y); got != theme.MenuDivider.R {
+		t.Fatalf("top border = %#x, want %#x", got, theme.MenuDivider.R)
+	}
+}
+
+func TestWallpaperNeedDemandWindowAndStaleDelivery(t *testing.T) {
+	cards := wallpaperTestCards(12)
+	state := newWallpaperTestMenu(t, cards, "", false)
+	m := state.menu
+	layout := m.wallpaperLayoutLocked(0)
+	fw, fh := layout.focalTarget()
+	sw, sh := layout.sideTarget()
+	needFor := func(card WallpaperCard) WallpaperNeed {
+		return WallpaperNeed{
+			Path: card.Path, Size: card.Size, ModTime: card.ModTime,
+			Width: fw, Height: fh, SideWidth: sw, SideHeight: sh, picker: m,
+		}
+	}
+	if m.wallpaperNeedCurrentLocked(needFor(cards[4])) {
+		t.Fatal("settled 7-slot window accepted the +4 outer slot")
+	}
+	if !m.wallpaperNeedCurrentLocked(needFor(cards[3])) {
+		t.Fatal("settled window rejected the +3 settled slot")
+	}
+	// Delivery outside the settled demand window is not cached.
+	outer := needFor(cards[4])
+	m.mu.Lock()
+	m.wallpaper.inFlight = outer
+	m.mu.Unlock()
+	thumb := wallpaperTestThumbnail(outer)
+	m.SetWallpaperThumbnail(outer, thumb, outer.SideThumbnail(thumb))
+	if len(m.wallpaper.thumbs) != 0 {
+		t.Fatalf("out-of-window delivery cached %d thumbnails", len(m.wallpaper.thumbs))
+	}
+	// A two-slot directional right transition adds the -4 outer slot only.
+	update := m.wallpaperStepLocked(2)
+	if update != nil {
+		update()
+	}
+	if m.wallpaperNeedCurrentLocked(needFor(cards[6])) {
+		t.Fatal("directional window accepted an unlisted +4 slot")
+	}
+	if !m.wallpaperNeedCurrentLocked(needFor(cards[10])) {
+		t.Fatal("directional window rejected the exposed -4 slot")
+	}
+}
+
+func TestWallpaperOpenMissingDirectoryCachesInitialPlaceholder(t *testing.T) {
+	m := slideTestMenu(t, theme.BarBottom, 100, 100)
+	m.output = &wl.Output{}
+	m.cardWidth = 0
+	m.surfaceW, m.surfaceH = 0, 0
+	m.open = true
+	_ = m.OpenWallpaperPicker(nil, "wallpaper directory missing", false, func(int) int { return 0 }, nil, nil)
+	draw := m.drawState.Load()
+	if draw == nil || draw.wallpaper == nil {
+		t.Fatal("missing-directory picker published no draw state")
+	}
+	if draw.wallpaper.emptyText != "wallpaper directory missing" {
+		t.Fatalf("empty text = %q", draw.wallpaper.emptyText)
+	}
+	if draw.wallpaper.placeText != wallpaperSearchPlaceholder || draw.wallpaper.placeWidth <= 0 {
+		t.Fatalf("initial placeholder = %q width %d, want cached placeholder", draw.wallpaper.placeText, draw.wallpaper.placeWidth)
+	}
+	if m.surfaceW != theme.WallpaperMenuWidth || m.surfaceH != m.wallpaperCardHeightLocked() {
+		t.Fatalf("surface = %dx%d, want wallpaper card %dx%d", m.surfaceW, m.surfaceH, m.cardWidth, m.height)
+	}
+	canvas := drawSlideTest(m, m.surfaceW, m.surfaceH)
+	layout := wallpaperLayoutFor(m.cardWidth, m.height, 1, 0)
+	textX, textW := layout.searchTextArea()
+	ink := 0
+	for y := layout.search.y + 4; y < layout.search.y+layout.search.h-4; y++ {
+		for x := textX; x < textX+textW; x++ {
+			if redAt(canvas, x, y) != theme.MenuBoxFill.R {
+				ink++
+			}
+		}
+	}
+	if ink == 0 {
+		t.Fatal("initial search placeholder rendered no pixels")
+	}
+}
+
+func TestWallpaperFallbackDrawsZeroAllocations(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		cards    []WallpaperCard
+		empty    string
+		scanning bool
+		tooSmall bool
+		errorRow bool
+	}{
+		{name: "empty", cards: nil, empty: "wallpaper directory missing"},
+		{name: "error", cards: wallpaperTestCards(4), errorRow: true},
+		{name: "too_small", cards: wallpaperTestCards(4), tooSmall: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := newWallpaperTestMenu(t, tc.cards, tc.empty, tc.scanning)
+			m := state.menu
+			if tc.tooSmall {
+				m.cardWidth, m.surfaceW = 110, 110
+				m.height = m.wallpaperCardHeightLocked()
+				m.surfaceH = m.height
+				m.publishDrawStateLocked()
+			}
+			if tc.errorRow {
+				m.SetWallpaperError("could not apply wallpaper")
+			}
+			width, height := m.surfaceW, m.surfaceH
+			pix := make([]byte, width*height*4)
+			m.draw(pix, width, height, width*4, 1)
+			allocs := testing.AllocsPerRun(10, func() {
+				m.draw(pix, width, height, width*4, 1)
+			})
+			if allocs != 0 {
+				t.Fatalf("fallback draw allocations = %v, want 0", allocs)
+			}
+		})
+	}
+}
+
+func TestWallpaperConfiguredGeometryResequencesAndResetsMotion(t *testing.T) {
+	state := newWallpaperTestMenu(t, wallpaperTestCards(8), "", false)
+	m := state.menu
+	m.cardWidth, m.surfaceW = theme.WallpaperMenuWidth, theme.WallpaperMenuWidth
+	m.height = m.wallpaperCardHeightLocked()
+	m.surfaceH = m.height
+	m.publishDrawStateLocked()
+	update := m.wallpaperStepLocked(1)
+	if update != nil {
+		update()
+	}
+	m.animMu.Lock()
+	active := m.wallpaperMotion.Active
+	m.animMu.Unlock()
+	if !active {
+		t.Fatal("wide step did not start motion")
+	}
+	first := m.wallpaper.inFlight
+	if first.Path == "" {
+		t.Fatal("no in-flight request before resize")
+	}
+	m.wallpaperConfigured(296, 235)
+	layout := m.wallpaperLayoutLocked(0)
+	if !layout.focalOnly || layout.k != 16 {
+		t.Fatalf("resized layout = k%d focalOnly=%v, want focal-only", layout.k, layout.focalOnly)
+	}
+	m.animMu.Lock()
+	motion := m.wallpaperMotion
+	m.animMu.Unlock()
+	if motion.Active || motion.Pending != 0 || math.Float64frombits(m.wallpaperOffset.Load()) != 0 {
+		t.Fatalf("resize into focal-only kept motion %+v offset %v", motion, m.wallpaperOffsetFloat())
+	}
+	second := m.wallpaper.inFlight
+	if second.Path == "" {
+		t.Fatal("resize did not schedule a replacement request")
+	}
+	if second.Seq <= first.Seq {
+		t.Fatalf("resize request seq = %d, want newer than %d", second.Seq, first.Seq)
+	}
+	// An out-of-order older completion cannot clear or displace the newer request.
+	before := m.wallpaper.inFlight
+	oldThumb := wallpaperTestThumbnail(first)
+	m.SetWallpaperThumbnail(first, oldThumb, first.SideThumbnail(oldThumb))
+	if m.wallpaper.inFlight != before {
+		t.Fatalf("stale completion changed in-flight %+v -> %+v", before, m.wallpaper.inFlight)
+	}
+}

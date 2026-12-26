@@ -784,3 +784,112 @@ func BenchmarkWallpaperSettledRoundDraw(b *testing.B) {
 		canvas.DrawImageRoundRect(img, 224, 48, 10)
 	}
 }
+
+func TestDrawImageRoundRectFractionalClampsSourceCoordinates(t *testing.T) {
+	img := solidNRGBA(4, 4, color.NRGBA{R: 0x40, G: 0x80, B: 0xc0, A: 0xff})
+	canvas := &Canvas{Pix: make([]byte, 4*4*4), W: 4, H: 4, Stride: 16}
+	// The continuous rect ends at 2.2, so pixel (2,2) has partial 4x4
+	// coverage even though its centre 2.5 maps past the last texel.
+	canvas.DrawImageRoundRectFractional(img, 0.7, 0.7, 1.5, 1.5, 0)
+	visible := false
+	for i := 3; i < len(canvas.Pix); i += 4 {
+		if canvas.Pix[i] > 0 {
+			visible = true
+			break
+		}
+	}
+	if !visible {
+		t.Fatal("clamped fractional draw produced no visible pixels")
+	}
+	// A rect whose partially-covered pixel centres fall off both sides must
+	// also stay inside the source without panicking.
+	canvas2 := &Canvas{Pix: make([]byte, 6*6*4), W: 6, H: 6, Stride: 24}
+	canvas2.DrawImageRoundRectFractional(img, -1.7, -1.7, 4.4, 4.4, 2)
+}
+
+func TestDrawImageRoundRectFractionalPremultipliesTransparentEdge(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 1))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 255, G: 255, B: 255, A: 255})
+	img.SetNRGBA(1, 0, color.NRGBA{})
+	canvas := &Canvas{Pix: make([]byte, 2*4), W: 2, H: 1, Stride: 8}
+	canvas.DrawImageRoundRectFractional(img, -0.5, 0, 2, 1, 0)
+	// Pixel 0 maps to source x=0.5: halfway between opaque white and
+	// transparent black. Premultiplied bilinear gives ~128 premul white, not
+	// the ~64 produced by interpolating straight colour and alpha separately.
+	got := color.RGBA{R: canvas.Pix[2], G: canvas.Pix[1], B: canvas.Pix[0], A: canvas.Pix[3]}
+	if got.R < 126 || got.R > 130 || got.G < 126 || got.G > 130 || got.B < 126 || got.B > 130 || got.A < 126 || got.A > 130 {
+		t.Fatalf("premultiplied midpoint = %+v, want ~128 white", got)
+	}
+}
+
+func TestDrawImageRoundRectSubimagePaddedAndOffsetRect(t *testing.T) {
+	parentRect := image.Rect(3, 2, 19, 12)
+	parent := &image.NRGBA{Pix: make([]byte, 76*parentRect.Dy()), Stride: 76, Rect: parentRect}
+	for y := parentRect.Min.Y; y < parentRect.Max.Y; y++ {
+		for x := parentRect.Min.X; x < parentRect.Max.X; x++ {
+			parent.SetNRGBA(x, y, color.NRGBA{
+				R: uint8(20 + (x-parentRect.Min.X)*11),
+				G: uint8(30 + (y-parentRect.Min.Y)*13),
+				B: uint8(40 + (x+y)&0x7f),
+				A: 0xff,
+			})
+		}
+	}
+	negativeRect := image.Rect(-9, -4, 7, 6)
+	negativeParent := &image.NRGBA{Pix: make([]byte, 76*negativeRect.Dy()), Stride: 76, Rect: negativeRect}
+	for y := negativeRect.Min.Y; y < negativeRect.Max.Y; y++ {
+		for x := negativeRect.Min.X; x < negativeRect.Max.X; x++ {
+			negativeParent.SetNRGBA(x, y, color.NRGBA{
+				R: uint8(25 + (x-negativeRect.Min.X)*9),
+				G: uint8(35 + (y-negativeRect.Min.Y)*15),
+				B: uint8(45 + (x-y)&0x7f),
+				A: 0xff,
+			})
+		}
+	}
+	cases := []struct {
+		name   string
+		parent *image.NRGBA
+		rect   image.Rectangle
+	}{
+		{"positive_min", parent, image.Rect(6, 5, 14, 10)},
+		{"negative_min", negativeParent, image.Rect(-6, -1, 2, 4)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sub := tc.parent.SubImage(tc.rect).(*image.NRGBA)
+			if sub.Rect != tc.rect || sub.Stride != tc.parent.Stride {
+				t.Fatalf("subimage = rect %v stride %d, want %v stride %d", sub.Rect, sub.Stride, tc.rect, tc.parent.Stride)
+			}
+			bounds := sub.Bounds()
+			for _, radius := range []int32{0, 2} {
+				fractional := &Canvas{Pix: make([]byte, 20*12*4), W: 20, H: 12, Stride: 20 * 4}
+				fractional.DrawImageRoundRectFractional(sub, 2, 1, float64(bounds.Dx()), float64(bounds.Dy()), float64(radius))
+				fast := &Canvas{Pix: make([]byte, 20*12*4), W: 20, H: 12, Stride: 20 * 4}
+				fast.DrawImageRoundRect(sub, 2, 1, radius)
+				for i := range fast.Pix {
+					if fast.Pix[i] != fractional.Pix[i] {
+						t.Fatalf("radius %d byte %d fast=%d fractional=%d", radius, i, fast.Pix[i], fractional.Pix[i])
+					}
+				}
+				if radius == 0 {
+					for y := 0; y < bounds.Dy(); y++ {
+						for x := 0; x < bounds.Dx(); x++ {
+							want := sub.NRGBAAt(bounds.Min.X+x, bounds.Min.Y+y)
+							off := (1+y)*int(fractional.Stride) + (2+x)*4
+							got := color.NRGBA{
+								R: fractional.Pix[off+2],
+								G: fractional.Pix[off+1],
+								B: fractional.Pix[off+0],
+								A: fractional.Pix[off+3],
+							}
+							if got != want {
+								t.Fatalf("pixel (%d,%d) = %+v, want %+v", x, y, got, want)
+							}
+						}
+					}
+				}
+			}
+		})
+	}
+}
