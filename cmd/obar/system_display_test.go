@@ -3,11 +3,43 @@ package main
 import (
 	"testing"
 
+	"github.com/vyrx-dev/obar/internal/bar"
+	"github.com/vyrx-dev/obar/internal/modules"
+	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/system"
+	"github.com/vyrx-dev/obar/internal/theme"
 )
 
 func allSystemEnabled() enabledSystemModules {
-	return enabledSystemModules{cpu: true, memory: true, disk: true, recording: true}
+	return enabledSystemModules{
+		cpu: true, memory: true, disk: true, recording: true,
+	}
+}
+
+func iconOnlySystemEnabled() enabledSystemModules {
+	return enabledSystemModules{
+		cpu: true, memory: true, disk: true, recording: true,
+		cpuIconOnly: true, memoryIconOnly: true, diskIconOnly: true,
+	}
+}
+
+func testGlyphFaces(t *testing.T) *render.FaceSet {
+	t.Helper()
+	primary, err := render.LoadFace(theme.WorkspaceFontPattern, float64(theme.FontSize))
+	if err != nil {
+		t.Skipf("font unavailable: %v", err)
+	}
+	icon, err := render.LoadFace(theme.NerdFontPattern, float64(theme.ModuleIconSize))
+	if err != nil {
+		t.Skipf("icon font unavailable: %v", err)
+	}
+	faces := &render.FaceSet{Primary: primary, Bold: primary, Icon: icon}
+	for _, id := range []string{"cpu", "memory", "disk"} {
+		if !modules.HasGlyph(faces, id) {
+			t.Skipf("icon font missing %q glyph", id)
+		}
+	}
+	return faces
 }
 
 func TestSystemDisplayFromIgnoresSubTenthMemoryDrift(t *testing.T) {
@@ -121,5 +153,140 @@ func TestSystemDisplayFromIgnoresCPUWhenDisabled(t *testing.T) {
 	if got := systemDisplayFrom(a, enabled); got != systemDisplayFrom(b, enabled) {
 		t.Fatalf("CPU change invalidated the display while CPU is disabled: %+v vs %+v",
 			systemDisplayFrom(a, enabled), systemDisplayFrom(b, enabled))
+	}
+}
+
+func TestSystemDisplayFromIconOnlySuppressesDetailUnlessCritical(t *testing.T) {
+	enabled := iconOnlySystemEnabled()
+	base := system.Snapshot{
+		CPUPercent:  11,
+		CPUOK:       true,
+		MemoryGiB:   5.6,
+		MemoryOK:    true,
+		DiskPercent: 55,
+		DiskOK:      true,
+	}
+	quiet := base
+	quiet.CPUPercent = 90
+	quiet.MemoryGiB = 8.2
+	quiet.DiskPercent = 88
+	if got, want := systemDisplayFrom(quiet, enabled), systemDisplayFrom(base, enabled); got != want {
+		t.Fatalf("icon-only detail drift repainted: %+v, want %+v", got, want)
+	}
+
+	critical := base
+	critical.CPUPercent = theme.CPUCriticalUsage
+	if systemDisplayFrom(critical, enabled) == systemDisplayFrom(base, enabled) {
+		t.Fatal("icon-only CPU crossing the critical threshold was suppressed")
+	}
+	unavailable := base
+	unavailable.CPUOK = false
+	if systemDisplayFrom(unavailable, enabled) == systemDisplayFrom(base, enabled) {
+		t.Fatal("icon-only CPU availability change was suppressed")
+	}
+	noMemory := base
+	noMemory.MemoryOK = false
+	if systemDisplayFrom(noMemory, enabled) == systemDisplayFrom(base, enabled) {
+		t.Fatal("icon-only memory availability change was suppressed")
+	}
+	noDisk := base
+	noDisk.DiskOK = false
+	if systemDisplayFrom(noDisk, enabled) == systemDisplayFrom(base, enabled) {
+		t.Fatal("icon-only disk availability change was suppressed")
+	}
+}
+
+func TestSystemDisplayFromIconTextKeepsValueDetail(t *testing.T) {
+	enabled := enabledSystemModules{
+		cpu: true, memory: true, disk: true,
+	}
+	base := system.Snapshot{CPUPercent: 11, CPUOK: true, MemoryGiB: 5.6, MemoryOK: true, DiskPercent: 55, DiskOK: true}
+	changed := base
+	changed.CPUPercent = 12
+	if systemDisplayFrom(changed, enabled) == systemDisplayFrom(base, enabled) {
+		t.Fatal("icon+text CPU percent change was suppressed")
+	}
+	changed = base
+	changed.MemoryGiB = 5.7
+	if systemDisplayFrom(changed, enabled) == systemDisplayFrom(base, enabled) {
+		t.Fatal("icon+text memory change was suppressed")
+	}
+	changed = base
+	changed.DiskPercent = 56
+	if systemDisplayFrom(changed, enabled) == systemDisplayFrom(base, enabled) {
+		t.Fatal("icon+text disk change was suppressed")
+	}
+}
+
+func TestSystemDisplayGlyphUnavailableKeepsNumericDetail(t *testing.T) {
+	layout := bar.Layout{Right: []bar.ModuleID{bar.ModuleCPU, bar.ModuleMemory, bar.ModuleDisk}}
+	display := newModuleDisplayState(nil, nil)
+	available := testGlyphFaces(t)
+	faces := []*render.FaceSet{available, &render.FaceSet{}}
+
+	if enabled := enabledSystemModulesFrom(layout, display, faces); enabled.cpuIconOnly || enabled.memoryIconOnly || enabled.diskIconOnly {
+		t.Fatalf("unavailable glyph was treated as icon-only: %+v", enabled)
+	}
+	if enabled := enabledSystemModulesFrom(layout, display, nil); enabled.cpuIconOnly || enabled.memoryIconOnly || enabled.diskIconOnly {
+		t.Fatalf("no active bars were treated as icon-only: %+v", enabled)
+	}
+	if enabled := enabledSystemModulesFrom(layout, display, []*render.FaceSet{available}); !enabled.cpuIconOnly || !enabled.memoryIconOnly || !enabled.diskIconOnly {
+		t.Fatalf("available glyphs were not icon-only: %+v", enabled)
+	}
+
+	base := system.Snapshot{
+		CPUPercent:  11,
+		CPUOK:       true,
+		MemoryGiB:   5.6,
+		MemoryOK:    true,
+		DiskPercent: 55,
+		DiskOK:      true,
+	}
+	baseline := systemDisplayStateFor(base, layout, display, faces)
+	for _, tc := range []struct {
+		name   string
+		mutate func(*system.Snapshot)
+	}{
+		{"cpu", func(s *system.Snapshot) { s.CPUPercent = 12 }},
+		{"memory", func(s *system.Snapshot) { s.MemoryGiB = 5.7 }},
+		{"disk", func(s *system.Snapshot) { s.DiskPercent = 56 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := base
+			tc.mutate(&changed)
+			if got := systemDisplayStateFor(changed, layout, display, faces); got == baseline {
+				t.Fatalf("%s change was suppressed while its glyph was unavailable: %+v", tc.name, got)
+			}
+		})
+	}
+}
+
+func TestSystemDisplayBaselineResetsAfterModeToggle(t *testing.T) {
+	layout := bar.Layout{Right: []bar.ModuleID{bar.ModuleCPU}}
+	display := newModuleDisplayState(nil, nil)
+	faces := []*render.FaceSet{testGlyphFaces(t)}
+
+	var gate systemDisplayGate
+	if !gate.shouldRepaint(systemDisplayStateFor(system.Snapshot{CPUPercent: 37, CPUOK: true}, layout, display, faces)) {
+		t.Fatal("initial icon-only snapshot did not trigger repaint")
+	}
+	if gate.shouldRepaint(systemDisplayStateFor(system.Snapshot{CPUPercent: 42, CPUOK: true}, layout, display, faces)) {
+		t.Fatal("icon-only numeric drift triggered an unexpected repaint")
+	}
+
+	// Simulate right-click toggling icon+text while the bar paints 37% and the
+	// worker publishes 0% before the main loop handles the pending update.
+	display.toggleLabel("cpu")
+	if display.mode("cpu") != modules.ModeIconText {
+		t.Fatalf("cpu mode = %v, want icon+text", display.mode("cpu"))
+	}
+	gate.reset()
+
+	zero := systemDisplayStateFor(system.Snapshot{CPUPercent: 0, CPUOK: true}, layout, display, faces)
+	if !gate.shouldRepaint(zero) {
+		t.Fatal("pending 0% reading was swallowed after mode toggle baseline reset")
+	}
+	if gate.shouldRepaint(zero) {
+		t.Fatal("duplicate 0% reading triggered a redundant repaint")
 	}
 }

@@ -7,19 +7,40 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// DrawWiFi draws the MDI Wi-Fi glyph, or the text label in text mode, to the
-// left of the volume module and returns the left and right edges. Disconnected
-// state uses F092E. No SSID and no number are drawn in icon mode; ethernet
-// always keeps its text label.
-func DrawWiFi(canvas *render.Canvas, faces *render.FaceSet, scale, volumeLeft int32, label string, strength uint8, hasStrength, disconnected, wireless bool, connectivity uint32, mode Mode) (int32, int32) {
+// DrawWiFi draws the MDI Wi-Fi glyph or the text label to the left of the
+// volume module and returns the left and right edges. Ethernet always keeps its
+// text label. Disconnected wireless uses the red off glyph alone in icon modes
+// and "wifi --" in text mode; a live connection fits the SSID within the shared
+// name cap.
+func DrawWiFi(canvas *render.Canvas, faces *render.FaceSet, scale, volumeLeft int32, name string, strength uint8, hasStrength, disconnected, wireless bool, connectivity uint32, mode Mode) (int32, int32) {
 	foreground := wifiForeground(disconnected)
-	if mode != ModeText && wireless {
-		icon := wifiIconFor(strength, hasStrength, disconnected, connectivity)
+	if !wireless {
+		label := "eth"
+		if name != "" {
+			label = "eth " + name
+		}
+		return drawRightAlignedModule(canvas, faces, scale, volumeLeft, label, foreground)
+	}
+	if disconnected {
+		if mode == ModeText {
+			return drawRightAlignedModule(canvas, faces, scale, volumeLeft, "wifi --", foreground)
+		}
+		icon := wifiIconFor(strength, hasStrength, true, connectivity)
+		return drawModule(canvas, faces, scale, volumeLeft, mode, icon, "", "wifi --", foreground)
+	}
+	icon := wifiIconFor(strength, hasStrength, false, connectivity)
+	if mode == ModeIcon {
 		if hasModuleIcon(faces, icon) {
 			return drawRightAlignedIconModule(canvas, faces, scale, volumeLeft, icon, "", foreground)
 		}
+		return drawRightAlignedModule(canvas, faces, scale, volumeLeft, "wifi "+fitModuleName(faces, scale, name), foreground)
 	}
-	return drawRightAlignedModule(canvas, faces, scale, volumeLeft, label, foreground)
+	fitted := fitModuleName(faces, scale, name)
+	label := "wifi " + fitted
+	if mode == ModeText {
+		return drawRightAlignedModule(canvas, faces, scale, volumeLeft, label, foreground)
+	}
+	return drawModule(canvas, faces, scale, volumeLeft, mode, icon, fitted, label, foreground)
 }
 
 // wifiIconFor maps signal strength onto the five-step ladder: full at 60 %+,

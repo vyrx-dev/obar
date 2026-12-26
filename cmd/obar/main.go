@@ -149,19 +149,39 @@ type systemDisplayState struct {
 	recording   bool
 }
 
-// enabledSystemModules records which system modules the bar actually draws, so
-// a disabled module's readings are zeroed out and cannot invalidate the
-// repaint gate.
+// enabledSystemModules records which system modules the bar actually draws,
+// so a disabled module's readings are zeroed out and cannot invalidate the
+// repaint gate. A module is effectively icon-only only when every active bar
+// can render its glyph.
 type enabledSystemModules struct {
-	cpu       bool
-	memory    bool
-	disk      bool
-	recording bool
+	cpu            bool
+	memory         bool
+	disk           bool
+	recording      bool
+	cpuIconOnly    bool
+	memoryIconOnly bool
+	diskIconOnly   bool
 }
 
-// enabledSystemModulesFrom derives the enabled set from the bar layout: a
-// module is enabled when it appears in any section.
-func enabledSystemModulesFrom(layout bar.Layout) enabledSystemModules {
+// moduleIconOnly reports whether display selects icon-only mode for id and
+// every active bar can draw its glyph. With no active bars, or any bar missing
+// the glyph, the draw path falls back to the text label, so numeric detail
+// must stay in the repaint gate.
+func moduleIconOnly(display *moduleDisplayState, id string, faces []*render.FaceSet) bool {
+	if display == nil || display.mode(id) != modules.ModeIcon || len(faces) == 0 {
+		return false
+	}
+	for _, faceSet := range faces {
+		if !modules.HasGlyph(faceSet, id) {
+			return false
+		}
+	}
+	return true
+}
+
+// enabledSystemModulesFrom derives the enabled set and effective icon-only
+// state from the bar layout, display modes and active bar faces.
+func enabledSystemModulesFrom(layout bar.Layout, display *moduleDisplayState, faces []*render.FaceSet) enabledSystemModules {
 	var enabled enabledSystemModules
 	for _, section := range [][]bar.ModuleID{layout.Left, layout.Center, layout.Right} {
 		for _, id := range section {
@@ -177,31 +197,87 @@ func enabledSystemModulesFrom(layout bar.Layout) enabledSystemModules {
 			}
 		}
 	}
+	if enabled.cpu {
+		enabled.cpuIconOnly = moduleIconOnly(display, "cpu", faces)
+	}
+	if enabled.memory {
+		enabled.memoryIconOnly = moduleIconOnly(display, "memory", faces)
+	}
+	if enabled.disk {
+		enabled.diskIconOnly = moduleIconOnly(display, "disk", faces)
+	}
 	return enabled
 }
 
 // systemDisplayFrom projects a snapshot onto the modules the bar draws.
-// Disabled modules are zeroed out, and an unavailable reading normalises its
-// numeric value to 0, so a half-read snapshot repaints the same as an empty
-// slot.
+// Disabled modules are zeroed out, an unavailable reading normalises its
+// numeric value to 0, and effectively icon-only CPU/memory/disk ignore detail
+// they never paint: CPU only tracks its critical threshold, memory and disk
+// ignore numeric drift entirely. Icon+text and text modes keep the formatted
+// value's detail.
 func systemDisplayFrom(s system.Snapshot, enabled enabledSystemModules) systemDisplayState {
 	var state systemDisplayState
 	if enabled.cpu && s.CPUOK {
-		state.cpuPercent = s.CPUPercent
 		state.cpuOK = true
+		if enabled.cpuIconOnly {
+			if s.CPUPercent >= theme.CPUCriticalUsage {
+				state.cpuPercent = theme.CPUCriticalUsage
+			}
+		} else {
+			state.cpuPercent = s.CPUPercent
+		}
 	}
 	if enabled.memory && s.MemoryOK {
-		state.memLabel = fmt.Sprintf("%.1f", s.MemoryGiB)
 		state.memOK = true
+		if !enabled.memoryIconOnly {
+			state.memLabel = fmt.Sprintf("%.1f", s.MemoryGiB)
+		}
 	}
 	if enabled.disk && s.DiskOK {
-		state.diskPercent = s.DiskPercent
 		state.diskOK = true
+		if !enabled.diskIconOnly {
+			state.diskPercent = s.DiskPercent
+		}
 	}
 	if enabled.recording {
 		state.recording = s.Recording
 	}
 	return state
+}
+
+// systemDisplayStateFor projects a snapshot through the current display modes
+// and active bar glyph availability.
+func systemDisplayStateFor(snapshot system.Snapshot, layout bar.Layout, display *moduleDisplayState, faces []*render.FaceSet) systemDisplayState {
+	return systemDisplayFrom(snapshot, enabledSystemModulesFrom(layout, display, faces))
+}
+
+// systemDisplayGate tracks the last painted system display projection and
+// invalidates its baseline whenever display modes or active bars change so a
+// pending worker update is never compared against an unrendered snapshot.
+type systemDisplayGate struct {
+	last systemDisplayState
+	have bool
+}
+
+func (g *systemDisplayGate) reset() {
+	g.have = false
+}
+
+func (g *systemDisplayGate) shouldRepaint(next systemDisplayState) bool {
+	repaint := !g.have || next != g.last
+	g.last = next
+	g.have = true
+	return repaint
+}
+
+// activeBarFaces returns the face sets of every active bar so glyph
+// availability is checked across all outputs.
+func activeBarFaces(bars map[*wl.Output]*bar.Bar) []*render.FaceSet {
+	faces := make([]*render.FaceSet, 0, len(bars))
+	for _, b := range bars {
+		faces = append(faces, b.Faces())
+	}
+	return faces
 }
 
 // wifiRefreshID is the header's scan button. Network ids are access point
@@ -1250,9 +1326,11 @@ func main() {
 	githubAuthResults := make(chan githubAuthResult, 1)
 	var ghLabel atomic.Pointer[githubLabelValue]
 	ghLabel.Store(&githubLabelValue{})
-	textState := newTextModuleState(nil)
-	textSaves := newSaveSequencer(settings.SaveTextModules, func(err error) {
-		log.Printf("obar: text module setting: %v", err)
+	displayState := newModuleDisplayState(nil, nil)
+	moduleDisplaySaves := newSaveSequencer(func(save moduleDisplaySave) error {
+		return settings.SaveModuleDisplay(save.text, save.labels)
+	}, func(err error) {
+		log.Printf("obar: module display setting: %v", err)
 	})
 	layoutSaves := newSaveSequencer(settings.SaveModules, func(err error) {
 		log.Printf("obar: layout setting: %v", err)
@@ -1260,7 +1338,7 @@ func main() {
 	mediaPreferred := ""
 	if settingsErr == nil {
 		mediaPreferred = loadedSettings.MediaPlayer
-		textState = newTextModuleState(loadedSettings.TextModules)
+		displayState = newModuleDisplayState(loadedSettings.TextModules, loadedSettings.LabelModules)
 	}
 	var trayClient *tray.Client
 	var trayUpdates <-chan struct{}
@@ -1302,6 +1380,14 @@ func main() {
 	defer keyboard.Close()
 
 	bars := make(map[*wl.Output]*bar.Bar)
+	var systemDisplay systemDisplayGate
+	// resetSystemDisplayBaseline invalidates the cached repaint baseline after
+	// display modes or active bar glyph availability change so a pending worker
+	// update cannot be swallowed by comparing against a snapshot read after the
+	// bar already painted.
+	resetSystemDisplayBaseline := func() {
+		systemDisplay.reset()
+	}
 
 	// Reconcile is filled in once every card and backend variable exists; the
 	// open/close paths and the event loop all funnel through it.
@@ -1367,13 +1453,19 @@ func main() {
 
 	// The toggle updates every output immediately and persists off the dispatch
 	// path. A failed write keeps the in-memory state and logs once.
-	toggleTextModule := func(id string) {
-		ids := textState.toggle(id)
+	toggleModuleDisplay := func(id string, isLabel bool) {
+		var text, labels []string
+		if isLabel {
+			text, labels = displayState.toggleLabel(id)
+		} else {
+			text, labels = displayState.toggleText(id)
+		}
 		for _, b := range bars {
-			b.SetTextModules(ids)
+			b.SetModuleModes(text, labels)
 			b.Invalidate()
 		}
-		textSaves.persist(ids)
+		resetSystemDisplayBaseline()
+		moduleDisplaySaves.persist(moduleDisplaySave{text: text, labels: labels})
 	}
 
 	type pointerKind int
@@ -1819,8 +1911,6 @@ func main() {
 	var aiPanelOrder []string
 	var updateMenu *menu.Menu
 	var updateMenuBar *bar.Bar
-	var lastSystemDisplay systemDisplayState
-	var haveSystemDisplay bool
 
 	var githubMenu *menu.Menu
 	var githubMenuBar *bar.Bar
@@ -2709,6 +2799,7 @@ func main() {
 		layoutModules = modules
 		barLayout = bar.LayoutFromModules(modules)
 		demand.enabled = bar.EnabledModules(barLayout)
+		resetSystemDisplayBaseline()
 		targets := make([]layoutTarget, 0, len(bars))
 		for _, b := range bars {
 			targets = append(targets, b)
@@ -4937,7 +5028,8 @@ func main() {
 		if err != nil {
 			return fmt.Errorf("bar for output %q: %w", info.DisplayName, err)
 		}
-		b.SetTextModules(textState.list())
+		text, labels := displayState.lists()
+		b.SetModuleModes(text, labels)
 		b.SetLayout(barLayout)
 		b.SetTrayDrawer(trayDrawer)
 		b.SetMediaCompact(mediaCompact)
@@ -5005,6 +5097,7 @@ func main() {
 			})
 		}
 		bars[output] = b
+		resetSystemDisplayBaseline()
 		if barHidden {
 			b.SetVisible(false)
 		}
@@ -5031,6 +5124,7 @@ func main() {
 		}
 		b.Destroy()
 		delete(bars, output)
+		resetSystemDisplayBaseline()
 		notifyGroup.Remove(output)
 		notifyServer.SetScale(notificationScale(bars))
 		syncAllNotifications()
@@ -5172,6 +5266,7 @@ func main() {
 	}
 
 	currentReloadLive := func() layoutReloadState {
+		text, labels := displayState.lists()
 		return layoutReloadState{
 			BarState:      barState,
 			Edge:          barPlacement.Position,
@@ -5182,7 +5277,8 @@ func main() {
 			DiskPaths:     diskPaths,
 			MediaPlayer:   mediaPreferred,
 			WallpaperDir:  wallpaperDir,
-			TextModules:   textState.list(),
+			TextModules:   text,
+			LabelModules:  labels,
 			Modules:       layoutModules,
 		}
 	}
@@ -5257,17 +5353,14 @@ func main() {
 			}
 			applyWorkspaceStyle(targets, workspaceStyle)
 		}
-		if changes.TextModules {
-			ids := next.TextModules
-			if ids == nil {
-				ids = []string{}
-			}
-			textState = newTextModuleState(ids)
-			list := textState.list()
+		if changes.TextModules || changes.LabelModules {
+			displayState = mergeReloadedModuleDisplayState(displayState, next, changes)
+			text, labels := displayState.lists()
 			for _, b := range bars {
-				b.SetTextModules(list)
+				b.SetModuleModes(text, labels)
 				b.Invalidate()
 			}
+			resetSystemDisplayBaseline()
 		}
 		if changes.DiskPaths {
 			diskPaths = next.DiskPaths
@@ -5545,7 +5638,7 @@ func main() {
 			}
 			// Source, device and stream updates affect the card independently.
 			if demand.enabled[bar.ModuleVolume] {
-				text := textState.enabled["volume"]
+				text := displayState.mode("volume") == modules.ModeText
 				previous := volumeDisplayFrom(lastSinkPercent, lastSinkMuted, lastSinkOK, text)
 				if volumeDisplayFrom(percent, muted, ok, text) != previous {
 					invalidateAll()
@@ -5576,14 +5669,16 @@ func main() {
 			}
 			refreshUpdateMenu()
 		case <-systemClient.Updates():
-			currentSystemDisplay := systemDisplayFrom(systemClient.Snapshot(), enabledSystemModulesFrom(barLayout))
+			currentSystemDisplay := systemDisplayStateFor(systemClient.Snapshot(), barLayout, displayState, activeBarFaces(bars))
 			systemDrawn := demand.enabled[bar.ModuleCPU] || demand.enabled[bar.ModuleMemory] ||
 				demand.enabled[bar.ModuleDisk] || demand.enabled[bar.ModuleRecording]
-			if systemDrawn && (!haveSystemDisplay || currentSystemDisplay != lastSystemDisplay) {
-				invalidateAll()
+			if systemDrawn {
+				if systemDisplay.shouldRepaint(currentSystemDisplay) {
+					invalidateAll()
+				}
+			} else {
+				systemDisplay.reset()
 			}
-			lastSystemDisplay = currentSystemDisplay
-			haveSystemDisplay = true
 			now := time.Now()
 			if now.Sub(aiLastAttempt) >= aiRefreshInterval {
 				requestAIUsage(false)
@@ -6443,8 +6538,8 @@ func main() {
 				if !opacityClickCandidate(event.button, event.target, event.bar.DragAllowed(event.x, event.y)) {
 					doubleClick.Cancel()
 				}
-				if id, ok := textToggleTarget(event.target, event.button); ok {
-					toggleTextModule(id)
+				if id, isLabel, ok := moduleDisplayTarget(event.target, event.button); ok {
+					toggleModuleDisplay(id, isLabel)
 					continue
 				}
 				switch event.target {

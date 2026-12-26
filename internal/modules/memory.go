@@ -12,13 +12,10 @@ import (
 // usedGiB is rounded to 0.01 GiB; the label prints one decimal with the
 // literal "gb" unit.
 func DrawMemory(canvas *render.Canvas, faces *render.FaceSet, scale, diskLeft int32, usedGiB float64, ok bool, mode Mode) (int32, int32) {
-	if mode == ModeText {
-		return drawRightAlignedModule(canvas, faces, scale, diskLeft, memoryLabel(usedGiB, ok), theme.ModuleForeground)
+	if mode == ModeIcon && hasModuleIcon(faces, memoryIcon) {
+		return drawRightAlignedIconModule(canvas, faces, scale, diskLeft, memoryIcon, "", theme.ModuleForeground)
 	}
-	if hasModuleIcon(faces, memoryIcon) {
-		return drawRightAlignedIconModule(canvas, faces, scale, diskLeft, memoryIcon, memoryValue(usedGiB, ok), theme.ModuleForeground)
-	}
-	return drawRightAlignedModule(canvas, faces, scale, diskLeft, memoryLabel(usedGiB, ok), theme.ModuleForeground)
+	return drawModule(canvas, faces, scale, diskLeft, mode, memoryIcon, memoryValue(usedGiB, ok), memoryLabel(usedGiB, ok), theme.ModuleForeground)
 }
 
 func memoryValue(usedGiB float64, ok bool) string {

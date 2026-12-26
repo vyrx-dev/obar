@@ -80,7 +80,7 @@ func TestWorkspaceFocusOnlyOnLeftAndInactive(t *testing.T) {
 			t.Fatalf("%s press on a workspace focused %d", name, id)
 		}
 	}
-	if _, ok := textToggleTarget(targetWorkspaces, wl.BtnMiddle); ok {
+	if _, _, ok := moduleDisplayTarget(targetWorkspaces, wl.BtnMiddle); ok {
 		t.Fatal("a middle press on a workspace toggles a text module")
 	}
 }

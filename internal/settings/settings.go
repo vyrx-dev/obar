@@ -98,6 +98,7 @@ type Values struct {
 	MediaPlayer    string
 	WallpaperDir   string
 	TextModules    []string
+	LabelModules   []string
 	BarPosition    string
 	TrayMode       string
 	SurfaceOpacity string
@@ -113,19 +114,35 @@ type Values struct {
 }
 
 // DefaultModules is the shipped three-column bar arrangement: workspaces left,
-// media centred, and the rest of the chain right in drawing order.
+// media centred, the six compact right-side modules enabled, and the remaining
+// modules disabled in their catalogue order so the layout editor can enable
+// them. Its row order matches parsing DefaultConfigTOML().
 func DefaultModules() []Module {
 	modules := make([]Module, 0, len(ModuleIDs))
 	modules = append(modules,
 		Module{ID: "workspaces", Enabled: true, Section: SectionLeft, Order: 0},
 		Module{ID: "media", Enabled: true, Section: SectionCenter, Order: 0},
 	)
-	right := [...]string{
-		"recording", "tray", "updates", "cpu", "memory", "disk", "ai",
-		"github", "bluetooth", "wifi", "volume", "battery", "clock",
+	right := [...]struct {
+		id      string
+		enabled bool
+	}{
+		{"tray", true},
+		{"bluetooth", true},
+		{"wifi", true},
+		{"volume", true},
+		{"battery", true},
+		{"clock", true},
+		{"recording", false},
+		{"updates", false},
+		{"cpu", false},
+		{"memory", false},
+		{"disk", false},
+		{"ai", false},
+		{"github", false},
 	}
-	for order, id := range right {
-		modules = append(modules, Module{ID: id, Enabled: true, Section: SectionRight, Order: order})
+	for order, entry := range right {
+		modules = append(modules, Module{ID: entry.id, Enabled: entry.enabled, Section: SectionRight, Order: order})
 	}
 	return modules
 }
@@ -229,6 +246,12 @@ func ValidTextModule(id string) bool {
 		}
 	}
 	return false
+}
+
+// ValidLabelModule reports whether id can show a value beside its icon on
+// right-click. Every text module except volume supports it.
+func ValidLabelModule(id string) bool {
+	return ValidTextModule(id) && id != "volume"
 }
 
 func xdgConfigDir() (string, error) {
@@ -405,6 +428,17 @@ func SaveTextModules(ids []string) error {
 	})
 }
 
+// SaveModuleDisplay updates modules.text and modules.labels in one atomic
+// comment-preserving write.
+func SaveModuleDisplay(text, labels []string) error {
+	textList := canonicalTextModules(text)
+	labelList := canonicalLabelModules(labels)
+	return applyPatches([]tomlPatch{
+		{section: "modules", key: "text", value: formatTOMLStringArray(textList)},
+		{section: "modules", key: "labels", value: formatTOMLStringArray(labelList)},
+	})
+}
+
 // SaveViewState stores the bar edge, tray mode, surface opacity, media compact
 // form, and optionally workspace style in one atomic comment-preserving write.
 func SaveViewState(position, mode, opacity string, mediaCompact bool, workspaceStyle ...string) error {
@@ -543,7 +577,7 @@ func missingDefaultPatches(doc map[string]any) []tomlPatch {
 	addIfMissing("bar", "surface_opacity", formatTOMLString(SurfaceOpacityOpaque))
 	addIfMissing("bar", "border_radius", formatTOMLInt(0))
 	addIfMissing("bar", "workspace_style", formatTOMLString(WorkspaceStyleNumbers))
-	addIfMissing("bar", "tray_mode", formatTOMLString(TrayModeNormal))
+	addIfMissing("bar", "tray_mode", formatTOMLString(TrayModeDrawer))
 
 	addIfMissing("overlays", "notify_position", formatTOMLString(OverlayPositionAuto))
 	addIfMissing("overlays", "osd_position", formatTOMLString(OverlayPositionAuto))
@@ -552,13 +586,15 @@ func missingDefaultPatches(doc map[string]any) []tomlPatch {
 	_, hasLeft := mods["left"]
 	_, hasCenter := mods["center"]
 	_, hasRight := mods["right"]
-	if !hasLeft && !hasCenter && !hasRight {
+	_, hasHidden := mods["hidden"]
+	if !hasLeft && !hasCenter && !hasRight && !hasHidden {
 		left, center, right, _ := splitModulesForTOML(DefaultModules())
 		addIfMissing("modules", "left", formatTOMLStringArray(left))
 		addIfMissing("modules", "center", formatTOMLStringArray(center))
 		addIfMissing("modules", "right", formatTOMLStringArray(right))
 	}
 	addIfMissing("modules", "text", formatTOMLStringArray(nil))
+	addIfMissing("modules", "labels", formatTOMLStringArray(nil))
 
 	addIfMissing("media", "player", formatTOMLString(""))
 	addIfMissing("media", "compact", formatTOMLBool(false))
@@ -800,9 +836,12 @@ func valuesFromTOML(doc map[string]any) Values {
 		}
 	}
 
-	var textModules []string
+	var textModules, labelModules []string
 	if ids, ok := tomlStringSlice(modulesTbl, "text"); ok {
 		textModules = canonicalTextModules(ids)
+	}
+	if ids, ok := tomlStringSlice(modulesTbl, "labels"); ok {
+		labelModules = canonicalLabelModules(ids)
 	}
 
 	diskPaths, diskPathsSet := defaultDiskPaths(), false
@@ -814,6 +853,7 @@ func valuesFromTOML(doc map[string]any) Values {
 		MediaPlayer:    tomlString(mediaTbl, "player"),
 		WallpaperDir:   strings.TrimSpace(tomlString(wallpaperTbl, "dir")),
 		TextModules:    textModules,
+		LabelModules:   labelModules,
 		BarPosition:    barPos,
 		TrayMode:       trayMode,
 		SurfaceOpacity: opacity,
@@ -895,11 +935,11 @@ func defaultDiskPaths() []string {
 	return append([]string(nil), DefaultDiskPaths...)
 }
 
-func canonicalTextModules(ids []string) []string {
+func canonicalModuleList(ids []string, valid func(string) bool) []string {
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		id = migrateModuleID(id)
-		if ValidTextModule(id) {
+		if valid(id) {
 			seen[id] = true
 		}
 	}
@@ -910,6 +950,14 @@ func canonicalTextModules(ids []string) []string {
 		}
 	}
 	return list
+}
+
+func canonicalTextModules(ids []string) []string {
+	return canonicalModuleList(ids, ValidTextModule)
+}
+
+func canonicalLabelModules(ids []string) []string {
+	return canonicalModuleList(ids, ValidLabelModule)
 }
 
 func canonicalDiskPaths(paths []string) []string {

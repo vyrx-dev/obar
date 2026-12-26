@@ -15,6 +15,7 @@ func bluetoothConnected(icons ...string) bluetooth.Snapshot {
 		snapshot.Devices = append(snapshot.Devices, bluetooth.Device{
 			Path:      dbus.ObjectPath(fmt.Sprintf("/org/bluez/hci0/dev_%d", i)),
 			Name:      "Kitchen speaker with a very long name",
+			Named:     true,
 			Connected: true,
 			Icon:      icon,
 		})
@@ -43,8 +44,8 @@ func TestBluetoothTextLabelKinds(t *testing.T) {
 		{"empty", "", "bt"},
 	}
 	for _, tt := range tests {
-		if got := bluetoothTextLabel(bluetoothConnected(tt.icon)); got != tt.want {
-			t.Errorf("%s: label = %q, want %q", tt.name, got, tt.want)
+		if got := bluetoothTextLabel(bluetoothConnected(tt.icon)); got.Text != tt.want {
+			t.Errorf("%s: label = %q, want %q", tt.name, got.Text, tt.want)
 		}
 	}
 }
@@ -64,8 +65,67 @@ func TestBluetoothTextLabelCountsAndStates(t *testing.T) {
 	}
 	tests[3].snapshot.Powered = false
 	for _, tt := range tests {
-		if got := bluetoothTextLabel(tt.snapshot); got != tt.want {
-			t.Errorf("%s: label = %q, want %q", tt.name, got, tt.want)
+		if got := bluetoothTextLabel(tt.snapshot); got.Text != tt.want {
+			t.Errorf("%s: label = %q, want %q", tt.name, got.Text, tt.want)
 		}
+	}
+}
+
+func TestBluetoothTextLabelConnectedNameAndOrdering(t *testing.T) {
+	snapshot := bluetooth.Snapshot{
+		Present: true,
+		Powered: true,
+		Devices: []bluetooth.Device{
+			{
+				Path:      "/org/bluez/hci0/dev_02",
+				Name:      "Second Speaker",
+				Named:     true,
+				Connected: true,
+				Icon:      "audio-speaker",
+			},
+			{
+				Path:      "/org/bluez/hci0/dev_01",
+				Name:      "AA:BB:CC:DD:EE:FF",
+				Connected: true,
+				Icon:      "phone",
+			},
+			{
+				Path:      "/org/bluez/hci0/dev_00",
+				Name:      "First Buds",
+				Named:     true,
+				Connected: true,
+				Icon:      "audio-headset",
+			},
+			{
+				Path:  "/org/bluez/hci0/dev_03",
+				Name:  "Paired Only",
+				Named: true,
+				Icon:  "phone",
+			},
+		},
+	}
+	label := bluetoothTextLabel(snapshot)
+	if label.Text != "bt 3" || label.Connected != 3 {
+		t.Fatalf("label = %+v, want bt 3 connected 3", label)
+	}
+	if label.Name != "First Buds" {
+		t.Fatalf("Name = %q, want the first connected named device by path", label.Name)
+	}
+
+	unnamed := bluetooth.Snapshot{
+		Present: true,
+		Powered: true,
+		Devices: []bluetooth.Device{
+			{
+				Path:      "/org/bluez/hci0/dev_01",
+				Address:   "AA:BB:CC:DD:EE:FF",
+				Name:      "AA:BB:CC:DD:EE:FF",
+				Connected: true,
+				Icon:      "phone",
+			},
+		},
+	}
+	if got := bluetoothTextLabel(unnamed); got.Name != "" || got.Connected != 1 || got.Text != "bt phone" {
+		t.Fatalf("unnamed label = %+v, want no leaked address", got)
 	}
 }

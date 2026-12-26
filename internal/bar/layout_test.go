@@ -11,6 +11,21 @@ import (
 	"github.com/vyrx-dev/obar/internal/tray"
 )
 
+// fullLayout is the previous full-chain fixture: every module enabled in the
+// historical right-side drawing order. Tests that exercise the complete chain
+// opt into it explicitly now that the shipped default is minimal.
+func fullLayout() Layout {
+	return Layout{
+		Left:   []ModuleID{ModuleWorkspaces},
+		Center: []ModuleID{ModuleMedia},
+		Right: []ModuleID{
+			ModuleRecording, ModuleTray, ModuleUpdates, ModuleCPU, ModuleMemory,
+			ModuleDisk, ModuleAI, ModuleGitHub, ModuleBluetooth, ModuleWiFi,
+			ModuleVolume, ModuleBattery, ModuleClock,
+		},
+	}
+}
+
 func layoutWithout(layout Layout, drop ...ModuleID) Layout {
 	skip := make(map[ModuleID]bool, len(drop))
 	for _, id := range drop {
@@ -130,6 +145,7 @@ func TestSetLayoutCopiesTheSlices(t *testing.T) {
 
 func TestDefaultLayoutMatchesTheHardcodedBoxes(t *testing.T) {
 	b := newLayoutBar(t)
+	b.SetLayout(fullLayout())
 	drawLayoutBar(t, b)
 
 	iconWidths := drawModuleBoxes(t, nil)
@@ -173,7 +189,7 @@ func TestDefaultLayoutMatchesTheHardcodedBoxes(t *testing.T) {
 
 func TestReorderedLayoutDrawsTheNewSection(t *testing.T) {
 	b := newLayoutBar(t)
-	layout := layoutWithout(defaultLayout(), ModuleCPU, ModuleMemory)
+	layout := layoutWithout(fullLayout(), ModuleCPU, ModuleMemory)
 	layout.Left = append(layout.Left, ModuleCPU, ModuleMemory)
 	b.SetLayout(layout)
 	drawLayoutBar(t, b)
@@ -199,7 +215,7 @@ func TestReorderedLayoutDrawsTheNewSection(t *testing.T) {
 
 func TestDisabledModuleClosesTheRightGap(t *testing.T) {
 	b := newLayoutBar(t)
-	b.SetLayout(layoutWithout(defaultLayout(), ModuleCPU))
+	b.SetLayout(layoutWithout(fullLayout(), ModuleCPU))
 	drawLayoutBar(t, b)
 
 	if left, right := unpackBox(b.box(ModuleCPU).Load()); right > left {
@@ -292,7 +308,7 @@ func TestWorkspacesRenderInEverySection(t *testing.T) {
 
 func TestClockMovedToTheLeftStillDraws(t *testing.T) {
 	b := newLayoutBar(t)
-	layout := layoutWithout(defaultLayout(), ModuleClock)
+	layout := layoutWithout(fullLayout(), ModuleClock)
 	layout.Left = append(layout.Left, ModuleClock)
 	b.SetLayout(layout)
 	drawLayoutBar(t, b)
@@ -308,7 +324,7 @@ func TestClockMovedToTheLeftStillDraws(t *testing.T) {
 
 func TestMultipleCenterModulesAreCentredAsAGroup(t *testing.T) {
 	b := newLayoutBar(t)
-	layout := layoutWithout(defaultLayout(), ModuleCPU, ModuleMemory)
+	layout := layoutWithout(fullLayout(), ModuleCPU, ModuleMemory)
 	layout.Center = []ModuleID{ModuleCPU, ModuleMemory}
 	b.SetLayout(layout)
 	drawLayoutBar(t, b)
@@ -376,11 +392,11 @@ func TestEveryContainsMatchesItsModuleBox(t *testing.T) {
 
 func TestTextToggleSurvivesALayoutChange(t *testing.T) {
 	b := newLayoutBar(t)
-	b.SetTextModules([]string{"cpu"})
+	b.SetModuleModes([]string{"cpu"}, nil)
 	if b.textMode("cpu") != modules.ModeText {
 		t.Fatal("text mode did not turn on")
 	}
-	b.SetLayout(layoutWithout(defaultLayout(), ModuleCPU))
+	b.SetLayout(layoutWithout(fullLayout(), ModuleCPU))
 	drawLayoutBar(t, b)
 	if b.textMode("cpu") != modules.ModeText {
 		t.Fatal("a layout change reset the text toggle")
@@ -403,7 +419,7 @@ var _ = tray.Entry{}
 
 func TestMovedLaneModulesAndTheirGapsBlockTheDrag(t *testing.T) {
 	b := newLayoutBar(t)
-	layout := layoutWithout(defaultLayout(), ModuleCPU, ModuleMemory)
+	layout := layoutWithout(fullLayout(), ModuleCPU, ModuleMemory)
 	layout.Left = append(layout.Left, ModuleCPU, ModuleMemory)
 	b.SetLayout(layout)
 	drawLayoutBar(t, b)

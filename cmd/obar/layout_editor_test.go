@@ -29,8 +29,8 @@ func TestLayoutEntriesRoundTripTheDefault(t *testing.T) {
 	if entries[0].ID != "workspaces" || entries[1].ID != "media" {
 		t.Fatalf("first rows = %q, %q, want workspaces then media", entries[0].ID, entries[1].ID)
 	}
-	if entries[len(entries)-1].ID != "clock" {
-		t.Fatalf("last row = %q, want clock", entries[len(entries)-1].ID)
+	if entries[len(entries)-1].ID != "github" {
+		t.Fatalf("last row = %q, want github", entries[len(entries)-1].ID)
 	}
 	roundTrip := layoutModulesFromEntries(entries)
 	if !slices.Equal(roundTrip, modules) {
@@ -43,7 +43,7 @@ func TestSettleLayoutWritesOnceAndSkipsAnIdenticalOrder(t *testing.T) {
 	entries := layoutEntriesFromModules(current)
 	for index := range entries {
 		if entries[index].ID == "cpu" {
-			entries[index].Enabled = false
+			entries[index].Enabled = true
 			break
 		}
 	}

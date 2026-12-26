@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/vyrx-dev/obar/internal/modules"
 	"github.com/vyrx-dev/obar/internal/settings"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
@@ -28,73 +29,150 @@ const (
 	targetClock
 )
 
-// textToggleTarget returns the module a press toggles. Only a middle press
-// inside one of the ten toggle module boxes does anything; every other target
-// and button keeps its existing behaviour.
-func textToggleTarget(target clickTarget, button uint32) (string, bool) {
-	if button != wl.BtnMiddle {
-		return "", false
-	}
+// displayTargetModule maps a click target to its module id, or "" when the
+// target is not a toggleable module.
+func displayTargetModule(target clickTarget) string {
 	switch target {
 	case targetCPU:
-		return "cpu", true
+		return "cpu"
 	case targetMemory:
-		return "memory", true
+		return "memory"
 	case targetDisk:
-		return "disk", true
+		return "disk"
 	case targetWiFi:
-		// On ethernet the label stays `eth <ifname>`, so this toggle is
-		// invisible until a wireless connection replaces it.
-		return "wifi", true
+		return "wifi"
 	case targetVolume:
-		return "volume", true
+		return "volume"
 	case targetBattery:
-		return "battery", true
+		return "battery"
 	case targetBluetooth:
-		return "bluetooth", true
+		return "bluetooth"
 	case targetAI:
-		return "ai", true
+		return "ai"
 	case targetGitHub:
-		return "github", true
+		return "github"
 	case targetUpdates:
-		return "updates", true
+		return "updates"
 	}
-	return "", false
+	return ""
 }
 
-// textModuleState is the in-memory icon/text state shared by every output.
-// main owns it on the main goroutine and hands each bar an immutable list.
-type textModuleState struct {
-	enabled map[string]bool
-}
-
-func newTextModuleState(ids []string) *textModuleState {
-	state := &textModuleState{enabled: make(map[string]bool)}
-	for _, id := range ids {
+// moduleDisplayTarget resolves one press to its module display action. A
+// middle press toggles text-only mode for the ten text modules; a right press
+// toggles value-beside-icon mode for the nine label modules (all but volume).
+// Clock and volume right-click keep their existing handlers.
+func moduleDisplayTarget(target clickTarget, button uint32) (id string, isLabel bool, ok bool) {
+	id = displayTargetModule(target)
+	if id == "" {
+		return "", false, false
+	}
+	switch button {
+	case wl.BtnMiddle:
 		if settings.ValidTextModule(id) {
-			state.enabled[id] = true
+			return id, false, true
+		}
+	case wl.BtnRight:
+		if settings.ValidLabelModule(id) {
+			return id, true, true
+		}
+	}
+	return "", false, false
+}
+
+// moduleDisplaySave is the persisted pair of canonical module lists.
+type moduleDisplaySave struct {
+	text   []string
+	labels []string
+}
+
+// moduleDisplayState is the in-memory icon/text/label state shared by every
+// output. main owns it on the main goroutine and hands each bar immutable
+// resolved modes.
+type moduleDisplayState struct {
+	labels map[string]bool
+	text   map[string]bool
+}
+
+func newModuleDisplayState(text, labels []string) *moduleDisplayState {
+	state := &moduleDisplayState{
+		labels: make(map[string]bool),
+		text:   make(map[string]bool),
+	}
+	for _, id := range labels {
+		if settings.ValidLabelModule(id) {
+			state.labels[id] = true
+		}
+	}
+	for _, id := range text {
+		if settings.ValidTextModule(id) {
+			state.text[id] = true
 		}
 	}
 	return state
 }
 
-// toggle flips one module and returns the full list in bar order. An unknown
-// id leaves the state unchanged.
-func (s *textModuleState) toggle(id string) []string {
-	if settings.ValidTextModule(id) {
-		s.enabled[id] = !s.enabled[id]
-	}
-	return s.list()
-}
-
-// list returns the enabled ids in bar order, so the file, the bars and the
-// tests all see the same order.
-func (s *textModuleState) list() []string {
-	ids := make([]string, 0, len(s.enabled))
-	for _, id := range settings.TextModuleIDs {
-		if s.enabled[id] {
-			ids = append(ids, id)
+// toggleLabel flips value-beside-icon mode. Turning it on while text-only
+// replaces text with the label state, restoring the icon and value together.
+func (s *moduleDisplayState) toggleLabel(id string) (text, labels []string) {
+	if settings.ValidLabelModule(id) {
+		if s.text[id] {
+			delete(s.text, id)
+			s.labels[id] = true
+		} else {
+			s.labels[id] = !s.labels[id]
 		}
 	}
-	return ids
+	return s.lists()
+}
+
+// toggleText flips text-only mode while preserving the label state beside it.
+func (s *moduleDisplayState) toggleText(id string) (text, labels []string) {
+	if settings.ValidTextModule(id) {
+		s.text[id] = !s.text[id]
+	}
+	return s.lists()
+}
+
+// lists returns the enabled ids in canonical bar order so the file, the bars
+// and tests all see the same order.
+func (s *moduleDisplayState) lists() (text, labels []string) {
+	text = make([]string, 0, len(s.text))
+	labels = make([]string, 0, len(s.labels))
+	for _, id := range settings.TextModuleIDs {
+		if s.text[id] {
+			text = append(text, id)
+		}
+		if settings.ValidLabelModule(id) && s.labels[id] {
+			labels = append(labels, id)
+		}
+	}
+	return text, labels
+}
+
+// mergeReloadedModuleDisplayState applies only the display lists a config
+// reload actually changed, preserving an unsaved live preference for the
+// other list.
+func mergeReloadedModuleDisplayState(live *moduleDisplayState, next layoutReloadState, changes layoutReloadChanges) *moduleDisplayState {
+	var liveText, liveLabels []string
+	if live != nil {
+		liveText, liveLabels = live.lists()
+	}
+	if changes.TextModules {
+		liveText = next.TextModules
+	}
+	if changes.LabelModules {
+		liveLabels = next.LabelModules
+	}
+	return newModuleDisplayState(liveText, liveLabels)
+}
+
+// mode reports one module's effective mode: text wins over label.
+func (s *moduleDisplayState) mode(id string) modules.Mode {
+	if s.text[id] {
+		return modules.ModeText
+	}
+	if s.labels[id] {
+		return modules.ModeIconText
+	}
+	return modules.ModeIcon
 }

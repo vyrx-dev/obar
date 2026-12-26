@@ -49,12 +49,14 @@ func solidTrayEntries(count int) []tray.Entry {
 
 func newTrayBar(t *testing.T, entries []tray.Entry) *Bar {
 	t.Helper()
-	return &Bar{
+	b := &Bar{
 		scale: 1,
 		faces: barTestFaces(t),
 		niri:  &niri.Client{},
 		tray:  &fakeTray{entries: entries},
 	}
+	b.SetLayout(fullLayout())
+	return b
 }
 
 func TestTraySourceFromNilClientIsNilInterface(t *testing.T) {

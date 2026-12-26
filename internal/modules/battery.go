@@ -41,17 +41,11 @@ func DrawBattery(canvas *render.Canvas, faces *render.FaceSet, scale, clockX int
 	if ok && percentage <= batteryAlertPercent {
 		foreground = theme.BatteryCriticalForeground
 	}
-	if mode == ModeText {
-		return drawRightAlignedModule(canvas, faces, scale, clockX, batteryLabel(percentage, ok), foreground)
-	}
 	if !ok {
 		return drawRightAlignedModule(canvas, faces, scale, clockX, "bat --", foreground)
 	}
-	icon := batteryIconFor(percentage, state)
-	if hasModuleIcon(faces, icon) {
-		return drawRightAlignedIconModule(canvas, faces, scale, clockX, icon, "", foreground)
-	}
-	return drawRightAlignedModule(canvas, faces, scale, clockX, "bat --", foreground)
+	return drawModule(canvas, faces, scale, clockX, mode, batteryIconFor(percentage, state),
+		fmt.Sprintf("%d%%", percentage), batteryLabel(percentage, true), foreground)
 }
 
 func batteryLabel(percentage int, ok bool) string {

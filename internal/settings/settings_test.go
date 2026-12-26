@@ -1081,3 +1081,236 @@ func TestLoadAndSeedDanglingSymlinkFallsBackToLegacy(t *testing.T) {
 		t.Fatalf("legacy layout.json modified: %q (err=%v)", got, err)
 	}
 }
+
+func TestDefaultModulesIsMinimalAndMatchesParsedConfig(t *testing.T) {
+	modules := DefaultModules()
+	if len(modules) != len(ModuleIDs) {
+		t.Fatalf("DefaultModules() has %d rows, want %d", len(modules), len(ModuleIDs))
+	}
+	enabled := 0
+	for _, module := range modules {
+		if module.Enabled {
+			enabled++
+		}
+	}
+	if enabled != 8 {
+		t.Fatalf("DefaultModules() enables %d modules, want 8", enabled)
+	}
+	want := []Module{
+		{ID: "workspaces", Enabled: true, Section: SectionLeft, Order: 0},
+		{ID: "media", Enabled: true, Section: SectionCenter, Order: 0},
+		{ID: "tray", Enabled: true, Section: SectionRight, Order: 0},
+		{ID: "bluetooth", Enabled: true, Section: SectionRight, Order: 1},
+		{ID: "wifi", Enabled: true, Section: SectionRight, Order: 2},
+		{ID: "volume", Enabled: true, Section: SectionRight, Order: 3},
+		{ID: "battery", Enabled: true, Section: SectionRight, Order: 4},
+		{ID: "clock", Enabled: true, Section: SectionRight, Order: 5},
+		{ID: "recording", Enabled: false, Section: SectionRight, Order: 6},
+		{ID: "updates", Enabled: false, Section: SectionRight, Order: 7},
+		{ID: "cpu", Enabled: false, Section: SectionRight, Order: 8},
+		{ID: "memory", Enabled: false, Section: SectionRight, Order: 9},
+		{ID: "disk", Enabled: false, Section: SectionRight, Order: 10},
+		{ID: "ai", Enabled: false, Section: SectionRight, Order: 11},
+		{ID: "github", Enabled: false, Section: SectionRight, Order: 12},
+	}
+	if !reflect.DeepEqual(modules, want) {
+		t.Fatalf("DefaultModules() = %+v, want %+v", modules, want)
+	}
+
+	configDir(t)
+	parsed, err := parseTOMLMap([]byte(DefaultConfigTOML()))
+	if err != nil {
+		t.Fatalf("parse DefaultConfigTOML() = %v", err)
+	}
+	values := valuesFromTOML(parsed)
+	if !reflect.DeepEqual(values.Modules, modules) {
+		t.Fatalf("parsed default Modules = %+v, want DefaultModules() = %+v", values.Modules, modules)
+	}
+	if values.TrayMode != TrayModeDrawer {
+		t.Fatalf("parsed default TrayMode = %q, want drawer", values.TrayMode)
+	}
+	if len(values.TextModules) != 0 || len(values.LabelModules) != 0 {
+		t.Fatalf("parsed default module display lists = text:%v labels:%v, want empty", values.TextModules, values.LabelModules)
+	}
+}
+
+func TestDefaultConfigTOMLIsSelfExplanatory(t *testing.T) {
+	home := t.TempDir()
+	configDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_PICTURES_DIR", filepath.Join(home, "Pictures"))
+	want := `# obar configuration
+# Changes apply automatically when you save this file.
+
+[bar]
+position = "bottom"         # "top" or "bottom"
+surface_opacity = "opaque"  # "opaque" or "dim" (translucent)
+border_radius = 0           # Menu corners, 0–16 px (0 = square)
+workspace_style = "numbers" # "numbers" or "pills"
+tray_mode = "drawer"        # "normal" (always visible) or "drawer" (expand on hover)
+
+[overlays]
+# "auto" follows the edge opposite the bar. Use "top" or "bottom" to pin an overlay.
+notify_position = "auto"    # Notifications
+osd_position = "auto"       # Volume and brightness
+
+[modules]
+# Add, remove or reorder module IDs in each section.
+# Available modules:
+#   workspaces, media, recording, tray, updates, cpu, memory, disk,
+#   ai, github, bluetooth, wifi, volume, battery, clock
+left = ["workspaces"]
+center = ["media"]
+right = ["tray", "bluetooth", "wifi", "volume", "battery", "clock"]
+
+# Right-click to show a value or name beside an icon.
+# Supports cpu, memory, disk, ai, updates, github, bluetooth, wifi and battery.
+labels = []                 # Example: ["cpu", "wifi", "battery"]
+
+# Middle-click to replace an icon with text. Also supports volume.
+text = []                   # Example: ["memory", "volume"]
+
+[media]
+player = ""                 # Empty = automatic, or an MPRIS player such as "spotify"
+compact = false             # true = icon only, false = icon and title
+
+[timer]
+progress = true             # true = show progress along the bar, false = hide it
+
+[disk]
+# Up to six folders or mount points. Use [] to disable folder scanning.
+paths = ["~/Downloads", "~/Desktop", "~/Music", "~/Pictures", "~/Videos"]
+
+[wallpaper]
+# Directory scanned by the wallpaper picker.
+dir = "~/Pictures/Wallpapers"
+`
+	if got := DefaultConfigTOML(); got != want {
+		t.Fatalf("DefaultConfigTOML() mismatched:\n%s", got)
+	}
+}
+
+func TestPatchRoundTripPreservesDefaultConfigComments(t *testing.T) {
+	configDir(t)
+	writeConfigFile(t, DefaultConfigTOML())
+	if err := SaveModuleDisplay([]string{"cpu"}, []string{"wifi", "volume"}); err != nil {
+		t.Fatalf("SaveModuleDisplay() = %v", err)
+	}
+	raw, err := os.ReadFile(configPath(t))
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	text := string(raw)
+	for _, want := range []string{
+		"# obar configuration",
+		"# Changes apply automatically when you save this file.",
+		`labels = ["wifi"]`,
+		`# Example: ["cpu", "wifi", "battery"]`,
+		`text = ["cpu"]`,
+		`# Example: ["memory", "volume"]`,
+		"# Right-click to show a value or name beside an icon.",
+		"# Middle-click to replace an icon with text. Also supports volume.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("patched default config lost %q:\n%s", want, text)
+		}
+	}
+	if err := SaveViewState(BarPositionTop, TrayModeNormal, SurfaceOpacityDimmed, true, WorkspaceStylePills); err != nil {
+		t.Fatalf("SaveViewState() = %v", err)
+	}
+	raw, err = os.ReadFile(configPath(t))
+	if err != nil {
+		t.Fatalf("read config after view save: %v", err)
+	}
+	text = string(raw)
+	for _, want := range []string{
+		`# "top" or "bottom"`,
+		`# "opaque" or "dim" (translucent)`,
+		`# "numbers" or "pills"`,
+		`# "normal" (always visible) or "drawer" (expand on hover)`,
+		`# "auto" follows the edge opposite the bar. Use "top" or "bottom" to pin an overlay.`,
+		`# Notifications`,
+		`# Volume and brightness`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("patched default config lost inline comment %q:\n%s", want, text)
+		}
+	}
+	values, err := LoadReload()
+	if err != nil {
+		t.Fatalf("LoadReload() after patching default = %v\n%s", err, text)
+	}
+	if values.BarPosition != BarPositionTop || values.TrayMode != TrayModeNormal ||
+		values.SurfaceOpacity != SurfaceOpacityDimmed || !values.MediaCompact || values.WorkspaceStyle != WorkspaceStylePills {
+		t.Fatalf("patched view values = %+v", values)
+	}
+	if !reflect.DeepEqual(values.TextModules, []string{"cpu"}) || !reflect.DeepEqual(values.LabelModules, []string{"wifi"}) {
+		t.Fatalf("patched module display = text:%v labels:%v", values.TextModules, values.LabelModules)
+	}
+}
+
+func TestSeedDefaultsKeepsHiddenOnlyModulesConfig(t *testing.T) {
+	configDir(t)
+	path := writeConfigFile(t, "[modules]\nhidden = [\"left:cpu\"]\n")
+	if err := SeedDefaults(); err != nil {
+		t.Fatalf("SeedDefaults() = %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	text := string(raw)
+	for _, forbidden := range []string{"left =", "center =", "right ="} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("Seeding a hidden-only config inserted default columns:\n%s", text)
+		}
+	}
+	for _, want := range []string{`hidden = ["left:cpu"]`, "labels = []", "text = []", `tray_mode = "drawer"`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("seeded hidden-only config missing %q:\n%s", want, text)
+		}
+	}
+	values, err := LoadReload()
+	if err != nil {
+		t.Fatalf("LoadReload() = %v", err)
+	}
+	cpu := moduleByID(t, values.Modules, "cpu")
+	if cpu.Enabled || cpu.Section != SectionLeft {
+		t.Fatalf("hidden cpu = %+v, want disabled in left", cpu)
+	}
+	if many := moduleByID(t, values.Modules, "memory"); many.Enabled {
+		t.Fatalf("memory = %+v, want disabled when omitted from hidden-only config", many)
+	}
+}
+
+func TestLegacyLayoutJSONWithoutModulesKeepsFullLayout(t *testing.T) {
+	dir := configDir(t)
+	legacyPath := filepath.Join(dir, "obar", "layout.json")
+	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	legacyJSON := `{"version":1,"settings":{"mediaPlayer":"spotify"}}`
+	if err := os.WriteFile(legacyPath, []byte(legacyJSON), 0o644); err != nil {
+		t.Fatalf("write legacy: %v", err)
+	}
+	loaded, err := Load()
+	if err != nil {
+		t.Fatalf("Load() legacy = %v", err)
+	}
+	want := normalizeModules(nil)
+	if !reflect.DeepEqual(loaded.Modules, want) {
+		t.Fatalf("legacy Modules = %+v, want previous full layout %+v", loaded.Modules, want)
+	}
+	enabled := 0
+	for _, module := range loaded.Modules {
+		if module.Enabled {
+			enabled++
+		}
+	}
+	if enabled != len(ModuleIDs) {
+		t.Fatalf("legacy layout enabled %d modules, want all %d", enabled, len(ModuleIDs))
+	}
+	if reflect.DeepEqual(loaded.Modules, DefaultModules()) {
+		t.Fatal("legacy full layout was replaced by the minimal default")
+	}
+}

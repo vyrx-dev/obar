@@ -229,6 +229,8 @@ func TestLoadReloadRejectsInvalidKnownSettings(t *testing.T) {
 		"modules.right unknown":    "[modules]\nright = [\"ghost\"]\n",
 		"modules.text non-array":   "[modules]\ntext = \"cpu\"\n",
 		"modules.text bad entry":   "[modules]\ntext = [\"cpu\", 3]\n",
+		"modules.labels non-array": "[modules]\nlabels = \"cpu\"\n",
+		"modules.labels bad entry": "[modules]\nlabels = [\"cpu\", 3]\n",
 		"modules.hidden non-array": "[modules]\nhidden = \"cpu\"\n",
 		"media not table":          `media = true`,
 		"media.player non-string":  "[media]\nplayer = 3\n",
@@ -289,6 +291,7 @@ left = ["workspaces"]
 center = []
 right = ["clock", "clock", "nix"]
 text = ["cpu", "nix", "ghost", "cpu"]
+labels = ["volume", "battery", "nix", "ghost", "cpu", "battery"]
 hidden = ["left:cpu"]
 `)
 	values, err := LoadReload()
@@ -313,6 +316,9 @@ hidden = ["left:cpu"]
 	assertDiskPathList(t, values.DiskPaths, []string{"~/Projects", "/mnt/data"})
 	if len(values.TextModules) != 2 || values.TextModules[0] != "cpu" || values.TextModules[1] != "updates" {
 		t.Fatalf("TextModules = %v, want [cpu updates]", values.TextModules)
+	}
+	if len(values.LabelModules) != 3 || values.LabelModules[0] != "cpu" || values.LabelModules[1] != "battery" || values.LabelModules[2] != "updates" {
+		t.Fatalf("LabelModules = %v, want [cpu battery updates]", values.LabelModules)
 	}
 	if len(values.Modules) != len(ModuleIDs) {
 		t.Fatalf("Modules = %d rows, want %d", len(values.Modules), len(ModuleIDs))

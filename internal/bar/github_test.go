@@ -10,6 +10,7 @@ import (
 func drawGitHubTestBar(t *testing.T, count int, ok, visible bool) *Bar {
 	t.Helper()
 	b := &Bar{scale: 1, faces: barTestFaces(t), niri: &niri.Client{}}
+	b.SetLayout(fullLayout())
 	b.githubUnread = func() (int, bool, bool) { return count, ok, visible }
 	width := int32(1920)
 	height := int32(theme.BarHeight)

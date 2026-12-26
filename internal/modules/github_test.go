@@ -20,7 +20,7 @@ func TestGitHubModuleDrawsTheGlyphAndCount(t *testing.T) {
 	faces := iconFaces(t)
 	canvas := newIconCanvas()
 	const nextLeft int32 = 1900
-	left, right := DrawGitHub(canvas, faces, 1, nextLeft, 3, true, true, ModeIcon)
+	left, right := DrawGitHub(canvas, faces, 1, nextLeft, 3, true, true, ModeIconText)
 
 	inkWidth := iconInkWidth(t, faces, githubIcon)
 	valueWidth := int32(faces.MeasureStringBold("3"))
@@ -42,7 +42,7 @@ func TestGitHubModuleDrawsTheGlyphAndCount(t *testing.T) {
 func TestGitHubZeroIsDim(t *testing.T) {
 	faces := iconFaces(t)
 	canvas := newIconCanvas()
-	left, right := DrawGitHub(canvas, faces, 1, 1900, 0, true, true, ModeIcon)
+	left, right := DrawGitHub(canvas, faces, 1, 1900, 0, true, true, ModeIconText)
 	if !hasInkColor(canvas, left, right, theme.GitHubZeroForeground) {
 		t.Fatal("a zero count is not dim")
 	}
@@ -54,7 +54,7 @@ func TestGitHubZeroIsDim(t *testing.T) {
 func TestGitHubPlaceholderAndHiddenState(t *testing.T) {
 	faces := iconFaces(t)
 	canvas := newIconCanvas()
-	left, right := DrawGitHub(canvas, faces, 1, 1900, 0, false, true, ModeIcon)
+	left, right := DrawGitHub(canvas, faces, 1, 1900, 0, false, true, ModeText)
 	wantWidth := int32(faces.MeasureStringBold("gh --"))
 	if width := right - left; width != wantWidth {
 		t.Fatalf("placeholder width = %d, want %d", width, wantWidth)

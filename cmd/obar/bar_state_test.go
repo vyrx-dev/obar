@@ -65,8 +65,8 @@ func TestInitialBarStateDefaultsForAbsentOrInvalidValues(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			state, effective, _ := initialBarState(values, false, theme.BarBottom, false, "")
-			if state.Position != theme.BarBottom || state.Drawer {
-				t.Fatalf("state = %+v, want bottom + normal", state)
+			if state.Position != theme.BarBottom || !state.Drawer {
+				t.Fatalf("state = %+v, want bottom + drawer", state)
 			}
 			if effective != theme.BarBottom {
 				t.Fatalf("effective edge = %v, want bottom", effective)
@@ -134,7 +134,7 @@ func TestCorruptFileKeepsTheDefaults(t *testing.T) {
 		t.Fatal("Load() accepted a corrupt file")
 	}
 	state, effective, _ := initialBarState(values, false, theme.BarBottom, false, "")
-	if state.Position != theme.BarBottom || state.Drawer || state.Opacity != settings.SurfaceOpacityOpaque || state.Compact {
+	if state.Position != theme.BarBottom || !state.Drawer || state.Opacity != settings.SurfaceOpacityOpaque || state.Compact {
 		t.Fatalf("state = %+v, want the shipped defaults", state)
 	}
 	if effective != theme.BarBottom {

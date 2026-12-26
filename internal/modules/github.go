@@ -21,15 +21,12 @@ func DrawGitHub(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft in
 		return nextLeft, nextLeft
 	}
 	if !ok {
-		return drawRightAlignedModule(canvas, faces, scale, nextLeft, "gh --", theme.ModuleForeground)
+		return drawModule(canvas, faces, scale, nextLeft, mode, githubIcon, "--", "gh --", theme.ModuleForeground)
 	}
 	value := strconv.Itoa(count)
 	foreground := theme.ModuleForeground
 	if count == 0 {
 		foreground = theme.GitHubZeroForeground
 	}
-	if mode == ModeText || !hasModuleIcon(faces, githubIcon) {
-		return drawRightAlignedModule(canvas, faces, scale, nextLeft, "gh "+value, foreground)
-	}
-	return drawRightAlignedIconModuleColours(canvas, faces, scale, nextLeft, githubIcon, value, foreground, foreground)
+	return drawModule(canvas, faces, scale, nextLeft, mode, githubIcon, value, "gh "+value, foreground)
 }

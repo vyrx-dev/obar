@@ -37,7 +37,7 @@ func initialBarState(values settings.Values, positionFlagged bool, flagPosition 
 	if values.BarPosition == settings.BarPositionTop {
 		state.Position = theme.BarTop
 	}
-	if values.TrayMode == settings.TrayModeDrawer {
+	if values.TrayMode != settings.TrayModeNormal {
 		state.Drawer = true
 	}
 	if values.SurfaceOpacity == settings.SurfaceOpacityDimmed {

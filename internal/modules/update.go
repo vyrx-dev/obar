@@ -39,32 +39,25 @@ func UpdateIcon(faces *render.FaceSet, distro lastupdate.Distro) rune {
 	return 0
 }
 
-// DrawUpdate draws the distro glyph or the short text label and day count to
-// the left of the next module, and returns the text's left and right edges.
+// DrawUpdate draws the distro glyph and day count, or the short text label,
+// through the shared module renderer, and returns the text's left and right edges.
 func DrawUpdate(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32, status lastupdate.Status, mode Mode) (int32, int32) {
-	label := updateLabel(faces, status, mode)
-	return drawRightAlignedModule(canvas, faces, scale, nextLeft, label, updateForeground(status))
+	return drawModule(canvas, faces, scale, nextLeft, mode, UpdateIcon(faces, status.Distro),
+		updateValue(status), updateText(status), updateForeground(status))
 }
 
-func updateLabel(faces *render.FaceSet, status lastupdate.Status, mode Mode) string {
-	if mode == ModeText {
-		if status.Missing {
-			return "update --"
-		}
-		return fmt.Sprintf("update %dd", status.Days)
-	}
-	glyph := UpdateIcon(faces, status.Distro)
-	if glyph == 0 {
-		// No icon in any fallback step: the text label is the safe placeholder.
-		if status.Missing {
-			return "update --"
-		}
-		return fmt.Sprintf("update %dd", status.Days)
-	}
+func updateValue(status lastupdate.Status) string {
 	if status.Missing {
-		return string(glyph) + "  --"
+		return "--"
 	}
-	return fmt.Sprintf("%s  %dd", string(glyph), status.Days)
+	return fmt.Sprintf("%dd", status.Days)
+}
+
+func updateText(status lastupdate.Status) string {
+	if status.Missing {
+		return "update --"
+	}
+	return fmt.Sprintf("update %dd", status.Days)
 }
 
 // updateForeground maps the status class to the bar colours: default
