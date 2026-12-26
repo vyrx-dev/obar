@@ -1237,6 +1237,7 @@ func TestWallpaperCatcherRespectsConfiguredBounds(t *testing.T) {
 		scale              int32
 		configuredW, confH int32
 		outsideClicks      [][2]int32
+		insideClicks       [][2]int32
 		focalClick         [2]int32
 	}{
 		{
@@ -1296,6 +1297,79 @@ func TestWallpaperCatcherRespectsConfiguredBounds(t *testing.T) {
 			},
 			focalClick: [2]int32{132, 112},
 		},
+		{
+			name:        "top_odd_width_expansion_1x",
+			position:    theme.BarTop,
+			screenW:     320,
+			screenH:     480,
+			scale:       1,
+			configuredW: 297, // cardWidth=296 -> physical plate [0, 296)
+			confH:       243,
+			outsideClicks: [][2]int32{
+				{308, 40}, // localX=296 is right of 1x plate [0, 296)
+				{309, 40}, // outside configured surface
+			},
+			insideClicks: [][2]int32{
+				{12, 40},  // localX=0 is inside 1x plate [0, 296)
+				{307, 40}, // localX=295 is inside 1x plate [0, 296)
+			},
+			focalClick: [2]int32{160, 140},
+		},
+		{
+			name:        "top_odd_width_expansion_2x",
+			position:    theme.BarTop,
+			screenW:     320,
+			screenH:     480,
+			scale:       2,
+			configuredW: 297, // cardWidth=296 -> physical plate [1, 593)
+			confH:       243,
+			outsideClicks: [][2]int32{
+				{12, 40},  // localX=0 -> px=0 < plate.x(1)
+				{309, 40}, // localX=297 -> outside surface
+			},
+			insideClicks: [][2]int32{
+				{13, 40},  // localX=1 -> px=2 in [1, 593)
+				{308, 40}, // localX=296 -> px=592 in [1, 593)
+			},
+			focalClick: [2]int32{160, 140},
+		},
+		{
+			name:        "bottom_odd_width_and_height_expansion_3x",
+			position:    theme.BarBottom,
+			screenW:     320,
+			screenH:     480,
+			scale:       3,
+			configuredW: 297, // cardWidth=296 -> physical plate x in [1, 889)
+			confH:       280, // cardHeight=243 -> BarBottom surfaceTop=172, card top at 209 (localY=37)
+			outsideClicks: [][2]int32{
+				{160, 180}, // inside taller surface [172, 452), above card [209, 452)
+				{160, 208}, // 1 px above card top inside taller surface
+				{12, 221},  // localX=0 -> px=0 < plate.x(1)
+				{309, 221}, // localX=297 -> outside surface
+			},
+			insideClicks: [][2]int32{
+				{13, 221},  // localX=1 -> px=3 in [1, 889), top search strip
+				{308, 221}, // localX=296 -> px=888 in [1, 889), top search strip
+			},
+			focalClick: [2]int32{160, 329},
+		},
+		{
+			name:        "top_height_expansion_3x",
+			position:    theme.BarTop,
+			screenW:     320,
+			screenH:     480,
+			scale:       3,
+			configuredW: 296,
+			confH:       280, // cardHeight=243 -> card covers [28, 271), surface covers [28, 308)
+			outsideClicks: [][2]int32{
+				{160, 271}, // exact exclusive bottom of card inside taller surface
+				{160, 295}, // inside extra surface height below card
+			},
+			insideClicks: [][2]int32{
+				{160, 40}, // inside top search strip
+			},
+			focalClick: [2]int32{160, 140},
+		},
 	}
 
 	for _, tc := range cases {
@@ -1323,6 +1397,15 @@ func TestWallpaperCatcherRespectsConfiguredBounds(t *testing.T) {
 				}
 				if state.applied != "" {
 					t.Fatalf("outside click %v applied wallpaper %q", pt, state.applied)
+				}
+			}
+
+			for _, pt := range tc.insideClicks {
+				if !m.catcherPressOn(pt[0], pt[1], tc.screenH*tc.scale, wl.BtnLeft) {
+					t.Fatalf("inside plate click %v dismissed instead of being consumed", pt)
+				}
+				if state.applied != "" || m.wallpaper.index != 0 {
+					t.Fatalf("inside non-slot click %v changed state: applied=%q index=%d", pt, state.applied, m.wallpaper.index)
 				}
 			}
 

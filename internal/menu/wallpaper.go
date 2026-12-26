@@ -464,10 +464,11 @@ func (m *Menu) wallpaperConfigured(width, height int32) {
 }
 
 // wallpaperCatcherLocalLocked translates a screen-space catcher click into
-// popup-local logical coordinates using the configured surface bounds so
-// outside clicks after compositor resizing dismiss the picker instead of
-// mapping into the focal preview.
+// popup-local logical coordinates using the same physical-pixel plate geometry
+// as cardRects so outside clicks after compositor resizing dismiss the picker
+// instead of mapping into the focal preview.
 func (m *Menu) wallpaperCatcherLocalLocked(x, y, screenHeight int32) (int32, int32, bool) {
+	frame := m.drawState.Load()
 	surfaceW, surfaceH := m.surfaceW, m.surfaceH
 	if surfaceW <= 0 {
 		surfaceW = m.cardWidth
@@ -475,19 +476,19 @@ func (m *Menu) wallpaperCatcherLocalLocked(x, y, screenHeight int32) (int32, int
 	if surfaceH <= 0 {
 		surfaceH = m.height
 	}
-	cardW, cardH := min(m.cardWidth, surfaceW), min(m.height, surfaceH)
-	if cardW <= 0 || cardH <= 0 {
+	scale := max(m.scale, 1)
+	if frame == nil || surfaceW <= 0 || surfaceH <= 0 {
 		return 0, 0, false
 	}
 	surfaceTop := m.cardTopLocked(screenHeight, surfaceH)
 	localX := x - m.popupX
 	localY := y - surfaceTop
-	cardX := (surfaceW - cardW) / 2
-	cardY := int32(0)
-	if m.placement.Position == theme.BarBottom {
-		cardY = surfaceH - cardH
+	if localX < 0 || localX >= surfaceW || localY < 0 || localY >= surfaceH {
+		return 0, 0, false
 	}
-	if localX < cardX || localX >= cardX+cardW || localY < cardY || localY >= cardY+cardH {
+	_, plate, ok := m.cardRects(frame, surfaceW*scale, surfaceH*scale, scale, m.progressValue())
+	px, py := localX*scale, localY*scale
+	if !ok || px < plate.x || px >= plate.x+plate.w || py < plate.y || py >= plate.y+plate.h {
 		return 0, 0, false
 	}
 	return localX, localY, true
