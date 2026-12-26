@@ -392,7 +392,7 @@ func TestEveryContainsMatchesItsModuleBox(t *testing.T) {
 
 func TestTextToggleSurvivesALayoutChange(t *testing.T) {
 	b := newLayoutBar(t)
-	b.SetTextModules([]string{"cpu"})
+	b.SetModuleModes([]string{"cpu"}, nil)
 	if b.textMode("cpu") != modules.ModeText {
 		t.Fatal("text mode did not turn on")
 	}

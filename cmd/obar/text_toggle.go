@@ -149,6 +149,23 @@ func (s *moduleDisplayState) lists() (text, labels []string) {
 	return text, labels
 }
 
+// mergeReloadedModuleDisplayState applies only the display lists a config
+// reload actually changed, preserving an unsaved live preference for the
+// other list.
+func mergeReloadedModuleDisplayState(live *moduleDisplayState, next layoutReloadState, changes layoutReloadChanges) *moduleDisplayState {
+	var liveText, liveLabels []string
+	if live != nil {
+		liveText, liveLabels = live.lists()
+	}
+	if changes.TextModules {
+		liveText = next.TextModules
+	}
+	if changes.LabelModules {
+		liveLabels = next.LabelModules
+	}
+	return newModuleDisplayState(liveText, liveLabels)
+}
+
 // mode reports one module's effective mode: text wins over label.
 func (s *moduleDisplayState) mode(id string) modules.Mode {
 	if s.text[id] {

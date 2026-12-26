@@ -64,6 +64,27 @@ func hasModuleIcon(faces *render.FaceSet, icon rune) bool {
 	return false
 }
 
+// HasGlyph reports whether faces can draw the glyph for id without logging.
+// Callers use it to decide whether a system module is effectively icon-only
+// before the draw path runs.
+func HasGlyph(faces *render.FaceSet, id string) bool {
+	if faces == nil {
+		return false
+	}
+	var glyph rune
+	switch id {
+	case "cpu":
+		glyph = cpuIcon
+	case "memory":
+		glyph = memoryIcon
+	case "disk":
+		glyph = diskIcon
+	default:
+		return false
+	}
+	return faces.HasIcon(glyph)
+}
+
 func textBaseline(canvas *render.Canvas, faces *render.FaceSet, sample string, scale int32) int32 {
 	minY, maxY, ok := faces.InkExtent(sample)
 	if ok {

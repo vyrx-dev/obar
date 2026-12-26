@@ -10,6 +10,9 @@ import (
 // DrawDisk draws the disk glyph and percentage, or its text label in text mode,
 // to the left of the Wi-Fi module and returns the text's left and right edges.
 func DrawDisk(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32, percentage int, ok bool, mode Mode) (int32, int32) {
+	if mode == ModeIcon && hasModuleIcon(faces, diskIcon) {
+		return drawRightAlignedIconModule(canvas, faces, scale, nextLeft, diskIcon, "", theme.ModuleForeground)
+	}
 	return drawModule(canvas, faces, scale, nextLeft, mode, diskIcon, diskValue(percentage, ok), diskLabel(percentage, ok), theme.ModuleForeground)
 }
 

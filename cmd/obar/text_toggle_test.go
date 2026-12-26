@@ -130,6 +130,26 @@ func TestModuleDisplayStateRejectsInvalidModulesAndOrdersCanonically(t *testing.
 	}
 }
 
+func TestReloadMergesOnlyChangedModuleDisplayList(t *testing.T) {
+	live := newModuleDisplayState([]string{"cpu"}, []string{"wifi"})
+
+	labelsOnly := mergeReloadedModuleDisplayState(live, layoutReloadState{
+		TextModules:  []string{"disk"},
+		LabelModules: []string{"cpu"},
+	}, layoutReloadChanges{LabelModules: true})
+	if text, labels := labelsOnly.lists(); !slices.Equal(text, []string{"cpu"}) || !slices.Equal(labels, []string{"cpu"}) {
+		t.Fatalf("labels-only reload = text:%v labels:%v, want live text cpu and new label cpu", text, labels)
+	}
+
+	textOnly := mergeReloadedModuleDisplayState(live, layoutReloadState{
+		TextModules:  []string{"disk"},
+		LabelModules: []string{"cpu"},
+	}, layoutReloadChanges{TextModules: true})
+	if text, labels := textOnly.lists(); !slices.Equal(text, []string{"disk"}) || !slices.Equal(labels, []string{"wifi"}) {
+		t.Fatalf("text-only reload = text:%v labels:%v, want new text disk and live label wifi", text, labels)
+	}
+}
+
 func TestTextModulesPersistAlongsideMediaPlayer(t *testing.T) {
 	directory := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", directory)

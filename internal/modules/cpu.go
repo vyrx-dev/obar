@@ -12,6 +12,9 @@ import (
 // to the left of the memory module and returns the text's left and right edges.
 func DrawCPU(canvas *render.Canvas, faces *render.FaceSet, scale, memoryLeft int32, usage int, ok bool, mode Mode) (int32, int32) {
 	foreground := cpuForeground(usage, ok)
+	if mode == ModeIcon && hasModuleIcon(faces, cpuIcon) {
+		return drawRightAlignedIconModule(canvas, faces, scale, memoryLeft, cpuIcon, "", foreground)
+	}
 	return drawModule(canvas, faces, scale, memoryLeft, mode, cpuIcon, cpuValue(usage, ok), cpuLabel(usage, ok), foreground)
 }
 

@@ -802,20 +802,6 @@ func (b *Bar) SetModuleModes(textIDs, labelIDs []string) {
 	b.moduleModes.Store(&modes)
 }
 
-// SetTextModules replaces the text-only set while preserving existing label
-// modes, so callers that only manage text toggles keep working.
-func (b *Bar) SetTextModules(ids []string) {
-	var labels []string
-	if modes := b.moduleModes.Load(); modes != nil {
-		for id := ModuleID(0); id < NumModules; id++ {
-			if (*modes)[id] == modules.ModeIconText {
-				labels = append(labels, id.String())
-			}
-		}
-	}
-	b.SetModuleModes(ids, labels)
-}
-
 func resolveModuleModes(textIDs, labelIDs []string) [NumModules]modules.Mode {
 	var modes [NumModules]modules.Mode
 	for _, id := range labelIDs {

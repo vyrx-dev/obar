@@ -490,6 +490,25 @@ func TestMissingIconFallsBackToText(t *testing.T) {
 	}
 }
 
+func TestHasGlyph(t *testing.T) {
+	faces := iconFaces(t)
+	for _, id := range []string{"cpu", "memory", "disk"} {
+		if !HasGlyph(faces, id) {
+			t.Fatalf("HasGlyph(%q) = false, want true", id)
+		}
+	}
+	if HasGlyph(faces, "wifi") || HasGlyph(faces, "") {
+		t.Fatal("HasGlyph accepted a non-system module id")
+	}
+	textFaces := &render.FaceSet{Primary: faces.Primary, Bold: faces.Bold}
+	if HasGlyph(textFaces, "cpu") {
+		t.Fatal("HasGlyph reported a glyph missing from the face set")
+	}
+	if HasGlyph(nil, "cpu") {
+		t.Fatal("HasGlyph(nil) reported a glyph")
+	}
+}
+
 func TestMissingIconLogsOnce(t *testing.T) {
 	var output bytes.Buffer
 	previous := log.Writer()
