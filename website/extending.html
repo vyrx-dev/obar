@@ -104,22 +104,22 @@
     <p>Use the helpers in <code>internal/modules/text.go</code>: <code>drawRightAlignedModule</code> for text, and <code>drawRightAlignedIconModule</code> or <code>drawRightAlignedIconModuleColours</code> for a 13 px glyph, 4 px gap and 12 px value. <code>hasModuleIcon</code> checks coverage, logs once per missing codepoint and falls back to text.</p>
     <div class="code">
       <div class="code-head"><span>go · internal/modules/weather.go (hypothetical, illustrative only)</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-go">// DrawWeather draws a short weather label to the left of the last update module.
-// It returns the text's left and right edges in physical pixels.
+      <pre><code class="language-go">// DrawWeather draws a short weather readout in icon, icon+value or text-only mode.
+// It returns the drawn ink's left and right edges in physical pixels.
 func DrawWeather(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32,
     celsius int, ok bool, mode Mode) (int32, int32) {
-    label := "wx --"
+    value := "--"
     if ok {
-        label = fmt.Sprintf("wx %d°", celsius)
+        value = fmt.Sprintf("%d°", celsius)
     }
-    return drawRightAlignedModule(canvas, faces, scale, nextLeft, label,
-        theme.ModuleForeground)
+    return drawModule(canvas, faces, scale, nextLeft, mode,
+        '\uf2c9', value, "wx "+value, theme.ModuleForeground)
 }</code></pre>
     </div>
-    <p>Measure gaps from ink using <code>theme.ModuleTextGap</code> (14 px), never a fixed box. If the module supports middle-click text mode, accept <code>modules.Mode</code> and honor <code>ModeText</code>. If it draws an icon, use the existing 13 px icon face so the optical size matches the rest of the chain. Never hardcode colours, radii, paddings or durations; tokens come from <code>internal/theme</code>.</p>
+    <p>Measure gaps from ink using <code>theme.ModuleTextGap</code> (14 px), never a fixed box, and leave outer edge alignment to <code>theme.ModuleEdgeInset</code> (8 px; workspaces sit flush when first on the left). If the module supports icon+value labels or text-only mode, accept <code>modules.Mode</code> and route through <code>drawModule</code> (or honor <code>ModeIcon</code>, <code>ModeIconText</code> and <code>ModeText</code> directly). If it draws an icon, use the existing 13 px icon face so the optical size matches the rest of the chain. Never hardcode colours, radii, paddings or durations; tokens come from <code>internal/theme</code>.</p>
 
     <h2 id="schema">2. Register the schema</h2>
-    <p>Add the lowercase ID in three places in <code>internal/settings/settings.go</code>: <code>ModuleIDs</code> in the order the default right chain draws, <code>DefaultModules()</code> for its default layout, and <code>defaultSection(id)</code> for a file that names no valid section. Add the ID to <code>TextModuleIDs</code> in canonical bar order when it supports icon and text modes.</p>
+    <p>Add the lowercase ID in three places in <code>internal/settings/settings.go</code>: <code>ModuleIDs</code> to establish canonical enum and catalogue order, <code>DefaultModules()</code> for its minimal default layout placement and enabled state, and <code>defaultSection(id)</code> for a file that names no valid section. Add the ID to <code>TextModuleIDs</code> in canonical bar order when it supports text-only and icon+value display modes (<code>ValidLabelModule</code> automatically covers every <code>TextModuleIDs</code> entry except <code>volume</code>).</p>
     <div class="code">
       <div class="code-head"><span>go · internal/settings/settings.go (hypothetical additions)</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-go">var ModuleIDs = [...]string{
@@ -136,12 +136,12 @@ var TextModuleIDs = [...]string{
 }</code></pre>
     </div>
     <p><code>normalizeModules</code> then migrates every existing <code>config.toml</code> automatically: legacy <code>nix</code> becomes <code>updates</code>, unknown IDs are dropped, the first duplicate wins, and each section is renumbered stably while existing user ordering is preserved. An ID omitted from <code>modules.left</code>, <code>modules.center</code> and <code>modules.right</code> is disabled in its default section; a hidden module in another section is remembered as <code>section:id</code> in <code>modules.hidden</code>. Legacy <code>layout.json</code> files import through the same normalization when <code>config.toml</code> does not exist yet.</p>
-    <p>Do not add a new config file or an unnecessary table or key. If a value can be derived from the backend, derive it. If it must persist, add it to the one <code>config.toml</code> schema under <code>internal/settings</code> and update <code>SaveViewState</code> or a focused save function. Machine-specific overrides belong in CLI flags.</p>
+    <p>Do not add a new config file or an unnecessary table or key. If a value can be derived from the backend, derive it. If it must persist, add it to the one <code>config.toml</code> schema under <code>internal/settings</code> and update <code>SaveViewState</code>, <code>SaveModuleDisplay</code> or a focused save function. Machine-specific overrides belong in CLI flags.</p>
 
     <h2 id="bar">3. Wire the bar</h2>
     <p>In <code>internal/bar/bar.go</code>, add the enum constant to <code>ModuleID</code> in the same order as <code>settings.ModuleIDs</code>, before <code>NumModules</code>. <code>ModuleID.String()</code> already returns <code>settings.ModuleIDs[id]</code> and <code>moduleID(name)</code> resolves through the same settings list, so do not maintain a separate string catalogue in <code>internal/bar/bar.go</code>.</p>
     <p>Add the backend client or getter closure to <code>bar.Clients</code> and <code>Bar</code>. Sample the module once per frame in <code>Bar.snapshot(scale, enabled)</code> into <code>moduleSnapshot</code>, so measurement and drawing see identical state. Then draw it in <code>moduleDraw.drawAtNextLeft</code>, or special-case the left, center and right section functions only for non-standard placement such as workspaces, media, tray or clock.</p>
-    <p>Every frame updates a hit box per module in <code>Bar.boxes[id]</code>, an <code>atomic.Int64</code> packed by <code>packBox</code> and unpacked by <code>unpackBox</code>. That keeps a click on the module from also starting an empty-bar drag. Expose a hit helper such as <code>WeatherContains(x, y int32) bool</code>; <code>Bar.DragAllowed</code> already iterates every module box plus the module strip and <code>TrayContains</code>, so do not re-implement that check in the input handler.</p>
+    <p>Every frame updates a hit box per module in <code>Bar.boxes[id]</code>, an <code>atomic.Int64</code> packed by <code>packBox</code> and unpacked by <code>unpackBox</code>. That keeps a click on the module from also starting an empty-bar drag. Expose a hit helper such as <code>WeatherContains(x, y int32) bool</code>; <code>Bar.DragAllowed</code> already iterates every module box plus the section strip boxes and <code>TrayContains</code>, so do not re-implement that check in the input handler.</p>
     <div class="code">
       <div class="code-head"><span>go · bar hit helper (hypothetical)</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-go">func (b *Bar) WeatherContains(x, y int32) bool {
@@ -153,7 +153,7 @@ var TextModuleIDs = [...]string{
     <p>In <code>cmd/obar/</code>:</p>
     <ul>
       <li>Add the target to <code>clickTarget</code> in <code>text_toggle.go</code> and resolve it from the hit helper.</li>
-      <li>If middle-click toggles icon and text, add a case to <code>textToggleTarget(target, button)</code>. Only <code>wl.BtnMiddle</code> may trigger text mode; never hijack empty-background middle-click, which belongs to the wallpaper picker.</li>
+      <li>If the module supports icon+value labels or text-only mode, add a case to <code>displayTargetModule(target)</code> in <code>text_toggle.go</code>. <code>moduleDisplayTarget(target, button)</code> then maps <code>wl.BtnMiddle</code> to <code>ValidTextModule</code> (<code>modules.text</code>) and <code>wl.BtnRight</code> to <code>ValidLabelModule</code> (<code>modules.labels</code>) and persists via <code>SaveModuleDisplay</code>; never hijack empty-background middle-click (wallpaper picker) or right-click (layout editor).</li>
       <li>Wire pointer press and wheel handlers in <code>main.go</code>.</li>
       <li>If the module opens a card, anchor it with <code>moduleCardAnchor</code> or <code>cardAnchor</code>. Cards follow their layout section; the tray anchors to the clicked icon, the layout editor and wallpaper carousel are centred, and the Notification Center anchors to the clock's layout section.</li>
       <li>Register the card pointer in <code>destroyBarMenus</code> so output removal and teardown release it.</li>
@@ -210,10 +210,10 @@ case cardWeather:
 
     <h2 id="checklist">Short checklist</h2>
     <ol>
-      <li><strong>Renderer:</strong> one file, shared right-aligned helpers, <code>(0, 0)</code> when hidden, optional text mode.</li>
+      <li><strong>Renderer:</strong> one file, shared right-aligned helpers, <code>(0, 0)</code> when hidden, optional <code>ModeIconText</code> and <code>ModeText</code>.</li>
       <li><strong>Schema:</strong> <code>ModuleIDs</code>, <code>DefaultModules</code>, <code>defaultSection</code>, optional <code>TextModuleIDs</code>.</li>
       <li><strong>Bar:</strong> enum in the same order as <code>settings.ModuleIDs</code>, no separate string list because <code>ModuleID.String()</code> reads settings, snapshot once per frame, draw, hit box and <code>Contains</code> helper.</li>
-      <li><strong>Input and catalogue:</strong> <code>clickTarget</code>, <code>textToggleTarget</code>, pointer and wheel routing, <code>cardAction</code> enum plus <code>cardCommands</code> entry and <code>openMenuByName</code> dispatch branch.</li>
+      <li><strong>Input and catalogue:</strong> <code>clickTarget</code>, <code>displayTargetModule</code> and <code>moduleDisplayTarget</code>, pointer and wheel routing, <code>cardAction</code> enum plus <code>cardCommands</code> entry and <code>openMenuByName</code> dispatch branch.</li>
       <li><strong>Card and lifecycle:</strong> anchor, <code>destroyBarMenus</code>, card demand in <code>cardDemand</code> and <code>moduleLifecycle.plan</code>, scoped resource release.</li>
       <li><strong>Proof:</strong> race tests, settings and layout tests, and an idle benchmark if anything new can wake up.</li>
     </ol>

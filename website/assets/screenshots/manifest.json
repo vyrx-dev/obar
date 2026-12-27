@@ -1,6 +1,6 @@
 {
   "wallpaper_version": "alpine-dusk-v1",
-  "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+  "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
   "capture_scale": 2,
   "images": [
     {
@@ -16,7 +16,7 @@
         0
       ],
       "annotations": [],
-      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
       "sha256": "2a0a4fae12ba9af4f660a0f460a4d7d4dbe5cf0547b054051a65154327caa13d"
     },
@@ -33,7 +33,7 @@
         0
       ],
       "annotations": [],
-      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
       "sha256": "9c843e3ca73747895171a0745ee207e5705a7d1fffafbb8759d327e82afd00cd"
     },
@@ -50,7 +50,7 @@
         0
       ],
       "annotations": [],
-      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
       "sha256": "a3fee2e06d6b918ad2cff3d917fb5277cb5334a368dc34c5243b10d4d1c6382a"
     },
@@ -86,7 +86,7 @@
           "y": 0.2188
         }
       ],
-      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
       "sha256": "94128f92077d735d20d53da7c11296606322fa34df4d6ba014aa712a194a8fc0"
     },
@@ -103,7 +103,7 @@
         0
       ],
       "annotations": [],
-      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
       "sha256": "59dc0d03c23c43bbaf7aeae243bafd937bbb14088b9c9bb39d6c0aa7a9e94e8e"
     },
@@ -120,7 +120,7 @@
         0
       ],
       "annotations": [],
-      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
       "sha256": "6ad6ce67ed53430c1f619a37397950d99790728517a81797b5276b088e647820"
     },
@@ -156,7 +156,7 @@
           "y": 0.8037
         }
       ],
-      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
       "sha256": "2703433b92171755074305c0330dca0b73ef6582e694e8f57a758dd45882199b"
     },
@@ -192,16 +192,16 @@
           "y": 0.1094
         }
       ],
-      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "50b8c38fdfef0add8ccd72e2380c7e7b66daed31b53bdb9672788857bd02d41d"
+      "sha256": "00eb8275ed827cee29f80f3880e6b38f83a43ab2a45450b28aad9af2afb1839c"
     },
     {
       "file": "menu-media.png",
       "logical_width": 492,
-      "logical_height": 244,
+      "logical_height": 193,
       "physical_width": 984,
-      "physical_height": 488,
+      "physical_height": 386,
       "capture_scale": 2,
       "fixture": "menu-media",
       "crop_origin": [
@@ -209,9 +209,9 @@
         0
       ],
       "annotations": [],
-      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "b2688b34588e0c48e3a2dce044c6900efd8f8340ac816b8175ca76a6d6a01c41"
+      "sha256": "4b14002539046428d4b78356c31c6bb93be616d4b132a6012e53b2320ec6203c"
     },
     {
       "file": "menu-volume.png",
@@ -245,7 +245,7 @@
           "y": 0.5174
         }
       ],
-      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
       "sha256": "0c637f337fc29803037e6c7b55c01d3b61716450892dc65114701fd73c91044f"
     },
@@ -262,7 +262,7 @@
         0
       ],
       "annotations": [],
-      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
       "sha256": "d70ba490fa0edb906d247a021ee4eda8e140be100239c4842d266c98632adbd3"
     },
@@ -279,7 +279,7 @@
         0
       ],
       "annotations": [],
-      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
       "sha256": "27e2392d1edd96843e66502c20d085b09afec05d4e0789fcb99ee8796c29e743"
     },
@@ -327,43 +327,9 @@
           "y": 0.8771
         }
       ],
-      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
+      "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
       "sha256": "3f05505021ad2698c86734082616ef7b533a15550275b5019b4d835f6b49b0e0"
-    },
-    {
-      "file": "pill-expanded.png",
-      "logical_width": 376,
-      "logical_height": 134,
-      "physical_width": 752,
-      "physical_height": 268,
-      "capture_scale": 2,
-      "fixture": "pill-expanded",
-      "crop_origin": [
-        300,
-        0
-      ],
-      "annotations": [],
-      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
-      "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "7f74d3865ec39db7bbbbbc4c4ae6d53897576518cc7b1e979916ed94928be6b8"
-    },
-    {
-      "file": "pill-media.png",
-      "logical_width": 288,
-      "logical_height": 50,
-      "physical_width": 576,
-      "physical_height": 100,
-      "capture_scale": 2,
-      "fixture": "pill-media",
-      "crop_origin": [
-        360,
-        0
-      ],
-      "annotations": [],
-      "source_revision": "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c",
-      "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "ea0f23f05780505b15a3177b187268d1be0ccc2497d716f3a3fa343287c69a66"
     }
   ]
 }

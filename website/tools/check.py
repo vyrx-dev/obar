@@ -30,6 +30,7 @@ from pages import (
     DEMO_ASSETS,
     DOC_PAGES,
     FUNDING_URLS,
+    LABEL_MODULE_IDS,
     MODULE_IDS,
     REQUIRED_FRAGMENTS,
     SCREENSHOTS,
@@ -52,16 +53,10 @@ OBAR_TABLES = {
             "workspace_style": "enum", "tray_mode": "enum"},
     "overlays": {"notify_position": "overlay", "osd_position": "overlay"},
     "modules": {"left": "modules", "center": "modules", "right": "modules",
-                "text": "text_modules", "hidden": "hidden_modules"},
+                "text": "text_modules", "labels": "label_modules", "hidden": "hidden_modules"},
     "media": {"player": "str", "compact": "bool"},
     "timer": {"progress": "bool"},
     "disk": {"paths": "paths"},
-    "wallpaper": {"dir": "str"},
-}
-OPILL_TABLES = {
-    "island": {"surface_opacity": "enum", "exclusive_zone": "bool",
-               "output": "str", "recording_indicator": "bool"},
-    "media": {"player": "str"},
     "wallpaper": {"dir": "str"},
 }
 
@@ -605,36 +600,32 @@ def check_overview(pages: dict[str, Page]) -> None:
     if not page:
         return
     source = page.raw_source
-    expected_title = "obar · Tastefully designed shells for minimalists"
-    expected_desc = "A native Wayland status bar and floating pill companion written in Go. Install obar or opill and switch between them with one command."
+    expected_title = "obar · A Wayland bar for minimalists"
+    expected_desc = "A native Wayland status bar written in Go. Drawn directly to Wayland with FreeType, without GTK, Qt or a web runtime."
     if page.title_text != expected_title:
         fail(f"index.html: title {page.title_text!r} does not match the Overview metadata")
     if page.meta_description != expected_desc:
         fail("index.html: meta description does not match the Overview metadata")
     h1_texts = [text for tag, text, _ in page.headings if tag == "h1"]
-    if h1_texts != ["Tastefully designed shells for minimalists."]:
+    if h1_texts != ["A Wayland bar for minimalists."]:
         fail(f"index.html: unexpected H1 text {h1_texts}")
+    if "opill" in source.lower():
+        fail("index.html: obsolete opill reference remains in Overview")
     required = [
         '<h1 id="hero-title">',
+        "A Wayland bar",
         '<span class="thin">for minimalists.</span>',
-        "<strong>obar</strong> is a full Wayland status bar.",
-        "<strong>opill</strong> is its floating pill companion.",
-        "Both are written in Go and draw directly to Wayland",
-        "with FreeType, without GTK, Qt or a web runtime.",
+        "<strong>obar</strong> is a standalone Wayland status bar written in Go.",
+        "It draws directly to Wayland with FreeType, without GTK, Qt or a web runtime.",
         'class="btn primary" href="installation.html"',
         "Install obar",
         'class="hero-link" href="modules.html#anatomy"',
         "Explore modules",
         "Hide CPU, memory and disk, then close their menus.",
         "24.06 MiB",
-        "12.38 MiB",
-        "with recording detection enabled",
-        "obar --switch opill",
-        "opill --switch obar",
-        "A few things I’d like to bring to obar and opill.",
-        "Workspace support beyond Niri.",
+        "20 MiB",
+        "A few things I’d like to bring to obar.",
         "Fractional display scaling.",
-        "Quick settings and a wallpaper picker for opill.",
         "Native screenshot and annotation tools.",
         '<h2 id="supporters-title">Support obar</h2>',
         "If something feels confusing, slow or broken, I’d love to hear about it.",
@@ -870,7 +861,7 @@ def check_figures(pages: dict[str, Page]) -> None:
             "menu-media.png", "menu-wifi.png", "menu-volume.png",
             "hero-battery.png", "hero-battery-mobile.png",
         },
-        "configuration.html": {"menu-layout.png", "pill-media.png", "pill-expanded.png"},
+        "configuration.html": {"menu-layout.png"},
         "notifications-osd.html": {"notification-strip.png", "osd-states.png"},
         "battery-power.html": {"menu-battery.png"},
     }
@@ -894,28 +885,6 @@ def check_figures(pages: dict[str, Page]) -> None:
     for shot, count in seen_shots.items():
         if shot not in SCREENSHOTS:
             fail(f"unexpected screenshot reference {shot}")
-
-    if "configuration.html" in pages:
-        source = pages["configuration.html"].raw_source
-        disclosure = re.search(
-            r'<details class="disclosure" id="pill-captures">(.*?)</details>',
-            source,
-            flags=re.S,
-        )
-        if not disclosure:
-            fail("configuration.html: pill captures need an explicitly labelled disclosure")
-        else:
-            block = disclosure.group(1)
-            if "Earlier compact and expanded pill views" not in block:
-                fail("configuration.html: pill disclosure needs its summary label")
-            for needle in (
-                "These captures show the earlier media controls.",
-                "The current pill also supports local album artwork, an animated equalizer and seeking when the player allows it.",
-                "pill-media.png",
-                "pill-expanded.png",
-            ):
-                if needle not in block:
-                    fail(f"configuration.html: pill disclosure missing {needle!r}")
 
     if "notifications-osd.html" in pages:
         source = pages["notifications-osd.html"].raw_source
@@ -963,7 +932,6 @@ def check_code_examples(pages: dict[str, Page]) -> None:
     for name, page in pages.items():
         for block in page.code_blocks:
             lang = str(block["lang"])
-            head = str(block["head"]).lower()
             raw = str(block["raw"])
             if lang not in ALLOWED_CODE_LANGS:
                 fail(f"{name}:{block['line']}: unsupported code language {lang!r}")
@@ -974,10 +942,7 @@ def check_code_examples(pages: dict[str, Page]) -> None:
             except tomllib.TOMLDecodeError as exc:
                 fail(f"{name}:{block['line']}: invalid TOML example: {exc}")
                 continue
-            if "opill" in head:
-                validate_opill_toml(name, int(block["line"]), data)
-            else:
-                validate_obar_toml(name, int(block["line"]), data)
+            validate_obar_toml(name, int(block["line"]), data)
         for lang in page.language_classes:
             if lang not in ALLOWED_CODE_LANGS:
                 fail(f"{name}: unsupported language-{lang} code class")
@@ -1014,10 +979,10 @@ def validate_obar_toml(name: str, line: int, data: dict) -> None:
                     "workspace_style": {"numbers", "pills"},
                     "tray_mode": {"normal", "drawer"},
                 }[key]
-                if value not in allowed_values:
+                if not isinstance(value, str) or value not in allowed_values:
                     fail(f"{where} has unsupported value {value!r}")
             elif kind == "overlay":
-                if value not in {"auto", "top", "bottom"}:
+                if not isinstance(value, str) or value not in {"auto", "top", "bottom"}:
                     fail(f"{where} has unsupported value {value!r}")
             elif kind == "modules":
                 if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
@@ -1035,6 +1000,17 @@ def validate_obar_toml(name: str, line: int, data: dict) -> None:
                 for module_id in value:
                     if module_id not in TEXT_MODULE_IDS:
                         fail(f"{where} contains unsupported text module {module_id!r}")
+                if len(value) != len(set(value)):
+                    fail(f"{where} contains duplicate module IDs")
+            elif kind == "label_modules":
+                if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                    fail(f"{where} must be an array of module IDs")
+                    continue
+                for module_id in value:
+                    if module_id not in LABEL_MODULE_IDS:
+                        fail(f"{where} contains unsupported label module {module_id!r}")
+                if len(value) != len(set(value)):
+                    fail(f"{where} contains duplicate module IDs")
             elif kind == "hidden_modules":
                 if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
                     fail(f"{where} must be an array of section:id strings")
@@ -1048,32 +1024,20 @@ def validate_obar_toml(name: str, line: int, data: dict) -> None:
                     fail(f"{where} must be an array of paths")
                 elif len(value) > 6:
                     fail(f"{where} supports at most 6 paths")
-
-
-def validate_opill_toml(name: str, line: int, data: dict) -> None:
-    for table_name, table in data.items():
-        if table_name not in OPILL_TABLES:
-            fail(f"{name}:{line}: unknown opill TOML table [{table_name}]")
-            continue
-        if not isinstance(table, dict):
-            fail(f"{name}:{line}: [{table_name}] must be a table")
-            continue
-        allowed = OPILL_TABLES[table_name]
-        for key, value in table.items():
-            if key not in allowed:
-                fail(f"{name}:{line}: unknown opill key {table_name}.{key}")
-                continue
-            kind = allowed[key]
-            where = f"{name}:{line}: {table_name}.{key}"
-            if kind == "str":
-                if not isinstance(value, str):
-                    fail(f"{where} must be a string")
-            elif kind == "bool":
-                if not isinstance(value, bool):
-                    fail(f"{where} must be a boolean")
-            elif kind == "enum":
-                if value not in {"opaque", "dim"}:
-                    fail(f"{where} has unsupported value {value!r}")
+        if table_name == "modules":
+            seen_layout: set[str] = set()
+            for col in ("left", "center", "right"):
+                col_val = table.get(col)
+                if not isinstance(col_val, list) or not all(isinstance(v, str) for v in col_val):
+                    continue
+                col_seen: set[str] = set()
+                for module_id in col_val:
+                    if module_id in col_seen:
+                        continue
+                    col_seen.add(module_id)
+                    if module_id in seen_layout:
+                        fail(f"{name}:{line}: modules.{col} duplicates {module_id!r} from another column")
+                    seen_layout.add(module_id)
 
 
 def png_size(path: Path) -> tuple[int, int] | None:
@@ -1113,6 +1077,13 @@ def check_manifest(pages: dict[str, Page]) -> None:
     revision = manifest.get("source_revision", "")
     if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
         fail("manifest.json: source_revision must be a 40-character git SHA")
+    composite = REPO_ROOT / "internal" / "websitecapture" / "composite.go"
+    if composite.exists():
+        match = re.search(r'SourceRevision\s*=\s*"([0-9a-f]{40})"', composite.read_text(encoding="utf-8"))
+        if not match:
+            fail("manifest.json: could not extract SourceRevision from internal/websitecapture/composite.go")
+        elif revision != match.group(1):
+            fail(f"manifest.json: source_revision {revision} does not match composite.go {match.group(1)}")
     images = manifest.get("images")
     if not isinstance(images, list):
         fail("manifest.json: images must be an array")
@@ -1344,7 +1315,6 @@ def check_css_js(pages: dict[str, Page]) -> None:
         "min-width: 0;",
         "margin: 28px 0;",
         "@container pond (max-width: 711px)",
-        "@container content (min-width: 712px)",
         "@container content (max-width: 711px)",
         "@media (prefers-reduced-motion: reduce)",
         ".sponsor-modal",
@@ -1398,7 +1368,7 @@ def check_css_js(pages: dict[str, Page]) -> None:
         r"\.screen\b", r"\.strip\b", r"\.note\b", r"\.card\b", r"\.grid\.two",
         r"\.toast-sample\b", r"\.level-sample\b", r"\.config-nav\b", r"\.glance\b",
         r"\.sponsor-prompt\b", r"\.sponsor-platform\b", r"\.sponsor-list\b",
-        r"\.sponsor-kicker\b", r"\.sponsor-note\b",
+        r"\.sponsor-kicker\b", r"\.sponsor-note\b", r"\.pill-figures\b",
     ]
     for pattern in forbidden_css:
         if re.search(pattern, css):
@@ -1559,6 +1529,8 @@ def check_forbidden_markup(pages: dict[str, Page]) -> None:
         for needle in forbidden_html:
             if needle in page.raw_source:
                 fail(f"{name}: forbidden retired markup or asset reference: {needle}")
+        if "opill" in page.raw_source.lower():
+            fail(f"{name}: retired opill reference found in page")
         if name != "index.html":
             for needle in video_assets:
                 if needle in page.raw_source:
@@ -1646,17 +1618,7 @@ def check_commands_reference(pages: dict[str, Page]) -> None:
         "obar --notify dismiss-all",
         "obar --wall next",
         "obar --osd brightness 75",
-        "opill --pill toggle",
-        "opill --media seek +10",
-        "opill --media seek -10",
-        "opill --media seek 50%",
-        "opill --recording stop",
-        "-bench-morph",
-        "-bench-hz",
-        "signed base-10 integer number of seconds",
-        "unsigned integer percentage",
         "no <code>--osd volume</code> command",
-        "never replayed after delivery",
         "workspaces</code>, <code>recording</code> and <code>tray</code> do not have standalone cards",
     ):
         if needle not in source:
@@ -1673,7 +1635,6 @@ def check_commands_reference(pages: dict[str, Page]) -> None:
             for needle in (
                 "no <code>transparent</code>, <code>opacity</code> or <code>blur</code> TOML keys",
                 "no public <code>--reload</code> or <code>--quit</code> commands",
-                "opill</code> to apply changes; it does not hot-reload",
             ):
                 if needle not in page.raw_source:
                     fail(f"configuration.html: missing reference safeguard {needle!r}")
@@ -1720,6 +1681,8 @@ def check_required_files() -> None:
         "assets/fonts/newsreader-latin-400.woff2",
         "assets/fonts/OFL.txt",
         "assets/fonts",
+        "assets/screenshots/pill-expanded.png",
+        "assets/screenshots/pill-media.png",
         "anatomy.html",
         "opill.html",
     ]
@@ -1765,7 +1728,7 @@ def check_docs_export() -> None:
         fail("docs.md: em-dash found in exported documentation")
     if "Blur and transparency moved" in current or "Battery and power moved" in current or "Extending Obar moved" in current:
         fail("docs.md must not include compatibility redirect pages")
-    overview_heading = "# Tastefully designed shells for minimalists."
+    overview_heading = "# A Wayland bar for minimalists."
     if len(re.findall(rf"^{re.escape(overview_heading)}$", current, flags=re.M)) != 1:
         fail("docs.md: Overview heading expected once")
     overview_match = re.search(rf"^{re.escape(overview_heading)}$", current, flags=re.M)
@@ -1823,8 +1786,6 @@ def check_docs_export() -> None:
         "assets/screenshots/menu-volume.png",
         "assets/screenshots/hero-battery.png",
         "assets/screenshots/menu-layout.png",
-        "assets/screenshots/pill-media.png",
-        "assets/screenshots/pill-expanded.png",
         "assets/screenshots/notification-strip.png",
         "assets/screenshots/osd-states.png",
         "assets/screenshots/menu-battery.png",
@@ -1867,8 +1828,13 @@ def check_pages_em_dash() -> None:
         ]
     )
     for path in paths:
-        if path.exists() and "\u2014" in path.read_text(encoding="utf-8"):
+        if not path.exists():
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "\u2014" in text:
             fail(f"{path.relative_to(ROOT)}: em-dash found")
+        if path.suffix in {".md", ".html"} and "opill" in text.lower():
+            fail(f"{path.relative_to(ROOT)}: retired opill reference found")
 
 
 def main() -> int:

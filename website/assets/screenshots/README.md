@@ -11,11 +11,11 @@ nix develop --command ./scripts/render-website.sh
 The script writes every PNG, `manifest.json` and `../obar-og.png` using isolated
 XDG paths, UTC, a fixed `10:24` session, dim native surfaces and the same
 procedural alpine dusk wallpaper. It uses real production renderers for the bar,
-menus, OSD, notification strip and pill, then composites at 2x physical
-resolution. `manifest.json` records each file's logical and physical dimensions,
-capture scale, fixture, fixed crop origin, annotation anchors, pinned source
-revision, wallpaper version and SHA-256. The manifest is sorted by filename and
-contains no timestamps or machine paths.
+menus, OSD and notification strip, then composites at 2x physical resolution.
+`manifest.json` records each file's logical and physical dimensions, capture
+scale, fixture, fixed crop origin, annotation anchors, pinned source revision,
+wallpaper version and SHA-256. The manifest is sorted by filename and contains
+no timestamps or machine paths.
 
 To verify reproducibility before publishing, render twice into separate
 directories and compare every file:
@@ -39,11 +39,6 @@ Files and current placement:
   crop replacing the 712 px wide capture below 712 px.
 - `menu-layout.png`: annotated three-column layout editor on
   `configuration.html`.
-- `pill-media.png`, `pill-expanded.png`: earlier compact and expanded pill
-  captures on `configuration.html`, inside the labelled disclosure. Both were
-  generated from `98a9df3`, before PR #152 introduced the current compact
-  media presentation and expanded seeking controls; they must not be presented
-  as the latest pill design.
 - `notification-strip.png`: two settled fictional notifications pinned under
   the top bar on `notifications-osd.html`.
 - `osd-states.png`: five 240x54 native OSD states under the top bar on

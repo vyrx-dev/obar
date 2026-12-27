@@ -45,7 +45,7 @@ REQUIRED_FRAGMENTS = {
         "media-settings", "layout-editor", "layout-figure", "module-rows",
         "gestures", "placement", "placement-diagram", "translucency",
         "dim-mode", "translucency-diagram", "namespaces", "niri", "hyprland",
-        "live-reload", "example", "top-level", "opill-config", "flags", "ipc",
+        "live-reload", "example", "top-level", "flags", "ipc",
     ],
     "modules.html": [
         "anatomy", "anatomy-figure", "reference",
@@ -58,9 +58,7 @@ REQUIRED_FRAGMENTS = {
         "battery-degradation", "battery-verify",
     ],
     "commands.html": [
-        "flags", "opill-flags", "ipc", "shell-switch", "open-menu",
-        "obar-ipc", "opill", "opill-ipc", "media", "developer-benchmarks",
-        "bindings",
+        "flags", "ipc", "open-menu", "obar-ipc", "bindings",
     ],
     "blur.html": [
         "dim-mode", "regions", "namespaces", "niri", "hyprland",
@@ -120,8 +118,6 @@ SCREENSHOTS = [
     "menu-wifi.png",
     "notification-strip.png",
     "osd-states.png",
-    "pill-expanded.png",
-    "pill-media.png",
 ]
 
 MODULE_IDS = [
@@ -133,6 +129,11 @@ MODULE_IDS = [
 TEXT_MODULE_IDS = [
     "cpu", "memory", "disk", "ai", "github",
     "wifi", "volume", "battery", "bluetooth", "updates",
+]
+
+LABEL_MODULE_IDS = [
+    "cpu", "memory", "disk", "ai", "github",
+    "wifi", "battery", "bluetooth", "updates",
 ]
 
 FUNDING_URLS = [

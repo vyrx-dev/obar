@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Troubleshooting · obar</title>
-<meta name="description" content="Symptom-first diagnostics for obar and opill: missing modules, fonts, workspaces, notification ownership, blur halos, charge limits, GitHub, AI usage, tray icons, outputs and resetting configuration.">
+<meta name="description" content="Symptom-first diagnostics for obar: missing modules, fonts, workspaces, notification ownership, blur halos, charge limits, GitHub, AI usage, tray icons, multiple outputs and resetting configuration.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
 <script>
@@ -79,7 +79,7 @@
     </header>
 
     <h2 id="missing-modules">The bar or a module is missing</h2>
-    <p>Confirm the binary and session environment, then check that the module is enabled in the <a href="configuration.html#layout-editor">layout editor</a> or listed in <code>modules.left</code>, <code>modules.center</code> or <code>modules.right</code> in <code>config.toml</code>. Stop any other status bar; obar does not share a reserved strip with it. If the bar is not visible at all, inspect your compositor's layer list for a surface named <code>obar</code>.</p>
+    <p>Fresh installs start with a minimal layout: <code>workspaces</code>, <code>media</code>, <code>tray</code>, <code>bluetooth</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code> and <code>clock</code>. The other seven right-column modules (<code>recording</code>, <code>updates</code>, <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code> and <code>github</code>) start off and can be turned on in the <a href="configuration.html#layout-editor">layout editor</a> or listed in <code>modules.left</code>, <code>modules.center</code> or <code>modules.right</code> in <code>config.toml</code>. Confirm the binary and session environment, and stop any other status bar; obar does not share a reserved strip with it. If the bar is not visible at all, inspect your compositor's layer list for a surface named <code>obar</code>.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">obar -version
@@ -101,14 +101,15 @@ fc-list | grep -i "Inter" | head</code></pre>
     <p>Both <code>fc-match</code> commands should name the requested family, not a generic fallback such as DejaVu Sans. Inter needs weights 400 and 600 because module values request semibold. On Nix, the flake provides <code>inter</code> and <code>nerd-fonts.caskaydia-cove</code>. On another distribution install those packages and run <code>fc-cache -f</code>. If only a few glyphs are boxes, the font is present but lacks a codepoint; obar logs the missing codepoint once and falls back. Middle-clicking a text-capable module switches it to a label as an immediate workaround.</p>
 
     <h2 id="workspaces">Workspaces are missing</h2>
-    <p>The workspace module reads Niri's JSON event stream from <code>$NIRI_SOCKET</code>. If the variable is unset, or you run Hyprland, Sway, River, dwl or another compositor, the row is simply absent and the rest of the bar is unchanged.</p>
+    <p>The workspace module auto-detects the active backend in order: Niri via <code>$NIRI_SOCKET</code>, Sway via <code>$SWAYSOCK</code>, and then generic Wayland <code>ext_workspace_manager_v1</code> on compositors whose version advertises the protocol (for example Sway 1.12+, COSMIC, Labwc, MangoWC and protocol-capable River, Wayfire or Hyprland builds). If none of those is present, the row is simply absent and the rest of the bar is unchanged.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">echo "$NIRI_SOCKET"
-ls -l "$NIRI_SOCKET"
-niri msg workspaces</code></pre>
+      <pre><code class="language-bash">echo "NIRI_SOCKET=$NIRI_SOCKET"
+echo "SWAYSOCK=$SWAYSOCK"
+niri msg workspaces 2&gt;/dev/null || swaymsg -t get_workspaces 2&gt;/dev/null
+wayland-info 2&gt;/dev/null | grep -F ext_workspace_manager_v1</code></pre>
     </div>
-    <p>If <code>$NIRI_SOCKET</code> is empty, obar probably started outside the Niri environment. Start it from <code>spawn-at-startup</code> inside the Niri config, or export the variable before launching. Multi-compositor workspace support is not implemented yet.</p>
+    <p>On Niri or Sway, if the socket variable is empty, obar probably started outside the compositor environment. Launch obar from your compositor startup config (<code>spawn-at-startup</code> in Niri, <code>exec obar</code> in Sway) or export the variable before launching. On other compositors, confirm that your compositor version advertises <code>ext_workspace_manager_v1</code> in its Wayland registry. Note that <code>ext_workspace_manager_v1</code> only allows click or scroll switching when the compositor advertises the workspace <code>Activate</code> capability, renders active workspaces without a separate focused-workspace state, and reports a focused output only on single-output setups.</p>
 
     <h2 id="notify-conflict">Notifications do not appear</h2>
     <p>obar owns <code>org.freedesktop.Notifications</code>. If another daemon already owns the name, obar waits without queueing rather than stealing the name or duplicating notifications. Check who owns the name and stop the other daemon.</p>
@@ -124,7 +125,7 @@ systemctl --user list-units --type=service --state=running</code></pre>
       <pre><code class="language-bash">notify-send "obar" "notification path is working"
 obar --notify history</code></pre>
     </div>
-    <p>If notifications arrive but stay hidden, check Do Not Disturb in the Notification Center bell or run <code>obar --notify dnd</code>. The companion pill does not own the notification name; run <code>obar</code> for notifications.</p>
+    <p>If notifications arrive but stay hidden, check Do Not Disturb in the Notification Center bell or run <code>obar --notify dnd</code>.</p>
 
     <h2 id="blur-halo">Blur halo, blurry menus, or a frosted full screen</h2>
     <p>This is almost always a layer rule that is too broad, or compositor-level opacity. Blur only <code>obar</code>, <code>obar-menu</code>, <code>obar-osd</code> and <code>obar-notify</code>. A pattern such as <code>^obar</code> also matches <code>obar-menu-catcher</code>, the invisible full-screen click catcher, and <code>obar-drag-preview</code>, the drag ghost.</p>
@@ -155,7 +156,7 @@ gh auth status
 gh auth refresh -h github.com -s notifications
 gh api rate_limit</code></pre>
     </div>
-    <p>The notifications endpoint needs the <code>notifications</code> scope. Re-authenticate with it if <code>gh auth status</code> lists a token without that scope, and check that the bar did not start with <code>-github=false</code>. A zero count dims the module but keeps it visible, which is normal. When GitHub returns a rate-limit response obar backs off instead of retrying in a tight loop; wait for the reset shown by <code>gh api rate_limit</code> and reopen the card. obar runs one <code>gh api</code> command at a time and never reads, passes or logs the token. In the card, mark-all-read sends a PUT request and per-thread mark-read sends PATCH; clearing the work or social feed operates locally until new events arrive.</p>
+    <p>The notifications endpoint needs the <code>notifications</code> scope. Re-authenticate with it if <code>gh auth status</code> lists a token without that scope, and check that the bar did not start with <code>-github=false</code>. A zero count dims the module but keeps it visible, which is normal. When GitHub returns a rate-limit response obar backs off instead of retrying in a loop; wait for the reset shown by <code>gh api rate_limit</code> and reopen the card. obar runs one <code>gh api</code> command at a time and never reads, passes or logs the token. In the card, mark-all-read sends a PUT request and per-thread mark-read sends PATCH; clearing the work or social feed operates locally until new events arrive.</p>
 
     <h2 id="ai">AI usage module is hidden</h2>
     <p>The module is a read-only client for <code>ai-usagebar usage --json</code>. If the binary is not on the <code>PATH</code> of the bar's process, the module shows <code>ai --</code> or is hidden and the card says the CLI is unavailable. obar itself reads no credentials.</p>
@@ -176,11 +177,11 @@ niri msg layers</code></pre>
     </div>
     <p>Passive tray items are hidden by default; restart obar with <code>-tray-show-passive</code> to show them. If two watchers fight over the name, stop the other one; obar does not try to take a name that is already owned. A tray item that supplies only an SVG is rasterised in-process, so missing <code>rsvg-convert</code> is not the cause; a missing image still draws a dim placeholder rather than disappearing.</p>
 
-    <h2 id="outputs">Output selection and opill limits</h2>
-    <p><code>obar</code> draws one bar on every connected output and its cards open on the output you click. <code>opill</code> selects one output on startup: set <code>island.output</code> in <code>opill/config.toml</code> to a connector name such as <code>eDP-1</code>, or pass <code>-output</code> for one run. An empty value picks the focused or primary output once at startup. <code>opill</code> does not continuously follow focus, and it exits cleanly if that selected output disappears; it does not automatically recover onto another output. Wallpaper changes still apply across all outputs. Restart <code>opill</code> after editing its config; it does not hot-reload. The compact pill opens the media panel on left-click and the wallpaper carousel on middle-click; right-click has no enabled Quick Settings panel yet. The pill does not own <code>org.freedesktop.Notifications</code>. If <code>exclusive_zone = true</code> leaves too much space above windows, set it to <code>false</code>; windows can then extend beneath the floating pill.</p>
+    <h2 id="outputs">Multiple outputs</h2>
+    <p><code>obar</code> draws one bar on every connected output, handles hot-plug and unplug automatically, and opens cards on the output you click. Menu and notification-history IPC commands (<code>obar --menu</code> and <code>obar --notify history</code>) target the focused output reported by the active workspace backend, falling back to the last output the pointer entered and then the first connected output alphabetically. <code>obar --osd brightness</code> checks workspace focus and pointer history in the same order, and falls back only when a single output is connected. On multi-monitor setups without workspace focus reporting, move the pointer over an obar bar once so obar knows which output is active. Wallpaper changes always apply across all outputs.</p>
 
     <h2 id="reset">Reset the configuration</h2>
-    <p>Delete the config file and restart the bar. At startup obar creates a fresh commented <code>config.toml</code> with the default module columns and supported settings. A running bar keeps its live state when the file is deleted until it restarts.</p>
+    <p>Delete the config file and restart the bar. At startup obar creates a fresh commented <code>config.toml</code> with the default minimal module columns and supported settings. A running bar keeps its live state when the file is deleted until it restarts.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">cfg="${XDG_CONFIG_HOME:-$HOME/.config}/obar"
@@ -188,8 +189,8 @@ rm "$cfg/config.toml"
 pkill -x obar
 obar &amp;</code></pre>
     </div>
-    <p>If a legacy <code>$cfg/layout.json</code> is still present, removing only <code>config.toml</code> re-imports that legacy file into the new <code>config.toml</code> on the next start, while keeping the legacy file intact. For factory defaults remove or move both files. To reset without restarting, save an empty <code>config.toml</code> or remove specific tables and keys: external edits reload automatically and defaults apply to the live bar. The next save fills absent defaults back into the file, so back it up first to keep changes.</p>
-    <p>If an external edit does not apply, check the TOML and the log line starting <code>obar: settings reload:</code>. Malformed TOML or an invalid known setting such as <code>border_radius = 20</code> is rejected and the previous live state is kept until the file is corrected; there is no <code>--reload</code> or <code>--quit</code> command. A <code>-position</code> flag also keeps overriding <code>bar.position</code> on screen for that session. The companion pill has its own file: delete <code>${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml</code> and restart <code>opill</code> to restore its defaults.</p>
+    <p>If a legacy <code>$cfg/layout.json</code> is still present, removing only <code>config.toml</code> re-imports that legacy file into the new <code>config.toml</code> on the next start, while keeping the legacy file intact. For factory defaults remove or move both files. To reset without restarting, save an empty <code>config.toml</code> or remove specific non-layout tables and keys: external edits reload automatically and defaults apply to the live bar. To restore the default module layout, remove all four of <code>modules.left</code>, <code>modules.center</code>, <code>modules.right</code> and <code>modules.hidden</code> together (removing only one column disables its modules instead of restoring defaults). Missing defaults are seeded on startup. Interactive saves patch the relevant group of settings while preserving unrelated keys and comments, so back up the file first if you want to keep edits.</p>
+    <p>If an external edit does not apply, check the TOML and the log line starting <code>obar: settings reload:</code>. Malformed TOML or an invalid known setting such as <code>border_radius = 20</code> is rejected and the previous live state is kept until the file is corrected; there is no <code>--reload</code> or <code>--quit</code> command. A <code>-position</code> flag also keeps overriding <code>bar.position</code> on screen for that session.</p>
 
     <h2 id="report">Reporting an issue</h2>
     <p>If none of the above fits, collect these outputs for a bug report. They provide session context without exposing notification contents or tokens.</p>
@@ -200,7 +201,8 @@ echo "$WAYLAND_DISPLAY"
 echo "$XDG_RUNTIME_DIR"
 echo "$DBUS_SESSION_BUS_ADDRESS"
 echo "$NIRI_SOCKET"
-niri msg layers
+echo "$SWAYSOCK"
+niri msg layers 2&gt;/dev/null || swaymsg -t get_outputs 2&gt;/dev/null
 upower --version
 powerprofilesctl get 2&gt;/dev/null
 fc-match Inter
@@ -232,7 +234,7 @@ fc-match "CaskaydiaCove Nerd Font"</code></pre>
       <a href="#github">GitHub module</a>
       <a href="#ai">AI usage module</a>
       <a href="#tray">Tray icons</a>
-      <a href="#outputs">Outputs and opill</a>
+      <a href="#outputs">Multiple outputs</a>
       <a href="#reset">Reset configuration</a>
       <a href="#report">Reporting an issue</a>
     </nav>

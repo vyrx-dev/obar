@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>obar · Tastefully designed shells for minimalists</title>
-<meta name="description" content="A native Wayland status bar and floating pill companion written in Go. Install obar or opill and switch between them with one command.">
+<title>obar · A Wayland bar for minimalists</title>
+<meta name="description" content="A native Wayland status bar written in Go. Drawn directly to Wayland with FreeType, without GTK, Qt or a web runtime.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://vyrx-dev.github.io/obar/">
-<meta property="og:title" content="obar · Tastefully designed shells for minimalists">
-<meta property="og:description" content="A native Wayland status bar and floating pill companion written in Go. Install obar or opill and switch between them with one command.">
+<meta property="og:title" content="obar · A Wayland bar for minimalists">
+<meta property="og:description" content="A native Wayland status bar written in Go. Drawn directly to Wayland with FreeType, without GTK, Qt or a web runtime.">
 <meta property="og:image" content="https://vyrx-dev.github.io/obar/assets/obar-og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -83,15 +83,13 @@
   <main class="content" id="main">
     <header class="overview-head">
       <h1 id="hero-title">
-        Tastefully designed shells
+        A Wayland bar
         <span class="thin">for minimalists.</span>
       </h1>
 
       <p class="hero-desc">
-        <strong>obar</strong> is a full Wayland status bar.
-        <strong>opill</strong> is its floating pill companion.
-        Both are written in Go and draw directly to Wayland
-        with FreeType, without GTK, Qt or a web runtime.
+        <strong>obar</strong> is a standalone Wayland status bar written in Go.
+        It draws directly to Wayland with FreeType, without GTK, Qt or a web runtime.
       </p>
 
       <div class="btn-row">
@@ -133,18 +131,15 @@
     <section id="resources" class="overview-section">
       <h2>What stays running?</h2>
       <p>Hide CPU, memory and disk, then close their menus. obar stops those checks until you need them again. The volume indicator still works when you hide the speaker icon.</p>
-      <p>In separate idle tests, obar used <strong>24.06 MiB</strong> of proportional memory. opill used <strong>12.38 MiB</strong> with recording detection enabled. Memory use varies with your display, settings and workload.</p>
+      <p>In separate idle tests, obar used <strong>24.06 MiB</strong> of proportional memory with the full bar on Niri, and under <strong>20 MiB</strong> on headless Sway with the minimal default layout. Memory use varies with your display, settings and workload.</p>
       <p><a href="contributing.html#benchmarks">See the measurements</a></p>
-      <p>Want a smaller desktop? Run <code>obar --switch opill</code>. Use <code>opill --switch obar</code> to bring the full bar back. Your wallpaper stays in place.</p>
     </section>
 
     <section id="planned" class="overview-section">
       <h2>Planned</h2>
-      <p>A few things I’d like to bring to obar and opill.</p>
+      <p>A few things I’d like to bring to obar.</p>
       <ul class="planned-list">
-        <li>Workspace support beyond Niri.</li>
         <li>Fractional display scaling.</li>
-        <li>Quick settings and a wallpaper picker for opill.</li>
         <li>Native screenshot and annotation tools.</li>
       </ul>
       <p><a href="https://github.com/vyrx-dev/obar/issues">Follow progress and share ideas on GitHub <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>.</p>

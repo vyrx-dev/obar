@@ -25,10 +25,10 @@ pages form the pager in the same order:
 | File | Group | Page |
 |---|---|---|
 | `index.html` | Start | Overview, original walkthrough, What stays running?, Planned and Support obar |
-| `installation.html` | Start | Requirements, Go and Nix builds, release packages, launching one shell, first interactions and runtime tools |
-| `configuration.html` | Customize | `config.toml`, layout editor, mouse shortcuts, settings reference, overlay placement, transparency summary, reload, default file and companion pill |
+| `installation.html` | Start | Requirements, Go and Nix builds, release packages, launching obar, first interactions and runtime tools |
+| `configuration.html` | Customize | `config.toml`, layout editor, mouse shortcuts, settings reference, overlay placement, transparency summary, reload and default file |
 | `modules.html` | Customize | Annotated bar anatomy, compact module index, all 15 modules grouped by purpose and the wallpaper picker |
-| `commands.html` | Customize | `obar` and `opill` flags, IPC, shell switching, exact menu card catalogue, notifications, wallpaper, OSD, media seek, developer benchmarks and compositor bindings |
+| `commands.html` | Customize | `obar` flags, IPC, exact menu card catalogue, notifications, wallpaper, OSD and compositor bindings |
 | `blur.html` | Features | Opaque and dim modes, translucent diagram, per-shape blur regions, exact namespaces, verified Niri rules, locally untested Hyprland examples and checklist |
 | `notifications-osd.html` | Features | Notification daemon, toast behavior, Notification Center, native state changes, five-state OSD comparison, external brightness and placement |
 | `battery-power.html` | Features | Event-driven monitoring, annotated Battery card, backend comparison, power profiles, charge threshold, UPower fallback, udev, boot persistence and verification |
@@ -135,11 +135,10 @@ captures are never scaled down; only their local region scrolls when needed.
 Responsive narrow crops replace the wide anatomy and battery captures below 712
 px. Pond-style descriptions stack under the capture at the same threshold.
 
-All 15 captures are placed exactly once: modules (`bar`, three bar details,
+All 13 captures are placed exactly once: modules (`bar`, three bar details,
 media, Wi-Fi, volume, battery context and narrow battery variant), configuration
-(layout editor and the two earlier pill captures inside a labelled disclosure),
-notifications (`notification-strip`, `osd-states`) and battery power
-(`menu-battery`). See `assets/screenshots/README.md`.
+(layout editor), notifications (`notification-strip`, `osd-states`) and battery
+power (`menu-battery`). See `assets/screenshots/README.md`.
 
 ## Illustration conventions
 
@@ -169,8 +168,8 @@ Three visual languages stay distinct:
   native controls, `playsinline`, metadata preload, poster, English captions and
   no autoplay. The caption points readers to the current native layout editor.
 - Use `language-toml` for every TOML example and `language-ini` only for real
-  INI. `check.py` parses and type-validates all TOML against separate `obar`
-  and `opill` schemas, including `recording_indicator`.
+  INI. `check.py` parses and type-validates all TOML against the `obar` schema,
+  including `modules.labels`.
 - Keep prose, metadata, titles and captions free of em-dashes. Use headings and
   paragraphs for explanations; reserve callouts for actionable warnings.
 - Add data tables in `.table-wrap` so they scroll horizontally instead of
