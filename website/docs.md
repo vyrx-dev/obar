@@ -278,7 +278,7 @@ The full explanation, blur-region rules and compositor snippets live in [Blur & 
 
 ## Reload, reset and migration
 
-obar creates `config.toml` on first launch and writes missing defaults back into the file on startup. A directory watch applies valid external saves immediately, and interactive changes use a surgical TOML patch that updates only the changed keys while keeping comments, blank lines, formatting and unknown keys. Configuration reads and writes are capped at 1 MiB.
+obar creates `config.toml` on first launch and seeds missing defaults back into the file on startup. A directory watch applies valid external saves immediately, and interactive saves use a surgical TOML patch that updates the relevant group of settings while preserving unrelated keys, comments, blank lines and formatting. Configuration reads and writes are capped at 1 MiB.
 
 If `config.toml` is missing and a legacy `layout.json` exists in the same directory, obar imports the legacy values into a fresh `config.toml` and leaves `layout.json` intact. Once `config.toml` exists, it is the only settings file obar reads and writes.
 
@@ -1208,7 +1208,7 @@ pkill -x obar
 obar &
 ```
 
-If a legacy `$cfg/layout.json` is still present, removing only `config.toml` re-imports that legacy file into the new `config.toml` on the next start, while keeping the legacy file intact. For factory defaults remove or move both files. To reset without restarting, save an empty `config.toml` or remove specific non-layout tables and keys: external edits reload automatically and defaults apply to the live bar. To restore the default module layout, remove all four of `modules.left`, `modules.center`, `modules.right` and `modules.hidden` together (removing only one column disables its modules instead of restoring defaults). Missing defaults are written back into `config.toml` on startup; interactive saves patch only the keys you changed, so back up the file first if you want to keep edits.
+If a legacy `$cfg/layout.json` is still present, removing only `config.toml` re-imports that legacy file into the new `config.toml` on the next start, while keeping the legacy file intact. For factory defaults remove or move both files. To reset without restarting, save an empty `config.toml` or remove specific non-layout tables and keys: external edits reload automatically and defaults apply to the live bar. To restore the default module layout, remove all four of `modules.left`, `modules.center`, `modules.right` and `modules.hidden` together (removing only one column disables its modules instead of restoring defaults). Missing defaults are seeded on startup. Interactive saves patch the relevant group of settings while preserving unrelated keys and comments, so back up the file first if you want to keep edits.
 
 If an external edit does not apply, check the TOML and the log line starting `obar: settings reload:`. Malformed TOML or an invalid known setting such as `border_radius = 20` is rejected and the previous live state is kept until the file is corrected; there is no `--reload` or `--quit` command. A `-position` flag also keeps overriding `bar.position` on screen for that session.
 
@@ -1272,7 +1272,7 @@ func DrawWeather(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft i
         value = fmt.Sprintf("%d°", celsius)
     }
     return drawModule(canvas, faces, scale, nextLeft, mode,
-        '\uf2c9', value, "wx "+value, theme.ModuleForeground, theme.ModuleForeground)
+        '\uf2c9', value, "wx "+value, theme.ModuleForeground)
 }
 ```
 

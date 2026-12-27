@@ -1030,7 +1030,11 @@ def validate_obar_toml(name: str, line: int, data: dict) -> None:
                 col_val = table.get(col)
                 if not isinstance(col_val, list) or not all(isinstance(v, str) for v in col_val):
                     continue
+                col_seen: set[str] = set()
                 for module_id in col_val:
+                    if module_id in col_seen:
+                        continue
+                    col_seen.add(module_id)
                     if module_id in seen_layout:
                         fail(f"{name}:{line}: modules.{col} duplicates {module_id!r} from another column")
                     seen_layout.add(module_id)
@@ -1076,7 +1080,9 @@ def check_manifest(pages: dict[str, Page]) -> None:
     composite = REPO_ROOT / "internal" / "websitecapture" / "composite.go"
     if composite.exists():
         match = re.search(r'SourceRevision\s*=\s*"([0-9a-f]{40})"', composite.read_text(encoding="utf-8"))
-        if match and revision != match.group(1):
+        if not match:
+            fail("manifest.json: could not extract SourceRevision from internal/websitecapture/composite.go")
+        elif revision != match.group(1):
             fail(f"manifest.json: source_revision {revision} does not match composite.go {match.group(1)}")
     images = manifest.get("images")
     if not isinstance(images, list):

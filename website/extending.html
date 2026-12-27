@@ -113,7 +113,7 @@ func DrawWeather(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft i
         value = fmt.Sprintf("%d°", celsius)
     }
     return drawModule(canvas, faces, scale, nextLeft, mode,
-        '\uf2c9', value, "wx "+value, theme.ModuleForeground, theme.ModuleForeground)
+        '\uf2c9', value, "wx "+value, theme.ModuleForeground)
 }</code></pre>
     </div>
     <p>Measure gaps from ink using <code>theme.ModuleTextGap</code> (14 px), never a fixed box, and leave outer edge alignment to <code>theme.ModuleEdgeInset</code> (8 px; workspaces sit flush when first on the left). If the module supports icon+value labels or text-only mode, accept <code>modules.Mode</code> and route through <code>drawModule</code> (or honor <code>ModeIcon</code>, <code>ModeIconText</code> and <code>ModeText</code> directly). If it draws an icon, use the existing 13 px icon face so the optical size matches the rest of the chain. Never hardcode colours, radii, paddings or durations; tokens come from <code>internal/theme</code>.</p>
