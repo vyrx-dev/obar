@@ -25,12 +25,12 @@ func newTestWorkspaceClient(t *testing.T, outputs ...string) (*Client, *testWayl
 		}
 	}
 	c := &Client{
-		ctx:             sock.ctx,
-		registry:        reg,
-		workspaceGlobal: global{name: 50, iface: "ext_workspace_manager_v1", version: 1},
-		Globals:         Globals{Outputs: outs},
-		outputEvents:    make(chan OutputEvent, 8),
-		live:            true,
+		ctx:              sock.ctx,
+		registry:         reg,
+		workspaceGlobals: []global{{name: 50, iface: "ext_workspace_manager_v1", version: 1}},
+		Globals:          Globals{Outputs: outs},
+		outputEvents:     make(chan OutputEvent, 8),
+		live:             true,
 	}
 	return c, sock, outs
 }
@@ -366,4 +366,125 @@ func TestWorkspaceManagerFinishedAndReadvertisedGeneration(t *testing.T) {
 	if src.gen != nil {
 		t.Fatal("active generation not cleared after manager.finished")
 	}
+}
+
+func TestStartupRoundtripWorkspaceGlobalTracking(t *testing.T) {
+	t.Run("advertised during second startup roundtrip stays lazy until WorkspaceSource", func(t *testing.T) {
+		sock := newTestWaylandSocket(t)
+		disp := client.NewDisplay(sock.ctx)
+		c := &Client{
+			display:      disp,
+			ctx:          sock.ctx,
+			outputEvents: make(chan OutputEvent, 4),
+		}
+		if err := c.bindRegistry(); err != nil {
+			t.Fatalf("bindRegistry: %v", err)
+		}
+		_ = drainSocket(t, sock)
+
+		// Roundtrip 1 advertises only core globals (no ext_workspace_manager_v1 yet).
+		c.registry.Dispatch(0, -1, encodeRegistryGlobal(1, "wl_compositor", 4))
+		c.registry.Dispatch(0, -1, encodeRegistryGlobal(2, "wl_shm", 1))
+		c.registry.Dispatch(0, -1, encodeRegistryGlobal(3, "zwlr_layer_shell_v1", 4))
+		if err := c.resolveGlobals(); err != nil {
+			t.Fatalf("resolveGlobals: %v", err)
+		}
+		_ = drainSocket(t, sock)
+
+		// During Roundtrip 2, c.live is still false and c.pending was already cleared.
+		if c.live {
+			t.Fatal("expected c.live == false during second startup roundtrip")
+		}
+		c.registry.Dispatch(0, -1, encodeRegistryGlobal(40, "ext_workspace_manager_v1", 1))
+		if len(drainSocket(t, sock)) != 0 {
+			t.Fatal("ext_workspace_manager_v1 was eagerly bound during startup")
+		}
+		c.live = true
+
+		src := c.WorkspaceSource()
+		if src == nil {
+			t.Fatal("WorkspaceSource() returned nil after roundtrip-2 advertisement")
+		}
+		wsSrc := src.(*workspaceSource)
+		if wsSrc.gen == nil || wsSrc.gen.global != 40 {
+			t.Fatalf("bound workspace global = %+v, want name 40", wsSrc.gen)
+		}
+	})
+
+	t.Run("replaced during second startup roundtrip binds replacement global", func(t *testing.T) {
+		sock := newTestWaylandSocket(t)
+		disp := client.NewDisplay(sock.ctx)
+		c := &Client{
+			display:      disp,
+			ctx:          sock.ctx,
+			outputEvents: make(chan OutputEvent, 4),
+		}
+		if err := c.bindRegistry(); err != nil {
+			t.Fatalf("bindRegistry: %v", err)
+		}
+		_ = drainSocket(t, sock)
+
+		// Roundtrip 1 advertises core globals + initial workspace manager 40.
+		c.registry.Dispatch(0, -1, encodeRegistryGlobal(1, "wl_compositor", 4))
+		c.registry.Dispatch(0, -1, encodeRegistryGlobal(2, "wl_shm", 1))
+		c.registry.Dispatch(0, -1, encodeRegistryGlobal(3, "zwlr_layer_shell_v1", 4))
+		c.registry.Dispatch(0, -1, encodeRegistryGlobal(40, "ext_workspace_manager_v1", 1))
+		if err := c.resolveGlobals(); err != nil {
+			t.Fatalf("resolveGlobals: %v", err)
+		}
+		_ = drainSocket(t, sock)
+
+		// Roundtrip 2 (c.live still false) removes 40 and advertises 41.
+		c.registry.Dispatch(1, -1, encodeUint32Payload(40))
+		c.registry.Dispatch(0, -1, encodeRegistryGlobal(41, "ext_workspace_manager_v1", 1))
+		if len(drainSocket(t, sock)) != 0 {
+			t.Fatal("ext_workspace_manager_v1 was eagerly bound during startup replacement")
+		}
+		c.live = true
+
+		src := c.WorkspaceSource()
+		if src == nil {
+			t.Fatal("WorkspaceSource() returned nil after roundtrip-2 replacement")
+		}
+		wsSrc := src.(*workspaceSource)
+		if wsSrc.gen == nil || wsSrc.gen.global != 41 {
+			t.Fatalf("bound workspace global = %+v, want name 41", wsSrc.gen)
+		}
+	})
+
+	t.Run("removed during first startup roundtrip is not bound", func(t *testing.T) {
+		sock := newTestWaylandSocket(t)
+		disp := client.NewDisplay(sock.ctx)
+		c := &Client{
+			display:      disp,
+			ctx:          sock.ctx,
+			outputEvents: make(chan OutputEvent, 4),
+		}
+		if err := c.bindRegistry(); err != nil {
+			t.Fatalf("bindRegistry: %v", err)
+		}
+		_ = drainSocket(t, sock)
+
+		c.registry.Dispatch(0, -1, encodeRegistryGlobal(1, "wl_compositor", 4))
+		c.registry.Dispatch(0, -1, encodeRegistryGlobal(2, "wl_shm", 1))
+		c.registry.Dispatch(0, -1, encodeRegistryGlobal(3, "zwlr_layer_shell_v1", 4))
+		c.registry.Dispatch(0, -1, encodeRegistryGlobal(40, "ext_workspace_manager_v1", 1))
+		c.registry.Dispatch(1, -1, encodeUint32Payload(40))
+		if err := c.resolveGlobals(); err != nil {
+			t.Fatalf("resolveGlobals: %v", err)
+		}
+		c.live = true
+
+		if src := c.WorkspaceSource(); src != nil {
+			t.Fatalf("WorkspaceSource() = %T, want nil after startup removal", src)
+		}
+	})
+}
+
+func encodeRegistryGlobal(name uint32, iface string, version uint32) []byte {
+	var buf []byte
+	buf = append(buf, encodeUint32Payload(name)...)
+	buf = append(buf, encodeStringPayload(iface)...)
+	buf = append(buf, encodeUint32Payload(version)...)
+	return buf
 }

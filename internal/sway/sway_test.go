@@ -837,9 +837,19 @@ func TestCloseIsIdempotentConcurrently(t *testing.T) {
 }
 
 func TestCloseDuringReconnectBackoff(t *testing.T) {
-	socket := filepath.Join(testutil.ShortTempDir(t), "missing.sock")
-	c := NewClient(socket)
-	time.Sleep(50 * time.Millisecond)
+	s := newTestServer(t)
+	c := NewClient(s.socket)
+	conn := s.accept(t)
+	// Reading the subscribe frame guarantees streamOnce has stored c.conn
+	// before we trigger EOF and wait for c.conn == nil.
+	_, _ = readFrame(t, conn, 2*time.Second)
+	_ = conn.Close()
+	_ = s.ln.Close()
+	waitFor(t, "disconnect into backoff", func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.conn == nil
+	})
 
 	start := time.Now()
 	if err := c.Close(); err != nil {

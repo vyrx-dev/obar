@@ -12,6 +12,7 @@ type fakeSource struct {
 	name      string
 	syncFocus bool
 	focused   chan uint64
+	block     chan struct{}
 	closed    atomic.Int32
 }
 
@@ -28,6 +29,9 @@ func (f *fakeSource) WorkspacesFor(string) []workspaces.Workspace { return nil }
 func (f *fakeSource) WorkspacesAll() []workspaces.Workspace       { return nil }
 func (f *fakeSource) FocusedOutput() (string, bool)               { return "", false }
 func (f *fakeSource) Focus(id uint64) error {
+	if f.block != nil {
+		<-f.block
+	}
 	f.focused <- id
 	return nil
 }
@@ -178,9 +182,21 @@ func TestRequestFocus(t *testing.T) {
 		t.Fatal("sync RequestFocus did not invoke Focus synchronously")
 	}
 
-	// Asynchronous source invokes Focus in a goroutine.
+	// Asynchronous source must return without waiting for a blocking Focus.
 	asyncSrc := newFakeSource("niri", false)
-	RequestFocus(asyncSrc, 99)
+	asyncSrc.block = make(chan struct{})
+	returned := make(chan struct{})
+	go func() {
+		RequestFocus(asyncSrc, 99)
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(time.Second):
+		close(asyncSrc.block)
+		t.Fatal("async RequestFocus blocked waiting for Focus to finish")
+	}
+	close(asyncSrc.block)
 	select {
 	case id := <-asyncSrc.focused:
 		if id != 99 {

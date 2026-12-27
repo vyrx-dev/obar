@@ -30,15 +30,17 @@ type Client struct {
 
 	wlMu sync.Mutex
 
-	pending         []global
-	Globals         Globals
-	seatCaps        atomic.Uint32
-	bgEffectCaps    atomic.Uint32
-	bgEffectGen     atomic.Uint64
-	bgEffectRemoved atomic.Bool
-	bgEffectName    uint32
-	workspaceGlobal global
-	workspaces      *workspaceSource
+	pending          []global
+	Globals          Globals
+	seatCaps         atomic.Uint32
+	bgEffectCaps     atomic.Uint32
+	bgEffectGen      atomic.Uint64
+	bgEffectRemoved  atomic.Bool
+	bgEffectName     uint32
+	workspaceGlobals []global
+	workspaces       *workspaceSource
+	pendingFDs       []int
+	retiredKeyboards map[uint32]struct{}
 
 	outputsMu    sync.Mutex
 	outputEvents chan OutputEvent
@@ -84,6 +86,51 @@ func (c *Client) clearBackgroundEffectCaps() {
 	}
 }
 
+func (c *Client) addWorkspaceGlobalLocked(g global) {
+	for i := range c.workspaceGlobals {
+		if c.workspaceGlobals[i].name == g.name {
+			c.workspaceGlobals[i] = g
+			return
+		}
+	}
+	c.workspaceGlobals = append(c.workspaceGlobals, g)
+}
+
+func (c *Client) removeWorkspaceGlobalLocked(name uint32) {
+	for i := range c.workspaceGlobals {
+		if c.workspaceGlobals[i].name == name {
+			c.workspaceGlobals = append(c.workspaceGlobals[:i], c.workspaceGlobals[i+1:]...)
+			return
+		}
+	}
+}
+
+func (c *Client) retireKeyboardLocked(id uint32) {
+	if id == 0 {
+		return
+	}
+	if c.retiredKeyboards == nil {
+		c.retiredKeyboards = make(map[uint32]struct{})
+	}
+	c.retiredKeyboards[id] = struct{}{}
+}
+
+func (c *Client) popPendingFDLocked() int {
+	if len(c.pendingFDs) == 0 {
+		return -1
+	}
+	fd := c.pendingFDs[0]
+	c.pendingFDs = c.pendingFDs[1:]
+	return fd
+}
+
+// eventExpectsFD reports whether a Wayland event consumes one file descriptor
+// from the connection's ordered SCM_RIGHTS queue.
+func eventExpectsFD(sender client.Proxy, opcode uint32) bool {
+	_, ok := sender.(*client.Keyboard)
+	return ok && opcode == 0 // wl_keyboard.keymap
+}
+
 // Connect opens the Wayland socket, binds the required globals and performs
 // the two roundtrips needed to settle output properties.
 func Connect() (*Client, error) {
@@ -104,6 +151,11 @@ func Connect() (*Client, error) {
 		}
 		fmt.Fprintf(os.Stderr, "obar: wl_display protocol error: object_id=%d code=%d message=%q\n",
 			id, e.Code, e.Message)
+	})
+	disp.SetDeleteIdHandler(func(e client.DisplayDeleteIdEvent) {
+		c.WlLock()
+		delete(c.retiredKeyboards, e.Id)
+		c.WlUnlock()
 	})
 
 	if err := c.bindRegistry(); err != nil {
@@ -127,39 +179,64 @@ func Connect() (*Client, error) {
 func (c *Client) Dispatch() error {
 	senderID, opcode, fd, data, err := c.ctx.ReadMsg()
 	if err != nil {
+		if fd >= 0 {
+			_ = syscall.Close(fd)
+		}
 		return fmt.Errorf("wayland dispatch read: %w", err)
 	}
 
+	// Wayland delivers SCM_RIGHTS file descriptors in FIFO order attached to
+	// whichever read consumes the first bytes of a sendmsg batch, which may
+	// belong to an earlier non-FD event. Buffer incoming descriptors until an
+	// FD-bearing event consumes them.
 	c.WlLock()
-	if c.workspaces != nil && c.workspaces.dispatchLocked(senderID, opcode, fd, data) {
+	if fd >= 0 {
+		c.pendingFDs = append(c.pendingFDs, fd)
+	}
+	if c.workspaces != nil && c.workspaces.dispatchLocked(senderID, opcode, data) {
 		c.WlUnlock()
 		return nil
 	}
 	sender := c.ctx.GetProxy(senderID)
+	dispatchFD := -1
+	staleRetiredKeymapFD := -1
+	if sender == nil {
+		if opcode == 0 {
+			if _, retired := c.retiredKeyboards[senderID]; retired {
+				staleRetiredKeymapFD = c.popPendingFDLocked()
+			}
+		}
+	} else if eventExpectsFD(sender, opcode) {
+		dispatchFD = c.popPendingFDLocked()
+	}
 	c.WlUnlock()
 
+	if staleRetiredKeymapFD >= 0 {
+		_ = syscall.Close(staleRetiredKeymapFD)
+	}
 	if sender == nil {
 		// Events for an object destroyed after the compositor queued them are
-		// legal. Drop them instead of aborting the loop.
-		if fd >= 0 {
-			_ = syscall.Close(fd)
-		}
+		// legal. Drop them without disturbing descriptors queued for later live
+		// events.
 		return nil
 	}
 	if c.staleSurfaceEvent(sender, opcode, data) {
 		// Pointer/keyboard enter and leave events embed a wl_surface proxy.
 		// go-wayland dereferences it without a nil check, so an event that
 		// races with surface destruction would panic inside its dispatcher.
-		if fd >= 0 {
-			_ = syscall.Close(fd)
+		if dispatchFD >= 0 {
+			_ = syscall.Close(dispatchFD)
 		}
 		return nil
 	}
 	d, ok := sender.(client.Dispatcher)
 	if !ok {
+		if dispatchFD >= 0 {
+			_ = syscall.Close(dispatchFD)
+		}
 		return fmt.Errorf("wayland dispatch: sender id %d does not implement Dispatch", senderID)
 	}
-	d.Dispatch(opcode, fd, data)
+	d.Dispatch(opcode, dispatchFD, data)
 	return nil
 }
 
@@ -206,4 +283,16 @@ func (c *Client) Roundtrip() error {
 	return nil
 }
 
-func (c *Client) Close() error { return c.ctx.Close() }
+func (c *Client) Close() error {
+	c.WlLock()
+	fds := c.pendingFDs
+	c.pendingFDs = nil
+	c.WlUnlock()
+	for _, fd := range fds {
+		_ = syscall.Close(fd)
+	}
+	if c.ctx == nil {
+		return nil
+	}
+	return c.ctx.Close()
+}

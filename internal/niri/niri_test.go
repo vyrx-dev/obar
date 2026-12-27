@@ -270,11 +270,49 @@ func TestCloseWhileBlockedReadingEventStream(t *testing.T) {
 }
 
 func TestCloseDuringReconnectBackoff(t *testing.T) {
-	sock := filepath.Join(testutil.ShortTempDir(t), "missing-niri.sock")
+	sock := filepath.Join(testutil.ShortTempDir(t), "backoff-niri.sock")
+	listener, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+
+	disconnected := make(chan struct{})
+	go func() {
+		conn, err := listener.Accept()
+		if err == nil {
+			// Reading the EventStream handshake guarantees streamOnce has
+			// stored c.conn before we trigger EOF and wait for c.conn == nil.
+			var buf [64]byte
+			_, _ = conn.Read(buf[:])
+			_ = conn.Close()
+		}
+		close(disconnected)
+	}()
+
 	t.Setenv("NIRI_SOCKET", sock)
 	c := NewClient()
-	// Give readLoop a moment to fail the first dial and enter the 1s backoff timer.
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-disconnected:
+	case <-time.After(2 * time.Second):
+		t.Fatal("niri client never dialed test socket")
+	}
+	// Close the listener so any immediate retry cannot connect either, then
+	// wait until c.conn is cleared on disconnect before cancelling backoff.
+	_ = listener.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		c.mu.Lock()
+		inBackoff := c.conn == nil
+		c.mu.Unlock()
+		if inBackoff {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("niri client did not clear connection after EOF")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 
 	start := time.Now()
 	if err := c.Close(); err != nil {
@@ -282,5 +320,21 @@ func TestCloseDuringReconnectBackoff(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
 		t.Fatalf("Close() took %v during backoff, expected immediate cancellation", elapsed)
+	}
+}
+
+func TestWorkspacesSnapshotOwnsNamePointer(t *testing.T) {
+	name := "dev"
+	c := &Client{
+		workspaces: map[uint64]Workspace{1: {ID: 1, Idx: 1, Name: &name, Output: "DP-1"}},
+	}
+	for _, got := range [][]Workspace{c.WorkspacesFor("DP-1"), c.WorkspacesAll()} {
+		if len(got) != 1 || got[0].Name == nil || *got[0].Name != "dev" {
+			t.Fatalf("snapshot = %+v, want [dev]", got)
+		}
+		*got[0].Name = "mutated"
+		if *c.workspaces[1].Name != "dev" {
+			t.Fatalf("mutating snapshot altered client state: %q", *c.workspaces[1].Name)
+		}
 	}
 }

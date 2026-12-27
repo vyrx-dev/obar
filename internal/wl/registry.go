@@ -125,6 +125,16 @@ func (c *Client) bindRegistry() error {
 	c.registry = reg
 
 	reg.SetGlobalHandler(func(e client.RegistryGlobalEvent) {
+		if e.Interface == "ext_workspace_manager_v1" {
+			g := global{name: e.Name, iface: e.Interface, version: e.Version}
+			c.WlLock()
+			c.addWorkspaceGlobalLocked(g)
+			if c.workspaces != nil {
+				c.workspaces.onGlobalAdvertisedLocked(g)
+			}
+			c.WlUnlock()
+			return
+		}
 		if !c.live {
 			c.pending = append(c.pending, global{name: e.Name, iface: e.Interface, version: e.Version})
 			return
@@ -137,16 +147,6 @@ func (c *Client) bindRegistry() error {
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "obar: bind late wl_output: %v\n", err)
 			}
-		case "ext_workspace_manager_v1":
-			g := global{name: e.Name, iface: e.Interface, version: e.Version}
-			c.WlLock()
-			if c.workspaceGlobal.name == 0 {
-				c.workspaceGlobal = g
-			}
-			if c.workspaces != nil {
-				c.workspaces.onGlobalAdvertisedLocked(g)
-			}
-			c.WlUnlock()
 		}
 	})
 	reg.SetGlobalRemoveHandler(func(e client.RegistryGlobalRemoveEvent) {
@@ -155,10 +155,11 @@ func (c *Client) bindRegistry() error {
 			return
 		}
 		c.WlLock()
-		if c.workspaceGlobal.name != 0 && e.Name == c.workspaceGlobal.name {
-			c.workspaceGlobal = global{}
-		}
+		c.removeWorkspaceGlobalLocked(e.Name)
 		if c.workspaces != nil && c.workspaces.onGlobalRemoveLocked(e.Name) {
+			if len(c.workspaceGlobals) > 0 {
+				c.workspaces.onGlobalAdvertisedLocked(c.workspaceGlobals[0])
+			}
 			c.WlUnlock()
 			return
 		}
@@ -231,9 +232,7 @@ func (c *Client) resolveGlobals() error {
 			c.Globals.BackgroundEffect = p
 			c.bgEffectName = g.name
 		case "ext_workspace_manager_v1":
-			if c.workspaceGlobal.name == 0 {
-				c.workspaceGlobal = g
-			}
+			c.addWorkspaceGlobalLocked(g)
 		}
 	}
 	c.pending = nil

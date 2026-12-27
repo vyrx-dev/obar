@@ -88,7 +88,7 @@ func (c *Client) WorkspacesFor(output string) []Workspace {
 	out := make([]Workspace, 0, len(c.workspaces))
 	for _, w := range c.workspaces {
 		if w.Output == output {
-			out = append(out, w)
+			out = append(out, cloneWorkspace(w))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Idx < out[j].Idx })
@@ -102,7 +102,7 @@ func (c *Client) WorkspacesAll() []Workspace {
 	defer c.mu.Unlock()
 	out := make([]Workspace, 0, len(c.workspaces))
 	for _, w := range c.workspaces {
-		out = append(out, w)
+		out = append(out, cloneWorkspace(w))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Output != out[j].Output {
@@ -111,6 +111,14 @@ func (c *Client) WorkspacesAll() []Workspace {
 		return out[i].Idx < out[j].Idx
 	})
 	return out
+}
+
+func cloneWorkspace(w Workspace) Workspace {
+	if w.Name != nil {
+		name := *w.Name
+		w.Name = &name
+	}
+	return w
 }
 
 // FocusedOutput reports the connector of the focused workspace. A session with

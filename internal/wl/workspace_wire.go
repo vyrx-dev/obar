@@ -2,7 +2,6 @@ package wl
 
 import (
 	"encoding/binary"
-	"syscall"
 
 	"github.com/rajveermalviya/go-wayland/wayland/client"
 )
@@ -32,12 +31,6 @@ const (
 	extWorkspaceGroupReqDestroy  uint16 = 1
 	extWorkspaceHandleReqDestroy uint16 = 0
 )
-
-func closeUnexpectedFD(fd int) {
-	if fd >= 0 {
-		_ = syscall.Close(fd)
-	}
-}
 
 func decodeUint32Arg(data []byte) (uint32, bool) {
 	if len(data) != 4 {

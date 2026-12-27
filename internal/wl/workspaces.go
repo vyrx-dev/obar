@@ -100,12 +100,12 @@ func (c *Client) WorkspaceSource() workspaces.Source {
 	if c.workspaces != nil {
 		return c.workspaces
 	}
-	if c.workspaceGlobal.name == 0 {
+	if len(c.workspaceGlobals) == 0 {
 		return nil
 	}
 
 	s := newWorkspaceSource(c)
-	if err := s.bindLocked(c.workspaceGlobal); err != nil {
+	if err := s.bindLocked(c.workspaceGlobals[0]); err != nil {
 		fmt.Fprintf(os.Stderr, "obar: bind ext_workspace_manager_v1: %v\n", err)
 		return nil
 	}
@@ -381,31 +381,28 @@ func (s *workspaceSource) finishGenLocked(g *workspaceManagerGen, active bool) {
 // dispatchLocked intercepts events addressed to active or retiring
 // ext_workspace_v1 managers, groups, and workspace handles.
 // Must be called with s.client.WlLock() held.
-func (s *workspaceSource) dispatchLocked(senderID, opcode uint32, fd int, data []byte) bool {
-	if s.gen != nil && s.dispatchGenLocked(s.gen, true, senderID, opcode, fd, data) {
+func (s *workspaceSource) dispatchLocked(senderID, opcode uint32, data []byte) bool {
+	if s.gen != nil && s.dispatchGenLocked(s.gen, true, senderID, opcode, data) {
 		return true
 	}
 	for _, r := range s.retiring {
-		if s.dispatchGenLocked(r, false, senderID, opcode, fd, data) {
+		if s.dispatchGenLocked(r, false, senderID, opcode, data) {
 			return true
 		}
 	}
 	return false
 }
 
-func (s *workspaceSource) dispatchGenLocked(g *workspaceManagerGen, active bool, senderID, opcode uint32, fd int, data []byte) bool {
+func (s *workspaceSource) dispatchGenLocked(g *workspaceManagerGen, active bool, senderID, opcode uint32, data []byte) bool {
 	if g.manager != nil && senderID == g.manager.ID() {
-		closeUnexpectedFD(fd)
 		s.dispatchManagerEventLocked(g, active, opcode, data)
 		return true
 	}
 	if grp, ok := g.groups[senderID]; ok {
-		closeUnexpectedFD(fd)
 		s.dispatchGroupEventLocked(g, active, senderID, grp, opcode, data)
 		return true
 	}
 	if h, ok := g.handles[senderID]; ok {
-		closeUnexpectedFD(fd)
 		s.dispatchHandleEventLocked(g, active, senderID, h, opcode, data)
 		return true
 	}

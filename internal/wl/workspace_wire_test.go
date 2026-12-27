@@ -2,7 +2,10 @@ package wl
 
 import (
 	"encoding/binary"
+	"io"
+	"os"
 	"slices"
+	"syscall"
 	"testing"
 
 	"github.com/rajveermalviya/go-wayland/wayland/client"
@@ -111,12 +114,12 @@ func TestWorkspaceWireEndToEndDispatchAndRequests(t *testing.T) {
 	out := &Output{WL: outProxy, Name: 10, displayName: "DP-1", scale: 1, ready: true}
 
 	c := &Client{
-		ctx:             sock.ctx,
-		registry:        reg,
-		workspaceGlobal: global{name: 50, iface: "ext_workspace_manager_v1", version: 1},
-		Globals:         Globals{Outputs: []*Output{out}},
-		outputEvents:    make(chan OutputEvent, 4),
-		live:            true,
+		ctx:              sock.ctx,
+		registry:         reg,
+		workspaceGlobals: []global{{name: 50, iface: "ext_workspace_manager_v1", version: 1}},
+		Globals:          Globals{Outputs: []*Output{out}},
+		outputEvents:     make(chan OutputEvent, 4),
+		live:             true,
 	}
 
 	src := c.WorkspaceSource()
@@ -231,5 +234,101 @@ func TestWorkspaceWireEndToEndDispatchAndRequests(t *testing.T) {
 	}
 	if len(drainSocket(t, sock)) != 0 {
 		t.Fatal("second Close emitted duplicate Wayland requests")
+	}
+}
+
+func TestWorkspaceDispatchPreservesCoalescedKeymapFD(t *testing.T) {
+	sock := newTestWaylandSocket(t)
+	reg := client.NewRegistry(sock.ctx)
+	outProxy := client.NewOutput(sock.ctx)
+	out := &Output{WL: outProxy, Name: 10, displayName: "DP-1", scale: 1, ready: true}
+	kbd := client.NewKeyboard(sock.ctx)
+
+	c := &Client{
+		ctx:              sock.ctx,
+		registry:         reg,
+		workspaceGlobals: []global{{name: 50, iface: "ext_workspace_manager_v1", version: 1}},
+		Globals:          Globals{Outputs: []*Output{out}},
+		outputEvents:     make(chan OutputEvent, 4),
+		live:             true,
+	}
+
+	var gotKeymap []byte
+	var gotKeymapFD = -1
+	kbd.SetKeymapHandler(func(e client.KeyboardKeymapEvent) {
+		gotKeymapFD = e.Fd
+		if e.Fd >= 0 {
+			f := os.NewFile(uintptr(e.Fd), "keymap")
+			defer f.Close()
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				t.Errorf("seek keymap fd: %v", err)
+				return
+			}
+			gotKeymap = make([]byte, e.Size)
+			if _, err := io.ReadFull(f, gotKeymap); err != nil {
+				t.Errorf("read keymap fd: %v", err)
+			}
+		}
+	})
+
+	src := c.WorkspaceSource().(*workspaceSource)
+	mgrID := src.gen.manager.ID()
+	_ = drainSocket(t, sock)
+
+	const (
+		groupWireID uint32 = 0xff000010
+		wsWireID    uint32 = 0xff000011
+	)
+	writeWireEvents(t, sock,
+		encodeWaylandMsg(mgrID, uint16(extWorkspaceManagerEvWorkspaceGroup), encodeUint32Payload(groupWireID)),
+		encodeWaylandMsg(groupWireID, uint16(extWorkspaceGroupEvOutputEnter), encodeUint32Payload(outProxy.ID())),
+		encodeWaylandMsg(mgrID, uint16(extWorkspaceManagerEvWorkspace), encodeUint32Payload(wsWireID)),
+		encodeWaylandMsg(wsWireID, uint16(extWorkspaceHandleEvName), encodeStringPayload("code")),
+		encodeWaylandMsg(groupWireID, uint16(extWorkspaceGroupEvWorkspaceEnter), encodeUint32Payload(wsWireID)),
+	)
+	dispatchN(t, c, 5)
+
+	// Create a real file descriptor containing keymap bytes and send it in a
+	// single sendmsg batch coalesced with workspace.done (which arrives first
+	// and therefore receives the SCM_RIGHTS control message on the wire).
+	const keymapText = "xkb_keymap { /* test */ };\x00"
+	keymapFile, err := os.CreateTemp(t.TempDir(), "keymap-*")
+	if err != nil {
+		t.Fatalf("create keymap temp file: %v", err)
+	}
+	defer keymapFile.Close()
+	if _, err := keymapFile.WriteString(keymapText); err != nil {
+		t.Fatalf("write keymap temp file: %v", err)
+	}
+
+	keymapPayload := make([]byte, 8)
+	binary.NativeEndian.PutUint32(keymapPayload[0:4], uint32(client.KeyboardKeymapFormatXkbV1))
+	binary.NativeEndian.PutUint32(keymapPayload[4:8], uint32(len(keymapText)))
+
+	var batch []byte
+	batch = append(batch, encodeWaylandMsg(mgrID, uint16(extWorkspaceManagerEvDone), nil)...)
+	batch = append(batch, encodeWaylandMsg(kbd.ID(), 0, keymapPayload)...)
+
+	oob := syscall.UnixRights(int(keymapFile.Fd()))
+	if _, _, err := sock.server.WriteMsgUnix(batch, oob, nil); err != nil {
+		t.Fatalf("WriteMsgUnix(workspace.done + keyboard.keymap): %v", err)
+	}
+
+	// Dispatch both messages: workspace.done commits the workspace snapshot
+	// without closing the piggybacked FD, and keyboard.keymap receives the FD.
+	dispatchN(t, c, 2)
+
+	gotWS := src.WorkspacesFor("DP-1")
+	if len(gotWS) != 1 || gotWS[0].Label() != "code" {
+		t.Fatalf("WorkspacesFor(DP-1) = %+v, want [code]", gotWS)
+	}
+	if gotKeymapFD < 0 {
+		t.Fatal("wl_keyboard.keymap received fd = -1; workspace dispatch discarded the keymap FD")
+	}
+	if string(gotKeymap) != keymapText {
+		t.Fatalf("keymap payload = %q, want %q", string(gotKeymap), keymapText)
+	}
+	if len(c.pendingFDs) != 0 {
+		t.Fatalf("pendingFDs remaining = %d, want 0", len(c.pendingFDs))
 	}
 }
