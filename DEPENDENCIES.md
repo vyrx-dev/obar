@@ -7,7 +7,7 @@ Grouped by what OBAR needs them for. `[optional]` means the bar still starts and
 - Go 1.27+ with cgo enabled.
 - A C toolchain (`gcc` or `clang`) and `pkg-config`.
 - Development headers for `freetype2`, `fontconfig`, and `libxkbcommon` (`xkbcommon`, used by keyboard prompts to resolve Wayland keycodes into layout text plus effective modifiers and layout group).
-- For regenerating committed Wayland bindings only: `wayland-scanner`, `wlr-protocols`, and `wayland-protocols` (including stable `xdg-shell` XML). The `ext-background-effect-v1` XML is vendored in the repository.
+- For regenerating committed Wayland bindings only: `wayland-scanner`, `wlr-protocols`, and `wayland-protocols` (including stable `xdg-shell` XML). The `ext-background-effect-v1` and `ext-workspace-v1` XML files are vendored in the repository.
 
 The repo's `flake.nix` provides both a buildable package (`nix build`) and a full development shell (`nix develop`). On other Linux distributions, install the matching development packages (`freetype`, `fontconfig`, `libxkbcommon`, `pkg-config`, `gcc`; plus `wayland`, `wayland-protocols`, and `wlr-protocols` only if regenerating protocol bindings).
 
@@ -34,7 +34,7 @@ Nix packages: `inter`, `nerd-fonts.caskaydia-cove`.
 
 ## Optional Services & Tools
 
-- `[optional]` **Niri (`$NIRI_SOCKET`)**: supplies live workspace state and focused-output hints. Without it, the workspaces module hides cleanly and the rest of the bar continues working on any `zwlr_layer_shell_v1` compositor.
+- `[optional]` **Workspace backends (`$NIRI_SOCKET`, `$SWAYSOCK`, or Wayland `ext_workspace_manager_v1`)**: selected automatically in that order to supply live workspace state, click/scroll switching, and focused-output hints without external CLI tools. Without any supported workspace backend, the workspaces module hides cleanly and the rest of the bar continues working on any `zwlr_layer_shell_v1` compositor.
 - `[optional]` **PipeWire + WirePlumber (`wpctl`, `pactl`)**: powers the `volume` module, audio card, device-switch replacement toasts, and volume OSD.
 - `[optional]` **UPower (`upower`) & `power-profiles-daemon` (`powerprofilesctl`)**: powers the `battery` module, charge-limit controls, and power-profile selector.
 - `[optional]` **NetworkManager**: powers the `wifi` / Ethernet module and Wi-Fi card.

@@ -3,7 +3,6 @@ package bar
 import (
 	"testing"
 
-	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 )
@@ -46,7 +45,7 @@ func drawModuleBoxes(t *testing.T, textIDs []string) map[string]int32 {
 
 func drawModuleBoxesWithModes(t *testing.T, textIDs, labelIDs []string) map[string]int32 {
 	t.Helper()
-	b := &Bar{scale: 1, faces: barTestFaces(t), niri: &niri.Client{}}
+	b := &Bar{scale: 1, faces: barTestFaces(t)}
 	b.githubUnread = func() (int, bool, bool) { return 3, true, true }
 	b.SetLayout(fullLayout())
 	b.SetModuleModes(textIDs, labelIDs)

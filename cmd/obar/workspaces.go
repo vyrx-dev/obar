@@ -2,8 +2,8 @@ package main
 
 import (
 	"github.com/vyrx-dev/obar/internal/bar"
-	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/wl"
+	"github.com/vyrx-dev/obar/internal/workspaces"
 )
 
 type scrollTarget int
@@ -23,7 +23,7 @@ type barScroll struct {
 // scrollBar is the hit-test subset needed to classify bar scroll events.
 type scrollBar interface {
 	VolumeContains(x, y int32) bool
-	WorkspaceAt(x, y int32) (niri.Workspace, bool)
+	WorkspaceAt(x, y int32) (workspaces.Workspace, bool)
 }
 
 // pressBar is the hit-test set a press is classified against. *bar.Bar is the
@@ -43,7 +43,7 @@ type pressBar interface {
 	CPUContains(x, y int32) bool
 	MemoryContains(x, y int32) bool
 	DiskContains(x, y int32) bool
-	WorkspaceAt(x, y int32) (niri.Workspace, bool)
+	WorkspaceAt(x, y int32) (workspaces.Workspace, bool)
 	MediaContains(x, y int32) bool
 }
 
@@ -87,7 +87,7 @@ func pressTargetFor(b pressBar, x, y int32) clickTarget {
 }
 
 func workspacePressAt(b interface {
-	WorkspaceAt(x, y int32) (niri.Workspace, bool)
+	WorkspaceAt(x, y int32) (workspaces.Workspace, bool)
 }, x, y int32) bool {
 	_, ok := b.WorkspaceAt(x, y)
 	return ok
@@ -144,12 +144,12 @@ func dispatchBarScroll(
 // workspaceStepID picks the target workspace ID for a scroll wheel step
 // (positive notches move forward, negative move backward) on one output's
 // workspace list, clamped to the ends.
-func workspaceStepID(workspaces []niri.Workspace, notches int) (uint64, bool) {
-	if notches == 0 || len(workspaces) == 0 {
+func workspaceStepID(list []workspaces.Workspace, notches int) (uint64, bool) {
+	if notches == 0 || len(list) == 0 {
 		return 0, false
 	}
 	active := -1
-	for i, ws := range workspaces {
+	for i, ws := range list {
 		if ws.IsActive {
 			active = i
 			break
@@ -162,19 +162,19 @@ func workspaceStepID(workspaces []niri.Workspace, notches int) (uint64, bool) {
 	if next < 0 {
 		next = 0
 	}
-	if next >= len(workspaces) {
-		next = len(workspaces) - 1
+	if next >= len(list) {
+		next = len(list) - 1
 	}
 	if next == active {
 		return 0, false
 	}
-	return workspaces[next].ID, true
+	return list[next].ID, true
 }
 
 // workspaceFocusID returns the workspace to focus for a press. Only a left
 // press on an inactive, unfocused cell does anything; right and middle stay
 // inert, and clicking the active workspace is a no-op.
-func workspaceFocusID(button uint32, workspace niri.Workspace) (uint64, bool) {
+func workspaceFocusID(button uint32, workspace workspaces.Workspace) (uint64, bool) {
 	if button != wl.BtnLeft || workspace.IsActive || workspace.IsFocused {
 		return 0, false
 	}

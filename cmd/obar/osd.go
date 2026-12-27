@@ -51,10 +51,10 @@ func resolveOutput(names []string, focused, lastEntered string, fallback outputF
 	return "", false
 }
 
-// selectOSDOutput picks the one output a capsule appears on: niri's focused
-// output, then the last output the pointer entered, then the sole output. With
-// several outputs and no answer it returns false; obar never draws the OSD on
-// every output.
+// selectOSDOutput picks the one output a capsule appears on: the workspace
+// backend's focused output, then the last output the pointer entered, then the
+// sole output. With several outputs and no answer it returns false; obar never
+// draws the OSD on every output.
 func selectOSDOutput(names []string, focused, lastEntered string) (string, bool) {
 	return resolveOutput(names, focused, lastEntered, fallbackSoleOutput)
 }

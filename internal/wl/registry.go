@@ -129,14 +129,24 @@ func (c *Client) bindRegistry() error {
 			c.pending = append(c.pending, global{name: e.Name, iface: e.Interface, version: e.Version})
 			return
 		}
-		if e.Interface != "wl_output" {
-			return
-		}
-		c.WlLock()
-		_, err := c.bindOutputLocked(global{name: e.Name, iface: e.Interface, version: e.Version})
-		c.WlUnlock()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "obar: bind late wl_output: %v\n", err)
+		switch e.Interface {
+		case "wl_output":
+			c.WlLock()
+			_, err := c.bindOutputLocked(global{name: e.Name, iface: e.Interface, version: e.Version})
+			c.WlUnlock()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "obar: bind late wl_output: %v\n", err)
+			}
+		case "ext_workspace_manager_v1":
+			g := global{name: e.Name, iface: e.Interface, version: e.Version}
+			c.WlLock()
+			if c.workspaceGlobal.name == 0 {
+				c.workspaceGlobal = g
+			}
+			if c.workspaces != nil {
+				c.workspaces.onGlobalAdvertisedLocked(g)
+			}
+			c.WlUnlock()
 		}
 	})
 	reg.SetGlobalRemoveHandler(func(e client.RegistryGlobalRemoveEvent) {
@@ -145,9 +155,19 @@ func (c *Client) bindRegistry() error {
 			return
 		}
 		c.WlLock()
+		if c.workspaceGlobal.name != 0 && e.Name == c.workspaceGlobal.name {
+			c.workspaceGlobal = global{}
+		}
+		if c.workspaces != nil && c.workspaces.onGlobalRemoveLocked(e.Name) {
+			c.WlUnlock()
+			return
+		}
 		out := c.findOutputByName(e.Name)
 		if out != nil {
 			c.removeOutputLocked(out)
+			if c.workspaces != nil {
+				c.workspaces.onOutputRemovedLocked(out)
+			}
 			_ = out.WL.Release()
 		}
 		c.WlUnlock()
@@ -210,6 +230,10 @@ func (c *Client) resolveGlobals() error {
 			})
 			c.Globals.BackgroundEffect = p
 			c.bgEffectName = g.name
+		case "ext_workspace_manager_v1":
+			if c.workspaceGlobal.name == 0 {
+				c.workspaceGlobal = g
+			}
 		}
 	}
 	c.pending = nil
@@ -273,6 +297,7 @@ func (c *Client) bindOutputLocked(g global) (*Output, error) {
 func (c *Client) outputDone(out *Output) {
 	out.mu.Lock()
 	wasReady := out.ready
+	prevName := out.emittedName
 	out.ready = true
 	visibleChange := wasReady && !out.matchesEmittedLocked()
 	out.emittedScale = out.scale
@@ -280,7 +305,15 @@ func (c *Client) outputDone(out *Output) {
 	out.emittedWidth = out.width
 	out.emittedHeight = out.height
 	out.emittedTransform = out.transform
+	newName := out.displayName
 	out.mu.Unlock()
+	if !wasReady || newName != prevName {
+		c.WlLock()
+		if c.workspaces != nil {
+			c.workspaces.onOutputUpdatedLocked()
+		}
+		c.WlUnlock()
+	}
 	if !c.live {
 		return
 	}
@@ -304,6 +337,17 @@ func (c *Client) findOutputByName(name uint32) *Output {
 	defer c.outputsMu.Unlock()
 	for _, o := range c.Globals.Outputs {
 		if o.Name == name {
+			return o
+		}
+	}
+	return nil
+}
+
+func (c *Client) findOutputByProxyID(proxyID uint32) *Output {
+	c.outputsMu.Lock()
+	defer c.outputsMu.Unlock()
+	for _, o := range c.Globals.Outputs {
+		if o.WL != nil && o.WL.ID() == proxyID {
 			return o
 		}
 	}

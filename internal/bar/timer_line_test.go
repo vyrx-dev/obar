@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/vyrx-dev/obar/internal/modules"
-	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/workspaces"
 )
 
 func timerTestFaces(t *testing.T, scale int32) *render.FaceSet {
@@ -184,16 +184,16 @@ func TestDrawTimerLineUrgentWorkspaceAboveTimer(t *testing.T) {
 				width := int32(80 * scale)
 				canvas := newTimerCanvas(width, theme.BarHeight*scale)
 				canvas.Fill(theme.BarBackground)
-				workspaces := []niri.Workspace{
+				list := []workspaces.Workspace{
 					{ID: 1, Idx: 1, IsUrgent: true},
 					{ID: 2, Idx: 2, IsFocused: true, IsUrgent: true},
 					{ID: 3, Idx: 3, IsUrgent: true},
 					{ID: 4, Idx: 4, IsUrgent: true},
 				}
-				modules.DrawWorkspacesStyledAt(canvas, faces, workspaces, scale, 0, modules.WorkspaceNumbers, nil)
+				modules.DrawWorkspacesStyledAt(canvas, faces, list, scale, 0, modules.WorkspaceNumbers, nil)
 				b := &Bar{scale: scale}
 				b.SetPlacement(theme.BarPlacement{Position: position, Height: theme.BarHeight})
-				b.storeWorkspaceRow(0, workspaces, scale)
+				b.storeWorkspaceRow(0, list, scale)
 				line := TimerLine{Remaining: time.Minute, Total: 2 * time.Minute}
 				b.drawTimerLine(canvas, line, scale, modules.WorkspaceNumbers)
 
@@ -265,11 +265,11 @@ func TestDrawTimerLineNotInPills(t *testing.T) {
 	for _, position := range []theme.BarPosition{theme.BarBottom, theme.BarTop} {
 		faces := timerTestFaces(t, 1)
 		canvas := newTimerCanvas(120, theme.BarHeight)
-		workspaces := []niri.Workspace{{ID: 1, Idx: 1, IsUrgent: true}}
-		modules.DrawWorkspacesStyledAt(canvas, faces, workspaces, 1, 0, modules.WorkspacePills, nil)
+		list := []workspaces.Workspace{{ID: 1, Idx: 1, IsUrgent: true}}
+		modules.DrawWorkspacesStyledAt(canvas, faces, list, 1, 0, modules.WorkspacePills, nil)
 		b := &Bar{scale: 1}
 		b.SetPlacement(theme.BarPlacement{Position: position, Height: theme.BarHeight})
-		b.storeWorkspaceRow(0, workspaces, 1)
+		b.storeWorkspaceRow(0, list, 1)
 		line := TimerLine{Remaining: time.Minute, Total: 2 * time.Minute}
 		b.drawTimerLine(canvas, line, 1, modules.WorkspacePills)
 		sampleY := theme.BarHeight - theme.TimerLineHeight - theme.WorkspaceUrgentBarHeight

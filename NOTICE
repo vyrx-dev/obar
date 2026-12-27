@@ -22,5 +22,9 @@ vendored ext-background-effect-v1.xml (wayland-protocols 1.50), and both files
 retain that protocol's permission notice (see
 LICENSES/ext-background-effect-v1-MIT.txt).
 
+internal/wl/proto/extworkspace/ext_workspace.go is generated from the vendored
+ext-workspace-v1.xml (wayland-protocols 1.50), and both files retain that
+protocol's permission notice (see LICENSES/ext-workspace-v1.txt).
+
 Third-party Go modules are listed in go.mod; their licenses apply to their
 respective packages.

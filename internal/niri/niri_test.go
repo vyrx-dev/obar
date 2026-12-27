@@ -1,6 +1,14 @@
 package niri
 
-import "testing"
+import (
+	"bufio"
+	"net"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/vyrx-dev/obar/internal/testutil"
+)
 
 func TestWorkspacesChangedSortsByIndexPerOutput(t *testing.T) {
 	c := &Client{workspaces: make(map[uint64]Workspace), updates: make(chan struct{}, 1)}
@@ -187,5 +195,92 @@ func TestRepeatedWorkspaceEvents(t *testing.T) {
 	case <-c.Updates():
 	default:
 		t.Fatal("workspace rename did not trigger an update")
+	}
+}
+
+func TestCloseWithUnsetSocket(t *testing.T) {
+	t.Setenv("NIRI_SOCKET", "")
+	c := NewClient()
+	if err := c.Close(); err != nil {
+		t.Fatalf("Close() = %v", err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatalf("second Close() = %v", err)
+	}
+}
+
+func TestCloseWhileBlockedReadingEventStream(t *testing.T) {
+	sock := filepath.Join(testutil.ShortTempDir(t), "niri.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	defer ln.Close()
+
+	connected := make(chan struct{})
+	serverDone := make(chan struct{})
+	go func() {
+		defer close(serverDone)
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		r := bufio.NewReader(conn)
+		_, _ = r.ReadString('\n')
+		_, _ = conn.Write([]byte("{\"Ok\":\"Handled\"}\n"))
+		_, _ = conn.Write([]byte(`{"WorkspacesChanged":{"workspaces":[{"id":1,"idx":1,"output":"DP-1","is_active":true,"is_focused":true}]}}` + "\n"))
+		close(connected)
+		buf := make([]byte, 16)
+		_, _ = conn.Read(buf)
+	}()
+
+	t.Setenv("NIRI_SOCKET", sock)
+	c := NewClient()
+	select {
+	case <-connected:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for fake niri connection")
+	}
+	select {
+	case <-c.Updates():
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for initial niri update")
+	}
+
+	closed := make(chan error, 1)
+	go func() { closed <- c.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatalf("Close() = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close() blocked while reader was waiting on event stream")
+	}
+	// Updates channel must stay open after Close so main-loop selects do not spin.
+	select {
+	case _, ok := <-c.Updates():
+		if !ok {
+			t.Fatal("Updates channel was closed on Close()")
+		}
+	default:
+	}
+	<-serverDone
+}
+
+func TestCloseDuringReconnectBackoff(t *testing.T) {
+	sock := filepath.Join(testutil.ShortTempDir(t), "missing-niri.sock")
+	t.Setenv("NIRI_SOCKET", sock)
+	c := NewClient()
+	// Give readLoop a moment to fail the first dial and enter the 1s backoff timer.
+	time.Sleep(50 * time.Millisecond)
+
+	start := time.Now()
+	if err := c.Close(); err != nil {
+		t.Fatalf("Close() = %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("Close() took %v during backoff, expected immediate cancellation", elapsed)
 	}
 }

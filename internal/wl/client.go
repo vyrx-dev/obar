@@ -37,6 +37,8 @@ type Client struct {
 	bgEffectGen     atomic.Uint64
 	bgEffectRemoved atomic.Bool
 	bgEffectName    uint32
+	workspaceGlobal global
+	workspaces      *workspaceSource
 
 	outputsMu    sync.Mutex
 	outputEvents chan OutputEvent
@@ -129,6 +131,10 @@ func (c *Client) Dispatch() error {
 	}
 
 	c.WlLock()
+	if c.workspaces != nil && c.workspaces.dispatchLocked(senderID, opcode, fd, data) {
+		c.WlUnlock()
+		return nil
+	}
 	sender := c.ctx.GetProxy(senderID)
 	c.WlUnlock()
 

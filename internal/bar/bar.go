@@ -14,13 +14,13 @@ import (
 	"github.com/vyrx-dev/obar/internal/modules"
 	"github.com/vyrx-dev/obar/internal/mpris"
 	"github.com/vyrx-dev/obar/internal/network"
-	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/settings"
 	"github.com/vyrx-dev/obar/internal/system"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/tray"
 	"github.com/vyrx-dev/obar/internal/wl"
+	"github.com/vyrx-dev/obar/internal/workspaces"
 )
 
 // Backends are the optional clients main may start or stop as a module's
@@ -42,13 +42,13 @@ type BluetoothLabel = modules.BluetoothLabel
 // Clients groups the event sources a bar draws from so New's signature stays
 // readable as modules are added.
 type Clients struct {
-	Niri      *niri.Client
-	Battery   *battery.Client
-	Audio     *audio.Client
-	Updates   *lastupdate.Client
-	System    *system.Client
-	Network   *network.Client
-	Bluetooth *bluetooth.Client
+	Workspaces workspaces.Source
+	Battery    *battery.Client
+	Audio      *audio.Client
+	Updates    *lastupdate.Client
+	System     *system.Client
+	Network    *network.Client
+	Bluetooth  *bluetooth.Client
 	// BluetoothText derives the short Bluetooth label from a snapshot, keeping
 	// the kind mapping with the card in cmd/obar/bluetooth.go.
 	BluetoothText func(bluetooth.Snapshot) BluetoothLabel
@@ -184,23 +184,23 @@ type Bar struct {
 	// barAtTop mirrors placement.Position for the draw thread: SetPlacement
 	// updates it atomically before reanchoring, and New initializes it before
 	// the first Realize.
-	barAtTop      atomic.Bool
-	scale         int32
-	surface       *wl.LayerSurface
-	faces         *render.FaceSet
-	niri          *niri.Client
-	battery       *battery.Client
-	audio         *audio.Client
-	updates       *lastupdate.Client
-	system        *system.Client
-	wifi          *network.Client
-	bluetooth     *bluetooth.Client
-	bluetoothText func(bluetooth.Snapshot) BluetoothLabel
-	aiUsage       func() (percent int, longPercent int, ok bool)
-	githubUnread  func() (count int, ok bool, visible bool)
-	timerLine     func() TimerLine
-	media         *mpris.Client
-	tray          traySource
+	barAtTop        atomic.Bool
+	scale           int32
+	surface         *wl.LayerSurface
+	faces           *render.FaceSet
+	workspaceSource workspaces.Source
+	battery         *battery.Client
+	audio           *audio.Client
+	updates         *lastupdate.Client
+	system          *system.Client
+	wifi            *network.Client
+	bluetooth       *bluetooth.Client
+	bluetoothText   func(bluetooth.Snapshot) BluetoothLabel
+	aiUsage         func() (percent int, longPercent int, ok bool)
+	githubUnread    func() (count int, ok bool, visible bool)
+	timerLine       func() TimerLine
+	media           *mpris.Client
+	tray            traySource
 
 	// backendMu guards the optional clients main starts and stops when module
 	// demand changes. Draw runs on the dispatch goroutine while the main loop
@@ -300,7 +300,7 @@ type previewSurface interface {
 // the cells in draw order and the scale they were drawn at.
 type workspaceRowState struct {
 	left       int32
-	workspaces []niri.Workspace
+	workspaces []workspaces.Workspace
 	scale      int32
 }
 
@@ -365,26 +365,26 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 	}
 
 	b := &Bar{
-		client:        client,
-		outputName:    info.DisplayName,
-		output:        output,
-		placement:     placement,
-		scale:         scale,
-		surface:       surface,
-		faces:         faces,
-		niri:          clients.Niri,
-		battery:       clients.Battery,
-		audio:         clients.Audio,
-		updates:       clients.Updates,
-		system:        clients.System,
-		wifi:          clients.Network,
-		bluetooth:     clients.Bluetooth,
-		bluetoothText: clients.BluetoothText,
-		aiUsage:       clients.AIUsage,
-		githubUnread:  clients.GitHubUnread,
-		timerLine:     clients.TimerLine,
-		media:         clients.Media,
-		tray:          traySourceFrom(clients.Tray),
+		client:          client,
+		outputName:      info.DisplayName,
+		output:          output,
+		placement:       placement,
+		scale:           scale,
+		surface:         surface,
+		faces:           faces,
+		workspaceSource: clients.Workspaces,
+		battery:         clients.Battery,
+		audio:           clients.Audio,
+		updates:         clients.Updates,
+		system:          clients.System,
+		wifi:            clients.Network,
+		bluetooth:       clients.Bluetooth,
+		bluetoothText:   clients.BluetoothText,
+		aiUsage:         clients.AIUsage,
+		githubUnread:    clients.GitHubUnread,
+		timerLine:       clients.TimerLine,
+		media:           clients.Media,
+		tray:            traySourceFrom(clients.Tray),
 	}
 	if clients.WorkspaceStyle == modules.WorkspacePills {
 		b.workspaceStyle.Store(uint32(modules.WorkspacePills))
@@ -909,37 +909,37 @@ func (b *Bar) MediaContains(x, y int32) bool {
 // WorkspaceAt returns the workspace whose cell covers a logical surface
 // coordinate. Only the drawn row counts: its one-pixel lead, the space after
 // the last cell and the rest of the bar are not a workspace.
-func (b *Bar) WorkspaceAt(x, y int32) (niri.Workspace, bool) {
+func (b *Bar) WorkspaceAt(x, y int32) (workspaces.Workspace, bool) {
 	row := b.workspaceRow.Load()
 	if row == nil || row.scale <= 0 || y < 0 || y >= theme.BarHeight {
-		return niri.Workspace{}, false
+		return workspaces.Workspace{}, false
 	}
 	index := modules.WorkspaceCellAt(row.left, len(row.workspaces), x*row.scale, row.scale)
 	if index < 0 {
-		return niri.Workspace{}, false
+		return workspaces.Workspace{}, false
 	}
 	return row.workspaces[index], true
 }
 
 // Workspaces returns a copy of the workspaces currently displayed on this bar.
-func (b *Bar) Workspaces() []niri.Workspace {
+func (b *Bar) Workspaces() []workspaces.Workspace {
 	row := b.workspaceRow.Load()
 	if row == nil || len(row.workspaces) == 0 {
 		return nil
 	}
-	return append([]niri.Workspace(nil), row.workspaces...)
+	return append([]workspaces.Workspace(nil), row.workspaces...)
 }
 
 // storeWorkspaceRow records the row a section just drew. The bar keeps its own
 // copy because the snapshot slice is rebuilt on the next frame.
-func (b *Bar) storeWorkspaceRow(left int32, workspaces []niri.Workspace, scale int32) {
-	if len(workspaces) == 0 || scale <= 0 {
+func (b *Bar) storeWorkspaceRow(left int32, list []workspaces.Workspace, scale int32) {
+	if len(list) == 0 || scale <= 0 {
 		b.workspaceRow.Store(nil)
 		return
 	}
 	b.workspaceRow.Store(&workspaceRowState{
 		left:       left,
-		workspaces: append([]niri.Workspace(nil), workspaces...),
+		workspaces: append([]workspaces.Workspace(nil), list...),
 		scale:      scale,
 	})
 }
@@ -1022,7 +1022,7 @@ func (b *Bar) drawTray(canvas *render.Canvas, scale, rightLimit int32, entries [
 // moduleSnapshot is every module's state for one frame, sampled before both
 // section drawing and measurement so the two passes see the same data.
 type moduleSnapshot struct {
-	workspaces []niri.Workspace
+	workspaces []workspaces.Workspace
 
 	batteryPercentage int
 	batteryState      uint32
@@ -1099,11 +1099,11 @@ func (b *Bar) snapshot(scale int32, enabled [NumModules]bool) moduleSnapshot {
 	trayClient := b.tray
 	b.backendMu.RUnlock()
 
-	if enabled[ModuleWorkspaces] && b.niri != nil {
+	if enabled[ModuleWorkspaces] && b.workspaceSource != nil {
 		if b.outputName == "" {
-			state.workspaces = b.niri.WorkspacesAll()
+			state.workspaces = b.workspaceSource.WorkspacesAll()
 		} else {
-			state.workspaces = b.niri.WorkspacesFor(b.outputName)
+			state.workspaces = b.workspaceSource.WorkspacesFor(b.outputName)
 		}
 	}
 	if enabled[ModuleBattery] && batteryClient != nil {

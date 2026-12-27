@@ -7,10 +7,10 @@ import (
 
 	"github.com/vyrx-dev/obar/internal/bluetooth"
 	"github.com/vyrx-dev/obar/internal/network"
-	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/websitecapture"
+	"github.com/vyrx-dev/obar/internal/workspaces"
 )
 
 // WebsiteBarCapture is one deterministic native bar rendered offscreen with
@@ -124,7 +124,7 @@ func WebsiteBarSnapshot() moduleSnapshot {
 		mediaText:         WebsiteMediaArtist + " • " + WebsiteMediaTitle,
 		mediaTitle:        WebsiteMediaTitle,
 	}
-	state.workspaces = []niri.Workspace{
+	state.workspaces = []workspaces.Workspace{
 		{ID: 1, Idx: 1, IsActive: true, IsFocused: true},
 		{ID: 2, Idx: 2},
 		{ID: 3, Idx: 3},

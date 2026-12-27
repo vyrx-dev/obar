@@ -6,9 +6,9 @@ import (
 	"math"
 	"time"
 
-	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/workspaces"
 )
 
 // WorkspaceStyle selects the drawn workspace form. The numbered style is the
@@ -33,11 +33,11 @@ type WorkspaceCellAnim struct {
 // WorkspacesWidth is the ink width of the whole cell row: the one-pixel lead
 // plus one 16 px cell per workspace. Both styles share it, so toggling the
 // style never moves the modules beside the row.
-func WorkspacesWidth(faces *render.FaceSet, workspaces []niri.Workspace, scale int32) int32 {
-	if faces == nil || len(workspaces) == 0 {
+func WorkspacesWidth(faces *render.FaceSet, list []workspaces.Workspace, scale int32) int32 {
+	if faces == nil || len(list) == 0 {
 		return 0
 	}
-	return (theme.WorkspaceLeftPadding + int32(len(workspaces))*theme.WorkspaceCellWidth) * scale
+	return (theme.WorkspaceLeftPadding + int32(len(list))*theme.WorkspaceCellWidth) * scale
 }
 
 // WorkspaceCellAt maps a physical bar x coordinate to a workspace cell index
@@ -97,17 +97,17 @@ func (t *WorkspaceTransition) Reset() {
 // without animating; a focus move retargets only the changed cell(s) from their
 // current interpolated shapes, so an interrupted morph never jumps and
 // unrelated cells keep their original deadlines.
-func (t *WorkspaceTransition) Advance(workspaces []niri.Workspace, style WorkspaceStyle, now time.Time) ([]WorkspaceCellAnim, bool) {
+func (t *WorkspaceTransition) Advance(list []workspaces.Workspace, style WorkspaceStyle, now time.Time) ([]WorkspaceCellAnim, bool) {
 	// The numbered style never animates; snapping also covers the toggle back
 	// to pills later.
 	if style != WorkspacePills || !t.ready || t.style != style ||
-		len(t.cells) != len(workspaces) || !t.sameIDs(workspaces) {
-		t.snap(workspaces, style)
+		len(t.cells) != len(list) || !t.sameIDs(list) {
+		t.snap(list, style)
 		return t.publish(), true
 	}
 
 	anyRunning := false
-	for index, workspace := range workspaces {
+	for index, workspace := range list {
 		cell := &t.cells[index]
 		target := workspacePillTarget(workspace)
 		if cell.target != target {
@@ -132,12 +132,12 @@ func (t *WorkspaceTransition) Advance(workspaces []niri.Workspace, style Workspa
 }
 
 // snap replaces every cell with its settled shape and clears any running morph.
-func (t *WorkspaceTransition) snap(workspaces []niri.Workspace, style WorkspaceStyle) {
+func (t *WorkspaceTransition) snap(list []workspaces.Workspace, style WorkspaceStyle) {
 	if t.duration <= 0 {
 		t.duration = theme.WorkspaceTransitionDuration
 	}
 	t.cells = t.cells[:0]
-	for _, workspace := range workspaces {
+	for _, workspace := range list {
 		target := workspacePillTarget(workspace)
 		t.cells = append(t.cells, workspaceCellState{
 			id:      workspace.ID,
@@ -154,8 +154,8 @@ func (t *WorkspaceTransition) snap(workspaces []niri.Workspace, style WorkspaceS
 // the same order. IDs can be reused across outputs, so the ID is the stable
 // animation key; a count or ID change snaps instead of sliding a cell to a
 // different workspace's state.
-func (t *WorkspaceTransition) sameIDs(workspaces []niri.Workspace) bool {
-	for index, workspace := range workspaces {
+func (t *WorkspaceTransition) sameIDs(list []workspaces.Workspace) bool {
+	for index, workspace := range list {
 		if t.cells[index].id != workspace.ID {
 			return false
 		}
@@ -186,7 +186,7 @@ func (t *WorkspaceTransition) publish() []WorkspaceCellAnim {
 // workspacePillTarget is the settled shape for one workspace state: a bright
 // focused capsule, a quieter solid capsule for an active workspace on an
 // unfocused monitor, a danger dot for urgent and a muted dot at rest.
-func workspacePillTarget(workspace niri.Workspace) WorkspaceCellAnim {
+func workspacePillTarget(workspace workspaces.Workspace) WorkspaceCellAnim {
 	switch {
 	case workspace.IsFocused:
 		return WorkspaceCellAnim{
@@ -262,7 +262,7 @@ func blendWorkspaceChannel(from, to uint8, progress float64) uint8 {
 // for urgent and a muted dot at rest. anim carries the interpolated cells from a
 // WorkspaceTransition; nil or a length mismatch falls back to each workspace's
 // settled shape. The numbered style ignores anim.
-func DrawWorkspacesStyledAt(canvas *render.Canvas, faces *render.FaceSet, workspaces []niri.Workspace, scale int32, left int32, style WorkspaceStyle, anim []WorkspaceCellAnim) int32 {
+func DrawWorkspacesStyledAt(canvas *render.Canvas, faces *render.FaceSet, list []workspaces.Workspace, scale int32, left int32, style WorkspaceStyle, anim []WorkspaceCellAnim) int32 {
 	if faces == nil {
 		return left
 	}
@@ -270,7 +270,7 @@ func DrawWorkspacesStyledAt(canvas *render.Canvas, faces *render.FaceSet, worksp
 		scale = 1
 	}
 	if style == WorkspacePills {
-		return drawWorkspacePills(canvas, workspaces, anim, scale, left)
+		return drawWorkspacePills(canvas, list, anim, scale, left)
 	}
 
 	cellWidth := theme.WorkspaceCellWidth * scale
@@ -282,7 +282,7 @@ func DrawWorkspacesStyledAt(canvas *render.Canvas, faces *render.FaceSet, worksp
 		urgentBarH = canvas.H
 	}
 
-	for _, workspace := range workspaces {
+	for _, workspace := range list {
 		if workspace.IsFocused {
 			canvas.FillRect(x, 0, cellWidth, canvas.H, theme.WorkspaceActiveBackground)
 		} else if workspace.IsActive {
@@ -312,13 +312,13 @@ func DrawWorkspacesStyledAt(canvas *render.Canvas, faces *render.FaceSet, worksp
 
 // drawWorkspacePills paints one centred shape per cell inside the unchanged
 // 16 px cell pitch, so the row consumes exactly the numbered row's width.
-func drawWorkspacePills(canvas *render.Canvas, workspaces []niri.Workspace, anim []WorkspaceCellAnim, scale, left int32) int32 {
+func drawWorkspacePills(canvas *render.Canvas, list []workspaces.Workspace, anim []WorkspaceCellAnim, scale, left int32) int32 {
 	cellWidth := theme.WorkspaceCellWidth * scale
 	x := left + theme.WorkspaceLeftPadding*scale
 	right := left
 	centerY := canvas.H / 2
-	interpolated := len(anim) == len(workspaces)
-	for index, workspace := range workspaces {
+	interpolated := len(anim) == len(list)
+	for index, workspace := range list {
 		cell := workspacePillTarget(workspace)
 		if interpolated {
 			cell = anim[index]

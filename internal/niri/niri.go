@@ -3,6 +3,7 @@ package niri
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -11,26 +12,14 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/vyrx-dev/obar/internal/workspaces"
 )
 
 // Workspace mirrors the niri IPC workspace object.
-type Workspace struct {
-	ID        uint64  `json:"id"`
-	Idx       int     `json:"idx"`
-	Name      *string `json:"name"`
-	Output    string  `json:"output"`
-	IsUrgent  bool    `json:"is_urgent"`
-	IsActive  bool    `json:"is_active"`
-	IsFocused bool    `json:"is_focused"`
-}
+type Workspace = workspaces.Workspace
 
-// Label is the workspace name when set, otherwise its per-output index.
-func (w Workspace) Label() string {
-	if w.Name != nil && *w.Name != "" {
-		return *w.Name
-	}
-	return fmt.Sprintf("%d", w.Idx)
-}
+var _ workspaces.Source = (*Client)(nil)
 
 // Client maintains the latest workspace snapshot and signals Updates when it
 // changes. Only workspace events wake the bar; window and title events are read
@@ -40,17 +29,28 @@ type Client struct {
 	workspaces  map[uint64]Workspace
 	updates     chan struct{}
 	lastFailure string
+
+	ctx       context.Context
+	cancel    context.CancelFunc
+	conn      net.Conn
+	done      chan struct{}
+	closeOnce sync.Once
 }
 
 // NewClient starts the event-stream reader. It logs once and returns an idle
 // client when $NIRI_SOCKET is unset.
 func NewClient() *Client {
+	ctx, cancel := context.WithCancel(context.Background())
 	c := &Client{
 		workspaces: make(map[uint64]Workspace),
 		updates:    make(chan struct{}, 1),
+		ctx:        ctx,
+		cancel:     cancel,
+		done:       make(chan struct{}),
 	}
 	if os.Getenv("NIRI_SOCKET") == "" {
 		fmt.Fprintln(os.Stderr, "obar: NIRI_SOCKET is not set; running without workspaces")
+		close(c.done)
 		return c
 	}
 	go c.readLoop()
@@ -59,6 +59,27 @@ func NewClient() *Client {
 
 // Updates is signalled whenever the workspace snapshot changes.
 func (c *Client) Updates() <-chan struct{} { return c.updates }
+
+// Close stops the event-stream reader and closes any active socket connection.
+// It is idempotent and does not close the Updates channel.
+func (c *Client) Close() error {
+	c.closeOnce.Do(func() {
+		if c.cancel != nil {
+			c.cancel()
+		}
+		c.mu.Lock()
+		conn := c.conn
+		c.conn = nil
+		c.mu.Unlock()
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if c.done != nil {
+			<-c.done
+		}
+	})
+	return nil
+}
 
 // WorkspacesFor returns the workspaces on one output connector, sorted by idx.
 func (c *Client) WorkspacesFor(output string) []Workspace {
@@ -106,10 +127,17 @@ func (c *Client) FocusedOutput() (string, bool) {
 }
 
 func (c *Client) readLoop() {
+	defer close(c.done)
 	backoff := time.Second
 	for {
+		if c.ctx.Err() != nil {
+			return
+		}
 		started := time.Now()
 		err := c.streamOnce()
+		if c.ctx.Err() != nil {
+			return
+		}
 		if err != nil && err.Error() != c.lastFailure {
 			fmt.Fprintf(os.Stderr, "obar: niri event stream: %v\n", err)
 			c.lastFailure = err.Error()
@@ -121,7 +149,13 @@ func (c *Client) readLoop() {
 			backoff = time.Second
 			c.lastFailure = ""
 		}
-		time.Sleep(backoff)
+		timer := time.NewTimer(backoff)
+		select {
+		case <-timer.C:
+		case <-c.ctx.Done():
+			timer.Stop()
+			return
+		}
 		backoff *= 2
 		if backoff > 30*time.Second {
 			backoff = 30 * time.Second
@@ -130,11 +164,27 @@ func (c *Client) readLoop() {
 }
 
 func (c *Client) streamOnce() error {
-	conn, err := net.Dial("unix", os.Getenv("NIRI_SOCKET"))
+	dialer := net.Dialer{Timeout: niriActionTimeout}
+	conn, err := dialer.DialContext(c.ctx, "unix", os.Getenv("NIRI_SOCKET"))
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	c.mu.Lock()
+	if c.ctx.Err() != nil {
+		c.mu.Unlock()
+		_ = conn.Close()
+		return c.ctx.Err()
+	}
+	c.conn = conn
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		if c.conn == conn {
+			c.conn = nil
+		}
+		c.mu.Unlock()
+		_ = conn.Close()
+	}()
 
 	if _, err := conn.Write([]byte("\"EventStream\"\n")); err != nil {
 		return err
@@ -197,18 +247,12 @@ func (c *Client) handle(line []byte) {
 	}
 }
 
-func (c *Client) replaceWorkspacesLocked(workspaces []Workspace) bool {
-	next := make(map[uint64]Workspace, len(workspaces))
-	for _, w := range workspaces {
+func (c *Client) replaceWorkspacesLocked(list []Workspace) bool {
+	next := make(map[uint64]Workspace, len(list))
+	for _, w := range list {
 		next[w.ID] = w
 	}
-	if maps.EqualFunc(c.workspaces, next, func(a, b Workspace) bool {
-		// JSON decoding gives equal names distinct pointers.
-		if a.Name != nil && b.Name != nil && *a.Name == *b.Name {
-			a.Name = b.Name
-		}
-		return a == b
-	}) {
+	if maps.EqualFunc(c.workspaces, next, workspaces.Equal) {
 		return false
 	}
 	c.workspaces = next

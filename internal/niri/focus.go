@@ -21,6 +21,11 @@ const niriActionTimeout = 2 * time.Second
 // workspace action is best-effort; the event stream reports its own failures.
 var focusFailureOnce sync.Once
 
+// Focus activates workspace id through niri's one-shot IPC action path.
+func (c *Client) Focus(id uint64) error {
+	return FocusWorkspace(id)
+}
+
 // FocusWorkspace asks niri to activate and focus workspace id. It opens a
 // short-lived connection, sends one action line and validates the reply; the
 // event stream that feeds the bar is untouched. A failure is logged once.
