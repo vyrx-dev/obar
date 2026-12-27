@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/vyrx-dev/obar/internal/modules"
-	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/tray"
@@ -52,7 +51,6 @@ func newTrayBar(t *testing.T, entries []tray.Entry) *Bar {
 	b := &Bar{
 		scale: 1,
 		faces: barTestFaces(t),
-		niri:  &niri.Client{},
 		tray:  &fakeTray{entries: entries},
 	}
 	b.SetLayout(fullLayout())
@@ -782,7 +780,7 @@ func TestTrayDrawerAnimatesMidWidthWithoutMovingHits(t *testing.T) {
 
 func TestTrayEntriesFetchOnlyWhileOpenOrCollapsing(t *testing.T) {
 	source := &mutableTray{entries: trayEntries(2)}
-	b := &Bar{scale: 1, faces: barTestFaces(t), niri: &niri.Client{}, tray: source}
+	b := &Bar{scale: 1, faces: barTestFaces(t), tray: source}
 	b.SetTrayDrawer(true)
 	drawTrayBar(t, b)
 	if source.entryCalls != 0 {

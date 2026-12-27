@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/workspaces"
 )
 
 func TestWorkspaceCellAt(t *testing.T) {
@@ -59,14 +59,14 @@ func workspacePixel(c *render.Canvas, x, y int32) color.RGBA {
 
 func TestDrawWorkspacesFocusedAndUnfocusedBlocks(t *testing.T) {
 	faces := iconFaces(t)
-	workspaces := []niri.Workspace{
+	list := []workspaces.Workspace{
 		{ID: 1, Idx: 1, IsActive: true, IsFocused: true},
 		{ID: 2, Idx: 2, IsActive: true, IsFocused: false},
 		{ID: 3, Idx: 3},
 	}
 	canvas := newWorkspaceCanvas()
-	right := DrawWorkspacesStyledAt(canvas, faces, workspaces, 1, 0, WorkspaceNumbers, nil)
-	wantRight := WorkspacesWidth(faces, workspaces, 1)
+	right := DrawWorkspacesStyledAt(canvas, faces, list, 1, 0, WorkspaceNumbers, nil)
+	wantRight := WorkspacesWidth(faces, list, 1)
 	if right != wantRight {
 		t.Fatalf("DrawWorkspacesStyledAt right = %d, want %d", right, wantRight)
 	}
@@ -106,12 +106,12 @@ func TestDrawWorkspacesFocusedAndUnfocusedBlocks(t *testing.T) {
 
 func TestDrawWorkspacesUrgentIndicator(t *testing.T) {
 	faces := iconFaces(t)
-	workspaces := []niri.Workspace{
+	list := []workspaces.Workspace{
 		{ID: 1, Idx: 1, IsActive: true, IsFocused: true, IsUrgent: true},
 		{ID: 2, Idx: 2, IsUrgent: true},
 	}
 	canvas := newWorkspaceCanvas()
-	DrawWorkspacesStyledAt(canvas, faces, workspaces, 1, 0, WorkspaceNumbers, nil)
+	DrawWorkspacesStyledAt(canvas, faces, list, 1, 0, WorkspaceNumbers, nil)
 
 	barY := theme.BarHeight - theme.WorkspaceUrgentBarHeight
 	cell0Center := theme.WorkspaceLeftPadding + theme.WorkspaceCellWidth/2
@@ -129,15 +129,15 @@ func TestDrawWorkspacesUrgentIndicator(t *testing.T) {
 
 func TestDrawWorkspacePillsStatesAndCells(t *testing.T) {
 	faces := iconFaces(t)
-	workspaces := []niri.Workspace{
+	list := []workspaces.Workspace{
 		{ID: 1, Idx: 1, IsActive: true, IsFocused: true},
 		{ID: 2, Idx: 2, IsActive: true},
 		{ID: 3, Idx: 3},
 		{ID: 4, Idx: 4, IsUrgent: true},
 	}
 	canvas := newWorkspaceCanvas()
-	right := DrawWorkspacesStyledAt(canvas, faces, workspaces, 1, 0, WorkspacePills, nil)
-	if want := WorkspacesWidth(faces, workspaces, 1); right != want {
+	right := DrawWorkspacesStyledAt(canvas, faces, list, 1, 0, WorkspacePills, nil)
+	if want := WorkspacesWidth(faces, list, 1); right != want {
 		t.Fatalf("pill row right = %d, want the numbered row width %d", right, want)
 	}
 
@@ -179,19 +179,19 @@ func TestDrawWorkspacePillsStatesAndCells(t *testing.T) {
 }
 
 func TestWorkspacePillTargets(t *testing.T) {
-	focused := workspacePillTarget(niri.Workspace{IsFocused: true, IsUrgent: true, IsActive: true})
+	focused := workspacePillTarget(workspaces.Workspace{IsFocused: true, IsUrgent: true, IsActive: true})
 	if focused.Width != float64(theme.WorkspacePillFocusedWidth) ||
 		focused.Height != float64(theme.WorkspacePillHeight) ||
 		focused.Color != theme.WorkspaceActiveForeground {
 		t.Fatalf("focused+urgent target = %+v, want the focused capsule", focused)
 	}
-	urgent := workspacePillTarget(niri.Workspace{IsUrgent: true, IsActive: true})
+	urgent := workspacePillTarget(workspaces.Workspace{IsUrgent: true, IsActive: true})
 	if urgent.Width != float64(theme.WorkspaceUrgentDotSize) ||
 		urgent.Height != float64(theme.WorkspaceUrgentDotSize) ||
 		urgent.Color != theme.WorkspaceUrgentForeground {
 		t.Fatalf("urgent target = %+v, want the danger dot", urgent)
 	}
-	active := workspacePillTarget(niri.Workspace{IsActive: true})
+	active := workspacePillTarget(workspaces.Workspace{IsActive: true})
 	if active.Width != float64(theme.WorkspacePillUnfocusedWidth) ||
 		active.Height != float64(theme.WorkspacePillHeight) ||
 		active.Color != theme.WorkspaceUnfocusedForeground {
@@ -200,7 +200,7 @@ func TestWorkspacePillTargets(t *testing.T) {
 	if active.Color.A != 0xff {
 		t.Fatalf("active target alpha = %d, want a fully opaque solid capsule", active.Color.A)
 	}
-	inactive := workspacePillTarget(niri.Workspace{})
+	inactive := workspacePillTarget(workspaces.Workspace{})
 	if inactive.Width != float64(theme.WorkspaceDotSize) ||
 		inactive.Height != float64(theme.WorkspaceDotSize) ||
 		inactive.Color != theme.WorkspaceInactiveForeground {
@@ -211,7 +211,7 @@ func TestWorkspacePillTargets(t *testing.T) {
 func TestWorkspacePillsFocusTransitionMorphsBothCells(t *testing.T) {
 	start := time.Unix(1_700_000_000, 0)
 	var transition WorkspaceTransition
-	first := []niri.Workspace{{ID: 1, IsFocused: true}, {ID: 2}}
+	first := []workspaces.Workspace{{ID: 1, IsFocused: true}, {ID: 2}}
 	values, settled := transition.Advance(first, WorkspacePills, start)
 	if !settled {
 		t.Fatal("the first population animated instead of snapping")
@@ -221,7 +221,7 @@ func TestWorkspacePillsFocusTransitionMorphsBothCells(t *testing.T) {
 		t.Fatalf("initial widths = %v/%v, want 14/5", values[0].Width, values[1].Width)
 	}
 
-	second := []niri.Workspace{{ID: 1}, {ID: 2, IsFocused: true}}
+	second := []workspaces.Workspace{{ID: 1}, {ID: 2, IsFocused: true}}
 	values, settled = transition.Advance(second, WorkspacePills, start.Add(time.Millisecond))
 	if settled {
 		t.Fatal("a focus move settled immediately instead of morphing")
@@ -260,8 +260,8 @@ func TestWorkspacePillsFocusTransitionMorphsBothCells(t *testing.T) {
 func TestWorkspacePillsInterruptedMorphRetargetsFromCurrent(t *testing.T) {
 	start := time.Unix(1_700_000_000, 0)
 	var transition WorkspaceTransition
-	first := []niri.Workspace{{ID: 1, IsFocused: true}, {ID: 2}}
-	second := []niri.Workspace{{ID: 1}, {ID: 2, IsFocused: true}}
+	first := []workspaces.Workspace{{ID: 1, IsFocused: true}, {ID: 2}}
+	second := []workspaces.Workspace{{ID: 1}, {ID: 2, IsFocused: true}}
 	transition.Advance(first, WorkspacePills, start)
 
 	middle := start.Add(theme.WorkspaceTransitionDuration / 2)
@@ -288,7 +288,7 @@ func TestWorkspacePillsInterruptedMorphRetargetsFromCurrent(t *testing.T) {
 func TestWorkspaceTransitionSnapsOnStyleAndListChanges(t *testing.T) {
 	clock := time.Unix(1_700_000_000, 0)
 	var transition WorkspaceTransition
-	list := []niri.Workspace{{ID: 1, IsFocused: true}, {ID: 2}}
+	list := []workspaces.Workspace{{ID: 1, IsFocused: true}, {ID: 2}}
 	if _, settled := transition.Advance(list, WorkspaceNumbers, clock); !settled {
 		t.Fatal("a numbered row requested animation frames")
 	}
@@ -304,7 +304,7 @@ func TestWorkspaceTransitionSnapsOnStyleAndListChanges(t *testing.T) {
 	if !settled || len(values) != 1 {
 		t.Fatalf("a removed workspace animated: settled=%v len=%d", settled, len(values))
 	}
-	if _, settled := transition.Advance([]niri.Workspace{{ID: 9}}, WorkspacePills, clock); !settled {
+	if _, settled := transition.Advance([]workspaces.Workspace{{ID: 9}}, WorkspacePills, clock); !settled {
 		t.Fatal("a replaced workspace ID animated instead of snapping")
 	}
 }

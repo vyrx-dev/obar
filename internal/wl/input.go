@@ -519,6 +519,7 @@ func (r *KeyboardRouter) Close() {
 	if r.wlClient != nil {
 		r.wlClient.WlLock()
 		if r.keyboard != nil {
+			r.wlClient.retireKeyboardLocked(r.keyboard.ID())
 			_ = r.keyboard.Release()
 			r.keyboard = nil
 		}

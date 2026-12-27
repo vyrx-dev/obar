@@ -5,15 +5,15 @@ import (
 	"testing"
 
 	"github.com/vyrx-dev/obar/internal/bar"
-	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/wl"
+	"github.com/vyrx-dev/obar/internal/workspaces"
 )
 
 // fakePressBar reports the targets a test wants a press to hit. Every method
 // shares the map, so a case can overlap regions and exercise the priority.
 type fakePressBar struct {
 	hits      map[clickTarget]bool
-	workspace niri.Workspace
+	workspace workspaces.Workspace
 }
 
 func (f *fakePressBar) hit(target clickTarget) bool { return f.hits[target] }
@@ -32,9 +32,9 @@ func (f *fakePressBar) CPUContains(int32, int32) bool       { return f.hit(targe
 func (f *fakePressBar) MemoryContains(int32, int32) bool    { return f.hit(targetMemory) }
 func (f *fakePressBar) DiskContains(int32, int32) bool      { return f.hit(targetDisk) }
 func (f *fakePressBar) MediaContains(int32, int32) bool     { return f.hit(targetMedia) }
-func (f *fakePressBar) WorkspaceAt(int32, int32) (niri.Workspace, bool) {
+func (f *fakePressBar) WorkspaceAt(int32, int32) (workspaces.Workspace, bool) {
 	if !f.hit(targetWorkspaces) {
-		return niri.Workspace{}, false
+		return workspaces.Workspace{}, false
 	}
 	return f.workspace, true
 }
@@ -63,14 +63,14 @@ func TestPressTargetPriority(t *testing.T) {
 }
 
 func TestWorkspaceFocusOnlyOnLeftAndInactive(t *testing.T) {
-	active := niri.Workspace{ID: 11, IsActive: true}
-	focused := niri.Workspace{ID: 12, IsFocused: true}
-	inactive := niri.Workspace{ID: 13}
+	active := workspaces.Workspace{ID: 11, IsActive: true}
+	focused := workspaces.Workspace{ID: 12, IsFocused: true}
+	inactive := workspaces.Workspace{ID: 13}
 
 	if id, ok := workspaceFocusID(wl.BtnLeft, inactive); !ok || id != 13 {
 		t.Fatalf("left press on an inactive workspace = (%d, %v), want (13, true)", id, ok)
 	}
-	for name, workspace := range map[string]niri.Workspace{"active": active, "focused": focused} {
+	for name, workspace := range map[string]workspaces.Workspace{"active": active, "focused": focused} {
 		if id, ok := workspaceFocusID(wl.BtnLeft, workspace); ok {
 			t.Fatalf("left press on the %s workspace focused %d", name, id)
 		}
@@ -86,7 +86,7 @@ func TestWorkspaceFocusOnlyOnLeftAndInactive(t *testing.T) {
 }
 
 func TestWorkspaceStepID(t *testing.T) {
-	list := []niri.Workspace{
+	list := []workspaces.Workspace{
 		{ID: 10},
 		{ID: 11},
 		{ID: 12, IsActive: true},
@@ -119,7 +119,7 @@ func TestWorkspaceStepID(t *testing.T) {
 	if id, moved := workspaceStepID(nil, 1); moved {
 		t.Fatalf("empty list stepped to %d", id)
 	}
-	noActive := []niri.Workspace{{ID: 20}, {ID: 21}}
+	noActive := []workspaces.Workspace{{ID: 20}, {ID: 21}}
 	if id, moved := workspaceStepID(noActive, 1); moved {
 		t.Fatalf("list without an active workspace stepped to %d", id)
 	}
@@ -162,7 +162,7 @@ func TestClassifyBarScroll(t *testing.T) {
 
 func TestWorkspaceDiagonalScroll(t *testing.T) {
 	ws := &fakePressBar{hits: map[clickTarget]bool{targetWorkspaces: true}}
-	list := []niri.Workspace{{ID: 1}, {ID: 2, IsActive: true}, {ID: 3}}
+	list := []workspaces.Workspace{{ID: 1}, {ID: 2, IsActive: true}, {ID: 3}}
 	for _, tt := range []struct {
 		x      float64
 		xFirst bool

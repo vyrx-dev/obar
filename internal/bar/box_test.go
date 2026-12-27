@@ -3,8 +3,8 @@ package bar
 import (
 	"testing"
 
-	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/workspaces"
 )
 
 func TestWiFiBox(t *testing.T) {
@@ -78,7 +78,7 @@ func TestWorkspaceAndVolumeHitBoxesAcrossScalesAndEdges(t *testing.T) {
 			b.workspaceRow.Store(&workspaceRowState{
 				left:  8 * scale,
 				scale: scale,
-				workspaces: []niri.Workspace{
+				workspaces: []workspaces.Workspace{
 					{ID: 1, Idx: 1, IsActive: true},
 					{ID: 2, Idx: 2},
 				},

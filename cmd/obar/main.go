@@ -35,7 +35,6 @@ import (
 	"github.com/vyrx-dev/obar/internal/modules"
 	"github.com/vyrx-dev/obar/internal/mpris"
 	"github.com/vyrx-dev/obar/internal/network"
-	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/notify"
 	"github.com/vyrx-dev/obar/internal/osd"
 	"github.com/vyrx-dev/obar/internal/powerprofile"
@@ -47,6 +46,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/tray"
 	"github.com/vyrx-dev/obar/internal/wallpaper"
 	"github.com/vyrx-dev/obar/internal/wl"
+	workspacesauto "github.com/vyrx-dev/obar/internal/workspaces/auto"
 )
 
 // version is overridden at release build time via -ldflags "-X main.version=...".
@@ -1254,7 +1254,8 @@ func main() {
 	}
 	demand := moduleDemand{enabled: bar.EnabledModules(barLayout)}
 
-	niriClient := niri.NewClient()
+	workspaceSource := workspacesauto.Open(client)
+	defer func() { _ = workspaceSource.Close() }()
 	resumeUpdates := clock.WatchResume()
 	var clockClient *clock.Clock
 	var clockUpdates <-chan struct{}
@@ -1399,12 +1400,13 @@ func main() {
 	// it on hot-plug. interactionGate keeps one menu or bar request in flight.
 	var barHidden bool
 	interactionGate := &commandGate{}
-	// The CLI falls back to the last bar the pointer entered when niri has no
-	// focused workspace; the dispatch goroutine writes it, the main loop reads.
+	// The CLI falls back to the last bar the pointer entered when the workspace
+	// backend reports no focused output; the dispatch goroutine writes it, the
+	// main loop reads.
 	var lastPointerOutput atomic.Value
 	// focusedBar resolves the bar a CLI command acts on with the same rule as
-	// `--wall` and the OSD: niri's focused output, then the last bar the
-	// pointer entered, then the first connector.
+	// `--wall` and the OSD: the workspace backend's focused output, then the
+	// last bar the pointer entered, then the first connector.
 	focusedBar := func() (*bar.Bar, string, bool) {
 		names := make([]string, 0, len(bars))
 		byName := make(map[string]*bar.Bar, len(bars))
@@ -1416,7 +1418,7 @@ func main() {
 			names = append(names, name)
 			byName[name] = b
 		}
-		focused, _ := niriClient.FocusedOutput()
+		focused, _ := workspaceSource.FocusedOutput()
 		lastEntered, _ := lastPointerOutput.Load().(string)
 		name, ok := selectWallpaperOutput(names, focused, lastEntered)
 		if !ok {
@@ -5005,7 +5007,7 @@ func main() {
 			})
 		}
 		b, err := bar.New(client, output, info, barPlacement, faces, bar.Clients{
-			Niri:          niriClient,
+			Workspaces:    workspaceSource,
 			Battery:       batteryClient,
 			Audio:         audioClient,
 			Updates:       updateClient,
@@ -5153,7 +5155,7 @@ func main() {
 		for output := range bars {
 			available = append(available, osd.Target{Output: output, Info: output.Snapshot()})
 		}
-		focused, _ := niriClient.FocusedOutput()
+		focused, _ := workspaceSource.FocusedOutput()
 		lastEntered, _ := lastPointerOutput.Load().(string)
 		targets := osdTargets(available, focused, lastEntered)
 		if len(targets) == 0 {
@@ -5203,6 +5205,7 @@ func main() {
 		stopGitHub()
 		stopTray()
 		wallpaperManager.Close()
+		_ = workspaceSource.Close()
 	}
 	exitWithError := func(err error) {
 		log.Printf("obar: %v", err)
@@ -5501,7 +5504,7 @@ func main() {
 				}
 			}
 			go restoreWallpaper(wallpaperManager, wallpaperRoots, wallpaperStatePath, outputs, logWallpaperRestoreOnce)
-		case <-niriClient.Updates():
+		case <-workspaceSource.Updates():
 			if demand.enabled[bar.ModuleWorkspaces] {
 				invalidateAll()
 			}
@@ -6583,7 +6586,7 @@ func main() {
 						if workspace, ok := event.bar.WorkspaceAt(event.x, event.y); ok {
 							closeMenus()
 							if id, focus := workspaceFocusID(event.button, workspace); focus {
-								go func() { _ = niri.FocusWorkspace(id) }()
+								workspacesauto.RequestFocus(workspaceSource, id)
 							}
 						}
 					case wl.BtnMiddle:
@@ -6787,7 +6790,7 @@ func main() {
 			dispatchBarScroll(
 				bars,
 				scroll,
-				func(id uint64) { go func() { _ = niri.FocusWorkspace(id) }() },
+				func(id uint64) { workspacesauto.RequestFocus(workspaceSource, id) },
 				func(steps int) {
 					if volumeMenu != nil {
 						volumeMenu.ClearInteraction()

@@ -4,11 +4,11 @@ import (
 	"testing"
 
 	"github.com/vyrx-dev/obar/internal/modules"
-	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/settings"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/tray"
+	"github.com/vyrx-dev/obar/internal/workspaces"
 )
 
 // fullLayout is the previous full-chain fixture: every module enabled in the
@@ -45,7 +45,7 @@ func layoutWithout(layout Layout, drop ...ModuleID) Layout {
 
 func newLayoutBar(t *testing.T) *Bar {
 	t.Helper()
-	b := &Bar{scale: 1, faces: barTestFaces(t), niri: &niri.Client{}}
+	b := &Bar{scale: 1, faces: barTestFaces(t)}
 	b.githubUnread = func() (int, bool, bool) { return 3, true, true }
 	return b
 }
@@ -264,7 +264,7 @@ func TestWorkspacesRenderInEverySection(t *testing.T) {
 	b := newLayoutBar(t)
 	width := int32(1920)
 	canvas := &render.Canvas{Pix: make([]byte, width*theme.BarHeight*4), W: width, H: theme.BarHeight, Stride: width * 4}
-	workspaces := []niri.Workspace{
+	list := []workspaces.Workspace{
 		{ID: 1, Idx: 1, Output: "eDP-1", IsActive: true, IsFocused: true},
 		{ID: 2, Idx: 2, Output: "eDP-1"},
 	}
@@ -272,10 +272,10 @@ func TestWorkspacesRenderInEverySection(t *testing.T) {
 		bar:           b,
 		canvas:        canvas,
 		scale:         1,
-		state:         moduleSnapshot{workspaces: workspaces},
+		state:         moduleSnapshot{workspaces: list},
 		measureCanvas: render.Canvas{H: theme.BarHeight},
 	}
-	wantWidth := modules.WorkspacesWidth(b.faces, workspaces, 1)
+	wantWidth := modules.WorkspacesWidth(b.faces, list, 1)
 
 	b.box(ModuleWorkspaces).Store(0)
 	b.drawRightSection(d, []ModuleID{ModuleWorkspaces})
@@ -456,18 +456,18 @@ func assertNoDragInLogicalRange(t *testing.T, b *Bar, startX, endX int32) {
 }
 
 func TestLeftSectionWorkspacesStayFlushBeforeModules(t *testing.T) {
-	workspaces := []niri.Workspace{
+	list := []workspaces.Workspace{
 		{ID: 1, Idx: 1, IsActive: true},
 		{ID: 2, Idx: 2},
 	}
-	b, d, width := edgeInsetModuleDraw(t, 1, moduleSnapshot{workspaces: workspaces})
+	b, d, width := edgeInsetModuleDraw(t, 1, moduleSnapshot{workspaces: list})
 	b.drawLeftSection(d, []ModuleID{ModuleWorkspaces, ModuleCPU}, width)
 
 	wsLeft, wsRight := boxSpan(t, b, ModuleWorkspaces)
 	if wsLeft != 0 {
 		t.Fatalf("left workspaces box starts at %d, want the left edge", wsLeft)
 	}
-	if want := modules.WorkspacesWidth(b.faces, workspaces, 1); wsRight != want {
+	if want := modules.WorkspacesWidth(b.faces, list, 1); wsRight != want {
 		t.Fatalf("left workspaces box right = %d, want the full row width %d", wsRight, want)
 	}
 	cpuLeft, cpuRight := boxSpan(t, b, ModuleCPU)
@@ -614,12 +614,12 @@ func TestCenterSectionTrayInkGapsAndDragGate(t *testing.T) {
 }
 
 func TestCenterSectionClampsAndSkipsToAvoidOverlap(t *testing.T) {
-	workspaces := make([]niri.Workspace, 6)
-	for i := range workspaces {
-		workspaces[i] = niri.Workspace{ID: uint64(i + 1), Idx: i + 1, IsActive: i == 0}
+	list := make([]workspaces.Workspace, 6)
+	for i := range list {
+		list[i] = workspaces.Workspace{ID: uint64(i + 1), Idx: i + 1, IsActive: i == 0}
 	}
 	state := moduleSnapshot{
-		workspaces:  workspaces,
+		workspaces:  list,
 		trayPresent: true,
 		trayEntries: trayEntries(8),
 	}

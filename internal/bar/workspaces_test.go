@@ -4,12 +4,32 @@ import (
 	"testing"
 
 	"github.com/vyrx-dev/obar/internal/modules"
-	"github.com/vyrx-dev/obar/internal/niri"
+	"github.com/vyrx-dev/obar/internal/workspaces"
 )
+
+type stubWorkspaceSource struct {
+	forCalls int
+	allCalls int
+	byOutput map[string][]workspaces.Workspace
+	all      []workspaces.Workspace
+}
+
+func (s *stubWorkspaceSource) Updates() <-chan struct{} { return nil }
+func (s *stubWorkspaceSource) WorkspacesFor(output string) []workspaces.Workspace {
+	s.forCalls++
+	return append([]workspaces.Workspace(nil), s.byOutput[output]...)
+}
+func (s *stubWorkspaceSource) WorkspacesAll() []workspaces.Workspace {
+	s.allCalls++
+	return append([]workspaces.Workspace(nil), s.all...)
+}
+func (s *stubWorkspaceSource) FocusedOutput() (string, bool) { return "", false }
+func (s *stubWorkspaceSource) Focus(uint64) error            { return nil }
+func (s *stubWorkspaceSource) Close() error                  { return nil }
 
 func workspaceRowBar(scale int32) *Bar {
 	b := &Bar{scale: scale}
-	b.storeWorkspaceRow(100, []niri.Workspace{
+	b.storeWorkspaceRow(100, []workspaces.Workspace{
 		{ID: 11, Idx: 1, IsActive: true},
 		{ID: 12, Idx: 2},
 		{ID: 13, Idx: 3},
@@ -121,5 +141,34 @@ func TestFrameStepRequestsFramesOnlyWhileMorphingAndVisible(t *testing.T) {
 	b.frameStep()
 	if repaints != 1 {
 		t.Fatalf("a hidden bar armed a frame: %d", repaints)
+	}
+}
+
+func TestSnapshotRoutesWorkspaceSourceByOutputAndEnabledGate(t *testing.T) {
+	src := &stubWorkspaceSource{
+		byOutput: map[string][]workspaces.Workspace{
+			"DP-1": {{ID: 1, Idx: 1, Output: "DP-1", IsActive: true}},
+		},
+		all: []workspaces.Workspace{
+			{ID: 1, Idx: 1, Output: "DP-1", IsActive: true},
+			{ID: 2, Idx: 1, Output: "HDMI-A-1"},
+		},
+	}
+
+	var disabled [NumModules]bool
+	b := &Bar{outputName: "DP-1", workspaceSource: src}
+	if snap := b.snapshot(1, disabled); len(snap.workspaces) != 0 || src.forCalls != 0 || src.allCalls != 0 {
+		t.Fatalf("disabled module queried workspace source: snap=%+v for=%d all=%d", snap.workspaces, src.forCalls, src.allCalls)
+	}
+
+	var enabled [NumModules]bool
+	enabled[ModuleWorkspaces] = true
+	if snap := b.snapshot(1, enabled); len(snap.workspaces) != 1 || snap.workspaces[0].ID != 1 || src.forCalls != 1 || src.allCalls != 0 {
+		t.Fatalf("named output snapshot = %+v (for=%d all=%d)", snap.workspaces, src.forCalls, src.allCalls)
+	}
+
+	b.outputName = ""
+	if snap := b.snapshot(1, enabled); len(snap.workspaces) != 2 || src.allCalls != 1 {
+		t.Fatalf("unnamed output snapshot = %+v (all=%d)", snap.workspaces, src.allCalls)
 	}
 }
