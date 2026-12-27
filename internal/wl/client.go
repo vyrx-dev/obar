@@ -30,11 +30,13 @@ type Client struct {
 
 	wlMu sync.Mutex
 
-	pending      []global
-	Globals      Globals
-	seatCaps     atomic.Uint32
-	bgEffectCaps atomic.Uint32
-	bgEffectName uint32
+	pending         []global
+	Globals         Globals
+	seatCaps        atomic.Uint32
+	bgEffectCaps    atomic.Uint32
+	bgEffectGen     atomic.Uint64
+	bgEffectRemoved atomic.Bool
+	bgEffectName    uint32
 
 	outputsMu    sync.Mutex
 	outputEvents chan OutputEvent
@@ -56,8 +58,28 @@ func (c *Client) SeatHasKeyboard() bool {
 // SupportsBlur reports whether the compositor advertises both
 // ext_background_effect_manager_v1 and its blur capability bit.
 func (c *Client) SupportsBlur() bool {
-	return c != nil && c.Globals.BackgroundEffect != nil &&
+	return c != nil && c.Globals.BackgroundEffect != nil && !c.bgEffectRemoved.Load() &&
 		c.bgEffectCaps.Load()&uint32(backgroundeffect.ExtBackgroundEffectManagerV1CapabilityBlur) != 0
+}
+
+func (c *Client) setBackgroundEffectCaps(flags uint32) {
+	if c.bgEffectRemoved.Load() {
+		return
+	}
+	const blurBit = uint32(backgroundeffect.ExtBackgroundEffectManagerV1CapabilityBlur)
+	prev := c.bgEffectCaps.Swap(flags)
+	if (prev & blurBit) != (flags & blurBit) {
+		c.bgEffectGen.Add(1)
+	}
+}
+
+func (c *Client) clearBackgroundEffectCaps() {
+	c.bgEffectRemoved.Store(true)
+	const blurBit = uint32(backgroundeffect.ExtBackgroundEffectManagerV1CapabilityBlur)
+	prev := c.bgEffectCaps.Swap(0)
+	if prev&blurBit != 0 {
+		c.bgEffectGen.Add(1)
+	}
 }
 
 // Connect opens the Wayland socket, binds the required globals and performs

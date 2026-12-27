@@ -141,7 +141,7 @@ func (c *Client) bindRegistry() error {
 	})
 	reg.SetGlobalRemoveHandler(func(e client.RegistryGlobalRemoveEvent) {
 		if c.bgEffectName != 0 && e.Name == c.bgEffectName {
-			c.bgEffectCaps.Store(0)
+			c.clearBackgroundEffectCaps()
 			return
 		}
 		c.WlLock()
@@ -195,6 +195,9 @@ func (c *Client) resolveGlobals() error {
 			c.Globals.LayerShell = p
 			c.Globals.LayerShellVersion = version
 		case "ext_background_effect_manager_v1":
+			if c.Globals.BackgroundEffect != nil {
+				continue
+			}
 			p := backgroundeffect.NewExtBackgroundEffectManagerV1(c.ctx)
 			if err := bind(c.ctx, c.registry, g.name, g.iface, min(g.version, 1), p); err != nil {
 				// The protocol is an enhancement, not a requirement: keep the
@@ -203,7 +206,7 @@ func (c *Client) resolveGlobals() error {
 				continue
 			}
 			p.SetCapabilitiesHandler(func(e backgroundeffect.ExtBackgroundEffectManagerV1CapabilitiesEvent) {
-				c.bgEffectCaps.Store(e.Flags)
+				c.setBackgroundEffectCaps(e.Flags)
 			})
 			c.Globals.BackgroundEffect = p
 			c.bgEffectName = g.name

@@ -105,6 +105,7 @@ type LayerSurface struct {
 	// so ordinary repaints with unchanged geometry skip creating and destroying
 	// a wl_region on every frame.
 	lastBlurRects []InputRect
+	lastBlurGen   uint64
 	blurApplied   bool
 	blurEffect    *backgroundeffect.ExtBackgroundEffectSurfaceV1
 
@@ -547,9 +548,10 @@ func (b *LayerSurface) applyBlurLocked(width, height int32) bool {
 		b.lastBlurRects = b.lastBlurRects[:0]
 		return false
 	}
+	gen := b.client.bgEffectGen.Load()
 	manager := b.client.Globals.BackgroundEffect
 	rects := logicalBlurRects(b.BlurRegion(width, height, b.Scale), width, height, b.Scale)
-	if b.blurEffect != nil && b.blurApplied && slices.Equal(rects, b.lastBlurRects) {
+	if b.blurEffect != nil && b.blurApplied && b.lastBlurGen == gen && slices.Equal(rects, b.lastBlurRects) {
 		return true
 	}
 	if b.blurEffect == nil {
@@ -578,6 +580,7 @@ func (b *LayerSurface) applyBlurLocked(width, height int32) bool {
 		return false
 	}
 	b.lastBlurRects = append(b.lastBlurRects[:0], rects...)
+	b.lastBlurGen = gen
 	b.blurApplied = true
 	return true
 }
