@@ -4346,7 +4346,12 @@ func (m *Menu) cardFace(face *render.Face) *render.FaceSet {
 	return &render.FaceSet{Primary: face, Fallback: m.faces.Fallback}
 }
 
-// drawTrack paints the media header: a 96 px cover top-aligned on the left and
+const (
+	mediaProgressCaptionTop int32 = 6
+	mediaTransportTopOffset int32 = 6
+)
+
+// drawTrack paints the media header: a 64 px cover top-aligned on the left and
 // a title / artist / optional album column centred beside it. Missing art is a
 // neutral block with a centred music glyph, so the text column never shifts.
 func (m *Menu) drawTrack(canvas *render.Canvas, item Item, card rect, top, rowHeight, contentX, scale int32, ascent, descent int, withContent func(color.RGBA) color.RGBA) {
@@ -4391,7 +4396,7 @@ func (m *Menu) drawTrack(canvas *render.Canvas, item Item, card rect, top, rowHe
 	smallFace := m.cardFace(m.faces.Small)
 	titleAscent, titleDescent, _ := titleFace.Metrics()
 	smallAscent, smallDescent, _ := smallFace.Metrics()
-	lineGap := 4 * scale
+	lineGap := 3 * scale
 	titleHeight := int32(titleAscent + titleDescent)
 	smallHeight := int32(smallAscent + smallDescent)
 
@@ -4448,7 +4453,7 @@ func cornerButton(cardWidth int32) (left, size int32) {
 }
 
 // drawProgress paints the seek row: 10 px elapsed and total times at the edges
-// and a 6 px rounded track. A drag preview replaces the item's level, and a row
+// and a 5 px rounded track. A drag preview replaces the item's level, and a row
 // without a length draws only the elapsed time and takes no clicks.
 func (m *Menu) drawProgress(canvas *render.Canvas, item Item, card rect, top, contentX, contentW, rightEdge, scale int32, withContent func(color.RGBA) color.RGBA) {
 	level := item.Level
@@ -4464,7 +4469,7 @@ func (m *Menu) drawProgress(canvas *render.Canvas, item Item, card rect, top, co
 
 	timeFace := m.cardFace(m.faces.Tiny)
 	timeAscent, timeDescent, _ := timeFace.Metrics()
-	captionTop := top + 12*scale
+	captionTop := top + mediaProgressCaptionTop*scale
 	baseline := captionTop + int32(timeAscent)
 	if item.Trailing != "" {
 		canvas.DrawString(timeFace, contentX, baseline, item.Trailing,
@@ -4939,7 +4944,7 @@ func (m *Menu) footerActionBox() (left, size int32) {
 	return m.cardWidth - m.textIndentValue() - size, size
 }
 
-// drawTransport paints the centred cluster: three 32 px boxes, previous and
+// drawTransport paints the centred cluster: three 28 px boxes, previous and
 // next in the secondary colour and play/pause in the primary one. Hover
 // brightens the glyph only and press dims it; no box ever fills.
 func (m *Menu) drawTransport(canvas *render.Canvas, item Item, card rect, top, scale int32, withContent func(color.RGBA) color.RGBA) {
@@ -4951,7 +4956,7 @@ func (m *Menu) drawTransport(canvas *render.Canvas, item Item, card rect, top, s
 	glyphs := []rune{item.PreviousIcon, item.PlayPauseIcon, item.NextIcon}
 	left, box, gap := transportCluster(m.cardWidth)
 	boxSize := box * scale
-	boxTop := top + 12*scale
+	boxTop := top + mediaTransportTopOffset*scale
 	face := m.faces
 	if m.faces.Large != nil {
 		face = m.cardFace(m.faces.Large)
@@ -4981,7 +4986,7 @@ func (m *Menu) drawTransport(canvas *render.Canvas, item Item, card rect, top, s
 	}
 }
 
-// transportCluster is the centred three-box cluster: 32 px boxes with 22 px
+// transportCluster is the centred three-box cluster: 28 px boxes with 18 px
 // gaps, never wider than the card.
 func transportCluster(cardWidth int32) (left, box, gap int32) {
 	box, gap = theme.MediaTransportBox, theme.MediaTransportGap
@@ -5569,7 +5574,7 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 		return Item{}, false
 	}
 	if item.Transport {
-		boxTop := top + 12
+		boxTop := top + mediaTransportTopOffset
 		if y < boxTop || y >= boxTop+theme.MediaTransportBox {
 			return Item{}, false
 		}

@@ -163,7 +163,7 @@ func (c mediaCard) build(position mediaPosition, _ theme.BarPosition, art *image
 		title = artists
 		artists = ""
 	}
-	// The media card keeps its own 15 px top padding and 10 px bottom gap in
+	// The media card keeps its own 12 px top padding and 8 px bottom gap in
 	// both placements, so a top bar does not mirror it: the cover and controls
 	// stay at the top and the gap after the transport row stays at the bottom.
 	items := []menu.Item{

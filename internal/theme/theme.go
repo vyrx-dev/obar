@@ -52,6 +52,9 @@ const (
 
 	// Right margin 2 px + right padding 6 px around the clock module.
 	ClockRightInset int32 = 8
+	// ModuleEdgeInset is the shared outer edge inset for non-workspace edge
+	// modules on both ends of the bar.
+	ModuleEdgeInset int32 = ClockRightInset
 	// Text-to-text gap between adjacent right-side modules is 6 + 2 + 6 px.
 	ModuleTextGap int32 = 14
 
@@ -102,7 +105,7 @@ const (
 	// BorderRadiusMax clamps settings.borderRadius so a menu can never round
 	// past a soft 16 px pill.
 	BorderRadiusMax int32 = 16
-	// Every 6 px track (volume, media seek, AI meter) uses a full-pill end.
+	// Every pill track (volume, media seek, AI meter) uses a full-pill end.
 	MenuTrackRadius int32 = 3
 	// The header and title-row switch: a 36x20 capsule with a 14 px knob inset
 	// 3 px from the end.
@@ -282,21 +285,21 @@ const (
 	MenuSplitLabelHeight int32 = 18
 	MenuSplitNameHeight  int32 = 28
 	MenuSplitLevelHeight int32 = 26
-	// The media card is 460x200: one border, 15 px top padding, the track,
-	// progress and transport rows, and a 10 px bottom gap after transport.
-	MediaMenuWidth           int32 = 460
-	MediaMenuTopPadding      int32 = 15
-	MediaMenuBottomPadding   int32 = 10
-	MediaTrackRow            int32 = 96
-	MediaArtSize             int32 = 96
-	MediaArtGap              int32 = 16
-	MediaPickerBox           int32 = 28
-	MediaMenuProgressRow     int32 = 34
-	MediaMenuTransportRow    int32 = 44
-	MediaProgressTrackHeight int32 = 6
-	MediaTransportBox        int32 = 32
-	MediaTransportGap        int32 = 22
-	MediaTransportClusterCap int32 = 240
+	// The media card is 360x149: one border, 12 px top padding, the track,
+	// progress and transport rows, and an 8 px bottom gap after transport.
+	MediaMenuWidth           int32 = 360
+	MediaMenuTopPadding      int32 = 12
+	MediaMenuBottomPadding   int32 = 8
+	MediaTrackRow            int32 = 64
+	MediaArtSize             int32 = 64
+	MediaArtGap              int32 = 12
+	MediaPickerBox           int32 = 24
+	MediaMenuProgressRow     int32 = 28
+	MediaMenuTransportRow    int32 = 36
+	MediaProgressTrackHeight int32 = 5
+	MediaTransportBox        int32 = 28
+	MediaTransportGap        int32 = 18
+	MediaTransportClusterCap int32 = 200
 	// The clock calendar is a fixed month page: seven 44 px cells plus the
 	// shared 16 px text inset on both sides, a 40 px title row, a 20 px
 	// weekday header and six 32 px day rows so the card never changes height.

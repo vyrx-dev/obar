@@ -848,16 +848,16 @@ func TestTrayDrawerLayoutMatchesWidthInEverySection(t *testing.T) {
 		}
 		switch name {
 		case "left":
-			if left != 0 {
-				t.Fatalf("left tray group starts at %d, want 0", left)
+			if want := theme.ModuleEdgeInset - theme.TrayPadding; left != want {
+				t.Fatalf("left tray group starts at %d, want %d", left, want)
 			}
 		case "center":
 			if want := (int32(1920) - full) / 2; left != want {
 				t.Fatalf("center tray group starts at %d, want %d", left, want)
 			}
 		case "right":
-			if right != int32(1920)-(theme.ModuleTextGap-theme.TrayPadding) {
-				t.Fatalf("right tray group ends at %d, want %d", right, 1920-(theme.ModuleTextGap-theme.TrayPadding))
+			if want := int32(1920) - (theme.ModuleEdgeInset - theme.TrayPadding); right != want {
+				t.Fatalf("right tray group ends at %d, want %d", right, want)
 			}
 		}
 	}
