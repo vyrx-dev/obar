@@ -979,10 +979,10 @@ def validate_obar_toml(name: str, line: int, data: dict) -> None:
                     "workspace_style": {"numbers", "pills"},
                     "tray_mode": {"normal", "drawer"},
                 }[key]
-                if value not in allowed_values:
+                if not isinstance(value, str) or value not in allowed_values:
                     fail(f"{where} has unsupported value {value!r}")
             elif kind == "overlay":
-                if value not in {"auto", "top", "bottom"}:
+                if not isinstance(value, str) or value not in {"auto", "top", "bottom"}:
                     fail(f"{where} has unsupported value {value!r}")
             elif kind == "modules":
                 if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
@@ -1000,6 +1000,8 @@ def validate_obar_toml(name: str, line: int, data: dict) -> None:
                 for module_id in value:
                     if module_id not in TEXT_MODULE_IDS:
                         fail(f"{where} contains unsupported text module {module_id!r}")
+                if len(value) != len(set(value)):
+                    fail(f"{where} contains duplicate module IDs")
             elif kind == "label_modules":
                 if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
                     fail(f"{where} must be an array of module IDs")
@@ -1007,6 +1009,8 @@ def validate_obar_toml(name: str, line: int, data: dict) -> None:
                 for module_id in value:
                     if module_id not in LABEL_MODULE_IDS:
                         fail(f"{where} contains unsupported label module {module_id!r}")
+                if len(value) != len(set(value)):
+                    fail(f"{where} contains duplicate module IDs")
             elif kind == "hidden_modules":
                 if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
                     fail(f"{where} must be an array of section:id strings")
@@ -1020,6 +1024,16 @@ def validate_obar_toml(name: str, line: int, data: dict) -> None:
                     fail(f"{where} must be an array of paths")
                 elif len(value) > 6:
                     fail(f"{where} supports at most 6 paths")
+        if table_name == "modules":
+            seen_layout: set[str] = set()
+            for col in ("left", "center", "right"):
+                col_val = table.get(col)
+                if not isinstance(col_val, list) or not all(isinstance(v, str) for v in col_val):
+                    continue
+                for module_id in col_val:
+                    if module_id in seen_layout:
+                        fail(f"{name}:{line}: modules.{col} duplicates {module_id!r} from another column")
+                    seen_layout.add(module_id)
 
 
 def png_size(path: Path) -> tuple[int, int] | None:
@@ -1059,6 +1073,11 @@ def check_manifest(pages: dict[str, Page]) -> None:
     revision = manifest.get("source_revision", "")
     if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
         fail("manifest.json: source_revision must be a 40-character git SHA")
+    composite = REPO_ROOT / "internal" / "websitecapture" / "composite.go"
+    if composite.exists():
+        match = re.search(r'SourceRevision\s*=\s*"([0-9a-f]{40})"', composite.read_text(encoding="utf-8"))
+        if match and revision != match.group(1):
+            fail(f"manifest.json: source_revision {revision} does not match composite.go {match.group(1)}")
     images = manifest.get("images")
     if not isinstance(images, list):
         fail("manifest.json: images must be an array")
@@ -1803,8 +1822,13 @@ def check_pages_em_dash() -> None:
         ]
     )
     for path in paths:
-        if path.exists() and "\u2014" in path.read_text(encoding="utf-8"):
+        if not path.exists():
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "\u2014" in text:
             fail(f"{path.relative_to(ROOT)}: em-dash found")
+        if path.suffix in {".md", ".html"} and "opill" in text.lower():
+            fail(f"{path.relative_to(ROOT)}: retired opill reference found")
 
 
 def main() -> int:

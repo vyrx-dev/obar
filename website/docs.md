@@ -44,7 +44,7 @@ Build `obar` from a checkout with Go or Nix, start it with your compositor, and 
 
 Use a Linux Wayland compositor with `zwlr_layer_shell_v1`. obar needs Inter (regular 400 and semibold 600) and CaskaydiaCove Nerd Font. The website itself uses your installed system sans and mono fonts. Building from source needs Go 1.27+ with cgo enabled, a C compiler, `pkg-config`, and development headers for FreeType, fontconfig and libxkbcommon.
 
-Workspaces auto-detect Niri through `$NIRI_SOCKET`, Sway through `$SWAYSOCK`, and any compositor advertising Wayland's `ext_workspace_manager_v1` protocol (such as Sway 1.12+, COSMIC, Labwc, MangoWC or River). On compositors without a workspace backend, the workspace row stays hidden and the rest of the bar runs unchanged.
+Workspaces auto-detect Niri through `$NIRI_SOCKET`, Sway through `$SWAYSOCK`, and any compositor whose version advertises Wayland's `ext_workspace_manager_v1` protocol (for example Sway 1.12+, COSMIC, Labwc, MangoWC and protocol-capable River, Wayfire or Hyprland builds). On compositors without a workspace backend, the workspace row stays hidden and the rest of the bar runs unchanged.
 
 ## Build with Go
 
@@ -145,7 +145,7 @@ Edit `${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml` and save to apply chan
 
 ## A working configuration
 
-TOML tables group settings by surface. Save the file and obar applies the valid configuration immediately; remove a key to restore its default. A small working example:
+TOML tables group settings by surface. Save the file and obar applies the valid configuration immediately; remove a non-layout key to restore its default (to restore the default module layout, remove `modules.left`, `modules.center`, `modules.right` and `modules.hidden` together). A small working example:
 
 ```toml
 [bar]
@@ -172,7 +172,7 @@ Right-click empty bar space or run `obar --menu layout`. Drag a module within a 
 
 - **Left:** Start of the bar. Workspaces sits here by default.
 - **Center:** Centered group. Media sits here by default.
-- **Right:** Right chain. Check or uncheck rows to show or hide modules without losing their place.
+- **Right:** Right chain. Uncheck a row to hide it without losing its place.
 
 Native layout editor at 1:1 scale, border_radius = 14, with dim surfaces.
 
@@ -205,7 +205,7 @@ Use the IDs from the [module index](https://vyrx-dev.github.io/obar/modules.html
 | Middle-click media | Toggle between the headphones and title label and the headphones alone. |
 | Middle-click tray | Toggle between the hover drawer and the normal icon row. |
 | Middle-click workspaces | Switch between numbered and pill styles. |
-| Left-click an inactive workspace | Focus it. Scroll with a mouse wheel or two-finger touchpad gesture over the row to step through workspaces on that output. |
+| Left-click an inactive workspace | Switch to it when the backend supports activation (on `ext_workspace_manager_v1`, requires the workspace `Activate` capability). Scroll with a mouse wheel or two-finger touchpad gesture over the row to step through workspaces on that output. |
 | Left-click the clock | Open the month calendar. Click the month or year title to return to today. |
 | Middle-click the clock | Open the countdown timer card. |
 | Right-click the clock | Open the Notification Center; Do Not Disturb lives in its bell. |
@@ -278,11 +278,11 @@ The full explanation, blur-region rules and compositor snippets live in [Blur & 
 
 ## Reload, reset and migration
 
-obar creates `config.toml` on first launch. A directory watch applies valid external saves immediately, and interactive changes use a surgical TOML patch that keeps comments, blank lines, formatting and unknown keys. obar fills missing defaults on startup or the next save. Configuration reads and writes are capped at 1 MiB.
+obar creates `config.toml` on first launch and writes missing defaults back into the file on startup. A directory watch applies valid external saves immediately, and interactive changes use a surgical TOML patch that updates only the changed keys while keeping comments, blank lines, formatting and unknown keys. Configuration reads and writes are capped at 1 MiB.
 
 If `config.toml` is missing and a legacy `layout.json` exists in the same directory, obar imports the legacy values into a fresh `config.toml` and leaves `layout.json` intact. Once `config.toml` exists, it is the only settings file obar reads and writes.
 
-Invalid TOML, or an invalid known setting such as `border_radius = 20` outside `0..16`, stops the whole edit from loading and obar keeps the last working configuration. Check the log for `obar: settings reload:`, fix the value and save again. To reset without restarting, save an empty file or remove tables and keys; defaults apply on reload. Back up the file first. If a legacy `layout.json` is still present, deleting only `config.toml` re-imports it on the next start, so remove or update it too for factory defaults.
+Invalid TOML, or an invalid known setting such as `border_radius = 20` outside `0..16`, stops the whole edit from loading and obar keeps the last working configuration. Check the log for `obar: settings reload:`, fix the value and save again. To reset without restarting, save an empty file or remove the non-layout tables and keys you want defaulted; to restore the default module layout, remove all four of `modules.left`, `modules.center`, `modules.right` and `modules.hidden` together (removing only one column disables its modules instead of restoring defaults). Back up the file first. If a legacy `layout.json` is still present, deleting only `config.toml` re-imports it on the next start, so remove or update it too for factory defaults.
 
 There are no `transparent`, `opacity` or `blur` TOML keys, and no public `--reload` or `--quit` commands. Use `surface_opacity = "opaque" | "dim"` and save; valid edits to `obar` reload live.
 
@@ -348,7 +348,7 @@ obar ships fifteen bar modules and a built-in wallpaper picker. Each module appe
 
 ## Bar anatomy
 
-The bar is organised into three sections: left-aligned modules, an optional centered group and a right-aligned chain. Click a module to open its card, right-click supported icon modules to show a value or name beside the icon, middle-click supported modules to switch to text-only labels, and right-click empty space to open the [layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor).
+The bar is organised into three sections: left-aligned modules, an optional centered group and a right-aligned chain, with an 8 px outer edge inset (`theme.ModuleEdgeInset`; workspaces sit flush when first on the left) and a 14 px ink-to-ink gap between modules (`theme.ModuleTextGap`). Click a module to open its card, right-click supported icon modules to show a value or name beside the icon, middle-click supported modules to switch to text-only labels, and right-click empty space to open the [layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor).
 
 ![obar top bar with four workspaces on the left, the playing track Night Drive in the center, and Bluetooth, Wi-Fi, volume, battery and clock on the right, over a blurred alpine wallpaper.](assets/screenshots/bar.png)
 
@@ -396,13 +396,13 @@ Native bar at 1:1 scale, border_radius = 14, with dim surfaces. Workspaces auto-
 
 ### `workspaces` left by default
 
-Workspaces auto-detect the active compositor backend in order: Niri via `$NIRI_SOCKET`, Sway via `$SWAYSOCK`, and then generic Wayland `ext_workspace_manager_v1` (supported by River, Labwc, Wayfire and newer Hyprland releases). Left-click an inactive workspace to focus it, or scroll with a mouse wheel or two-finger touchpad gesture over the row to step through workspaces on that output. In pill style a bright capsule marks the focused workspace, a quieter capsule marks the active workspace on another monitor, and a red dot signals urgency. Middle-click the row to switch between numbered and pill styles; the choice persists as `bar.workspace_style` in `config.toml`. When no workspace backend is available the row is absent and the rest of the bar is unchanged.
+Workspaces auto-detect the active compositor backend in order: Niri via `$NIRI_SOCKET`, Sway via `$SWAYSOCK`, and then generic Wayland `ext_workspace_manager_v1` on compositors whose version advertises the protocol (for example Sway 1.12+, COSMIC, Labwc, MangoWC and protocol-capable River, Wayfire or Hyprland builds). Left-click an inactive workspace or scroll with a mouse wheel or two-finger touchpad gesture over the row to step through workspaces on that output when the backend supports activation; on `ext_workspace_manager_v1`, switching requires the compositor to advertise the workspace `Activate` capability. On Niri and Sway, pill style uses a bright capsule for the focused workspace and a quieter capsule for the active workspace on another monitor, with a red dot for urgency. Because `ext_workspace_manager_v1` does not expose a distinct focused-workspace flag, the generic backend draws active workspaces in the active state without the bright focused capsule and reports a focused output only on single-output setups. Middle-click the row to switch between numbered and pill styles; the choice persists as `bar.workspace_style` in `config.toml`. When no workspace backend is available the row is absent and the rest of the bar is unchanged.
 
 ### `media` center by default
 
 Media reads MPRIS over the session bus and shows the headphones glyph plus the track title, capped at 32 runes. Left-click opens the compact 360×149 card with 64 px cover art, a seekable progress bar, transport controls and a player picker; right-click the bar label toggles play or pause, and middle-click hides the title while keeping the headphones icon, persisted as `media.compact`. A check marks the saved player selection; choosing Automatic clears the pin, and a disconnected pin falls back to the active player until it returns.
 
-Cover art accepts local `file://` and `data:` URLs, public HTTPS images including WebP and legacy `open.spotify.com/image/...` URLs rewritten to Spotify's public CDN, capped at 2 MB. Local/data images are capped at 16 megapixels, while remote HTTPS images are capped at 4 megapixels and 4096 px per side; HTTPS only, with private/loopback/link-local destinations blocked at dial time. Remote failures cool down without retry timers, and unavailable art falls back to a neutral placeholder. A player must publish artist or title to appear. The label hides when no eligible player is present, and the card says `no media`.
+Cover art accepts local `file://` and `data:` URLs, public HTTPS images including WebP and legacy `open.spotify.com/image/...` URLs rewritten to Spotify's public CDN, capped at 2 MB. Local/data images are capped at 16 megapixels, while remote HTTPS images are capped at 4 megapixels and 4096 px per side; HTTPS only, with private/loopback/link-local destinations blocked at dial time. Remote failures cool down without retry timers, and unavailable art falls back to a neutral placeholder. A player must publish artist or title to appear. The label hides when no eligible player is present; opening the card with `obar --menu media` shows `no player`, and an already-open media card closes if playback disappears.
 
 ![Native media menu showing Night Drive by Violet Arc with 64 px cover art, progress bar and transport controls.](assets/screenshots/menu-media.png)
 
@@ -517,7 +517,7 @@ Middle-click the clock or run `obar --menu timer` to open the timer card. Type a
 
 ### `wallpaper` built-in picker, not a bar module
 
-Wallpaper is a built-in picker outside the fifteen-module count. Middle-click empty bar space or run `obar --wall` to open the 920×199 five-preview carousel: a 208×117 centered focal card flanked by 160×90 side previews over a borderless full-width search bar. Change wallpapers directly with `obar --wall open|next|prev|random|set <index>`. Put images in `~/Pictures/Wallpapers` or launch with `obar -wallpaper-dir /path/to/images`. Type to filter, scroll with a mouse wheel or a vertical or horizontal two-finger touchpad gesture, click a side preview to center it, then click the center image or press Enter to apply. You can browse without `swaybg`; install it on `PATH` to apply and restore wallpapers with `swaybg -o <connector> -i <path> -m fill`.
+Wallpaper is a built-in picker outside the fifteen-module count. Middle-click empty bar space or run `obar --wall` to open the 920×199 five-preview carousel: a borderless full-width search bar above a 208×117 centered focal card flanked by 160×90 side previews. Change wallpapers directly with `obar --wall open|next|prev|random|set <index>`. Put images in `~/Pictures/Wallpapers` or launch with `obar -wallpaper-dir /path/to/images`. Type to filter, scroll with a mouse wheel or a vertical or horizontal two-finger touchpad gesture, click a side preview to center it, then click the center image or press Enter to apply. You can browse without `swaybg`; install it on `PATH` to apply and restore wallpapers with `swaybg -o <connector> -i <path> -m fill`.
 
 Without ImageMagick the built-in decoder handles sources up to 8 megapixels, while larger sources are skipped. The scanner reads only direct regular files and skips symlinks, subdirectories and images over 24 megapixels.
 
@@ -563,7 +563,7 @@ Only `--osd brightness` exists; there is no `--osd volume` command.
 
 ### Open a bar menu
 
-Run `obar --menu` to list card names, or pass one name to open it on the focused output. Clicking a tray icon opens that item's own menu.
+Run `obar --menu` to list card names, or pass one name to open it on the focused output. Left-clicking a tray icon activates it (or opens its menu when the item sets `ItemIsMenu`); right-clicking opens its context menu.
 
 ```bash
 obar --menu
@@ -1103,7 +1103,7 @@ Both `fc-match` commands should name the requested family, not a generic fallbac
 
 ## Workspaces are missing
 
-The workspace module auto-detects the active backend in order: Niri via `$NIRI_SOCKET`, Sway via `$SWAYSOCK`, and then generic Wayland `ext_workspace_manager_v1` (supported by River, Labwc, Wayfire and newer Hyprland releases). If none of those is present, the row is simply absent and the rest of the bar is unchanged.
+The workspace module auto-detects the active backend in order: Niri via `$NIRI_SOCKET`, Sway via `$SWAYSOCK`, and then generic Wayland `ext_workspace_manager_v1` on compositors whose version advertises the protocol (for example Sway 1.12+, COSMIC, Labwc, MangoWC and protocol-capable River, Wayfire or Hyprland builds). If none of those is present, the row is simply absent and the rest of the bar is unchanged.
 
 ```bash
 echo "NIRI_SOCKET=$NIRI_SOCKET"
@@ -1112,7 +1112,7 @@ niri msg workspaces 2>/dev/null || swaymsg -t get_workspaces 2>/dev/null
 wayland-info 2>/dev/null | grep -F ext_workspace_manager_v1
 ```
 
-On Niri or Sway, if the socket variable is empty, obar probably started outside the compositor environment. Launch obar from your compositor startup config (`spawn-at-startup` in Niri, `exec obar` in Sway) or export the variable before launching. On other compositors, confirm that your compositor version advertises `ext_workspace_manager_v1` in its Wayland registry.
+On Niri or Sway, if the socket variable is empty, obar probably started outside the compositor environment. Launch obar from your compositor startup config (`spawn-at-startup` in Niri, `exec obar` in Sway) or export the variable before launching. On other compositors, confirm that your compositor version advertises `ext_workspace_manager_v1` in its Wayland registry. Note that `ext_workspace_manager_v1` only allows click or scroll switching when the compositor advertises the workspace `Activate` capability, renders active workspaces without a separate focused-workspace state, and reports a focused output only on single-output setups.
 
 ## Notifications do not appear
 
@@ -1195,7 +1195,7 @@ Passive tray items are hidden by default; restart obar with `-tray-show-passive`
 
 ## Multiple outputs
 
-`obar` draws one bar on every connected output, handles hot-plug and unplug automatically, and opens cards on the output you click. IPC commands such as `obar --menu`, `obar --notify history` and `obar --osd brightness` target the focused output reported by the active workspace backend, falling back to the last output the pointer entered and then the sole output when only one monitor is connected. On multi-monitor setups without a workspace backend, move the pointer over an obar bar once so obar knows which output is active. Wallpaper changes always apply across all outputs.
+`obar` draws one bar on every connected output, handles hot-plug and unplug automatically, and opens cards on the output you click. Menu and notification-history IPC commands (`obar --menu` and `obar --notify history`) target the focused output reported by the active workspace backend, falling back to the last output the pointer entered and then the first connected output alphabetically. `obar --osd brightness` checks workspace focus and pointer history in the same order, and falls back only when a single output is connected. On multi-monitor setups without workspace focus reporting, move the pointer over an obar bar once so obar knows which output is active. Wallpaper changes always apply across all outputs.
 
 ## Reset the configuration
 
@@ -1208,7 +1208,7 @@ pkill -x obar
 obar &
 ```
 
-If a legacy `$cfg/layout.json` is still present, removing only `config.toml` re-imports that legacy file into the new `config.toml` on the next start, while keeping the legacy file intact. For factory defaults remove or move both files. To reset without restarting, save an empty `config.toml` or remove specific tables and keys: external edits reload automatically and defaults apply to the live bar. The next save fills absent defaults back into the file, so back it up first to keep changes.
+If a legacy `$cfg/layout.json` is still present, removing only `config.toml` re-imports that legacy file into the new `config.toml` on the next start, while keeping the legacy file intact. For factory defaults remove or move both files. To reset without restarting, save an empty `config.toml` or remove specific non-layout tables and keys: external edits reload automatically and defaults apply to the live bar. To restore the default module layout, remove all four of `modules.left`, `modules.center`, `modules.right` and `modules.hidden` together (removing only one column disables its modules instead of restoring defaults). Missing defaults are written back into `config.toml` on startup; interactive saves patch only the keys you changed, so back up the file first if you want to keep edits.
 
 If an external edit does not apply, check the TOML and the log line starting `obar: settings reload:`. Malformed TOML or an invalid known setting such as `border_radius = 20` is rejected and the previous live state is kept until the file is corrected; there is no `--reload` or `--quit` command. A `-position` flag also keeps overriding `bar.position` on screen for that session.
 
@@ -1263,24 +1263,24 @@ Follow the shared right-aligned contract: accept the canvas, face set, output sc
 Use the helpers in `internal/modules/text.go`: `drawRightAlignedModule` for text, and `drawRightAlignedIconModule` or `drawRightAlignedIconModuleColours` for a 13 px glyph, 4 px gap and 12 px value. `hasModuleIcon` checks coverage, logs once per missing codepoint and falls back to text.
 
 ```go
-// DrawWeather draws a short weather label to the left of the last update module.
-// It returns the text's left and right edges in physical pixels.
+// DrawWeather draws a short weather readout in icon, icon+value or text-only mode.
+// It returns the drawn ink's left and right edges in physical pixels.
 func DrawWeather(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32,
     celsius int, ok bool, mode Mode) (int32, int32) {
-    label := "wx --"
+    value := "--"
     if ok {
-        label = fmt.Sprintf("wx %d°", celsius)
+        value = fmt.Sprintf("%d°", celsius)
     }
-    return drawRightAlignedModule(canvas, faces, scale, nextLeft, label,
-        theme.ModuleForeground)
+    return drawModule(canvas, faces, scale, nextLeft, mode,
+        '\uf2c9', value, "wx "+value, theme.ModuleForeground, theme.ModuleForeground)
 }
 ```
 
-Measure gaps from ink using `theme.ModuleTextGap` (14 px), never a fixed box. If the module supports icon+value labels or text-only mode, accept `modules.Mode` and honor `ModeIcon`, `ModeIconText` and `ModeText`. If it draws an icon, use the existing 13 px icon face so the optical size matches the rest of the chain. Never hardcode colours, radii, paddings or durations; tokens come from `internal/theme`.
+Measure gaps from ink using `theme.ModuleTextGap` (14 px), never a fixed box, and leave outer edge alignment to `theme.ModuleEdgeInset` (8 px; workspaces sit flush when first on the left). If the module supports icon+value labels or text-only mode, accept `modules.Mode` and route through `drawModule` (or honor `ModeIcon`, `ModeIconText` and `ModeText` directly). If it draws an icon, use the existing 13 px icon face so the optical size matches the rest of the chain. Never hardcode colours, radii, paddings or durations; tokens come from `internal/theme`.
 
 ## 2. Register the schema
 
-Add the lowercase ID in three places in `internal/settings/settings.go`: `ModuleIDs` in the order the default right chain draws, `DefaultModules()` for its default layout, and `defaultSection(id)` for a file that names no valid section. Add the ID to `TextModuleIDs` in canonical bar order when it supports text-only and icon+value display modes (`ValidLabelModule` automatically covers every `TextModuleIDs` entry except `volume`).
+Add the lowercase ID in three places in `internal/settings/settings.go`: `ModuleIDs` to establish canonical enum and catalogue order, `DefaultModules()` for its minimal default layout placement and enabled state, and `defaultSection(id)` for a file that names no valid section. Add the ID to `TextModuleIDs` in canonical bar order when it supports text-only and icon+value display modes (`ValidLabelModule` automatically covers every `TextModuleIDs` entry except `volume`).
 
 ```go
 var ModuleIDs = [...]string{
@@ -1449,7 +1449,7 @@ Backend demand comes from both visible layout modules and open cards. A closed m
 | `internal/bar/` | Per-output bar surface, three-section layout, atomic hit boxes, drag and double-click gestures. |
 | `internal/modules/` | One renderer file per bar module. |
 | `internal/menu/` | Popup surface, row-list cards, calendar, layout editor and wallpaper carousel. |
-| `internal/carousel/` | Shared wallpaper carousel state, filtering and scroll stepping. |
+| `internal/carousel/` | Shared wallpaper carousel motion, geometry and slot selection (filename filtering lives in `internal/menu/wallpaper.go`). |
 | `internal/timer/` | Suspend-aware countdown timer state and duration parser. |
 | `internal/osd/` | Lazy brightness and volume capsule, burst coalescing, auto-hide and blur regions. |
 | `internal/notify/` | `org.freedesktop.Notifications` daemon, bounded toast model and per-output strips. |
@@ -1487,7 +1487,7 @@ The compiled-in module walkthrough now lives on its own page: [Extending obar](h
 
 ### The theme is the only visual source
 
-Never hardcode colours, radii, paddings or durations in renderers, cards or modules. Tokens live in `internal/theme/theme.go`. The only runtime configuration override for chrome is `bar.border_radius` in `config.toml`. There is no theme file and no configuration DSL; adding one would be a design change, not a feature patch.
+Never hardcode colours, radii, paddings or durations in renderers, cards or modules. Tokens live in `internal/theme/theme.go`. The only runtime configuration overrides for chrome are `bar.border_radius` and `bar.surface_opacity` in `config.toml`. There is no theme file and no configuration DSL; adding one would be a design change, not a feature patch.
 
 ### Event-driven idle
 
@@ -1565,8 +1565,8 @@ These numbers come from separate measured runs on a quiet host with isolated XDG
 | --- | --- | --- | --- | --- |
 | `v0.1.0-rc` | `obar` warm idle 60 s (full bar on Niri) | 24.16 MiB | 0.38% | 23 ticks, 21 threads, 17.24 MB binary (12 MB stripped); earlier historical row |
 | `v0.1.0` final RC | `obar` warm idle 60 s, IPC and wallpaper restore (Niri) | 24.06 MiB | not recorded | 12 MB stripped |
-| Beta Phase B3 | `obar` headless Sway 1.12, native Sway IPC (minimal default layout) | 19.72 MiB | 0.00% after settle | isolated headless smoke with active workspace switching |
-| Beta Phase B3 | `obar` headless Sway 1.12, `ext_workspace_manager_v1` (minimal default layout) | 19.63 MiB | 0.00% after settle | isolated headless smoke with `SWAYSOCK` unset |
+| Beta Phase B3 | `obar` headless Sway 1.12, native Sway IPC (minimal default layout) | 19.72 MiB | not recorded | isolated headless smoke with active workspace switching |
+| Beta Phase B3 | `obar` headless Sway 1.12, `ext_workspace_manager_v1` (minimal default layout) | 19.63 MiB | not recorded | isolated headless smoke with `SWAYSOCK` unset |
 
 The target is under 25 MiB idle PSS for `obar`. Minimal default modules and demand-driven backend startup keep the headless beta runs under 20 MiB.
 

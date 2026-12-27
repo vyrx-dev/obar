@@ -182,7 +182,7 @@ git diff --check</code></pre>
           <tr><td><code>internal/bar/</code></td><td>Per-output bar surface, three-section layout, atomic hit boxes, drag and double-click gestures.</td></tr>
           <tr><td><code>internal/modules/</code></td><td>One renderer file per bar module.</td></tr>
           <tr><td><code>internal/menu/</code></td><td>Popup surface, row-list cards, calendar, layout editor and wallpaper carousel.</td></tr>
-          <tr><td><code>internal/carousel/</code></td><td>Shared wallpaper carousel state, filtering and scroll stepping.</td></tr>
+          <tr><td><code>internal/carousel/</code></td><td>Shared wallpaper carousel motion, geometry and slot selection (filename filtering lives in <code>internal/menu/wallpaper.go</code>).</td></tr>
           <tr><td><code>internal/timer/</code></td><td>Suspend-aware countdown timer state and duration parser.</td></tr>
           <tr><td><code>internal/osd/</code></td><td>Lazy brightness and volume capsule, burst coalescing, auto-hide and blur regions.</td></tr>
           <tr><td><code>internal/notify/</code></td><td><code>org.freedesktop.Notifications</code> daemon, bounded toast model and per-output strips.</td></tr>
@@ -215,7 +215,7 @@ git diff --check</code></pre>
 
     <h2 id="invariants">Engineering invariants</h2>
     <h3 id="theme-invariant">The theme is the only visual source</h3>
-    <p>Never hardcode colours, radii, paddings or durations in renderers, cards or modules. Tokens live in <code>internal/theme/theme.go</code>. The only runtime configuration override for chrome is <code>bar.border_radius</code> in <code>config.toml</code>. There is no theme file and no configuration DSL; adding one would be a design change, not a feature patch.</p>
+    <p>Never hardcode colours, radii, paddings or durations in renderers, cards or modules. Tokens live in <code>internal/theme/theme.go</code>. The only runtime configuration overrides for chrome are <code>bar.border_radius</code> and <code>bar.surface_opacity</code> in <code>config.toml</code>. There is no theme file and no configuration DSL; adding one would be a design change, not a feature patch.</p>
     <h3 id="event-invariant">Event-driven idle</h3>
     <p>Use D-Bus signals, inotify, <code>poll(2)</code> or compositor events. Never add a per-module polling loop or an idle timer. If periodic sampling is unavoidable, ride the shared two-second tick in <code>internal/system</code>. Closed cards, hidden OSDs and empty notification strips must hold zero timers and zero buffers. An unchanged snapshot must skip the Wayland commit entirely; hidden modules release optional backends unless another visible consumer or open card still needs them.</p>
     <h3 id="wayland-invariant">Wayland thread safety</h3>
@@ -285,8 +285,8 @@ XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
         <tbody>
           <tr><td><code>v0.1.0-rc</code></td><td><code>obar</code> warm idle 60 s (full bar on Niri)</td><td>24.16 MiB</td><td>0.38%</td><td>23 ticks, 21 threads, 17.24 MB binary (12 MB stripped); earlier historical row</td></tr>
           <tr><td><code>v0.1.0</code> final RC</td><td><code>obar</code> warm idle 60 s, IPC and wallpaper restore (Niri)</td><td>24.06 MiB</td><td>not recorded</td><td>12 MB stripped</td></tr>
-          <tr><td>Beta Phase B3</td><td><code>obar</code> headless Sway 1.12, native Sway IPC (minimal default layout)</td><td>19.72 MiB</td><td>0.00% after settle</td><td>isolated headless smoke with active workspace switching</td></tr>
-          <tr><td>Beta Phase B3</td><td><code>obar</code> headless Sway 1.12, <code>ext_workspace_manager_v1</code> (minimal default layout)</td><td>19.63 MiB</td><td>0.00% after settle</td><td>isolated headless smoke with <code>SWAYSOCK</code> unset</td></tr>
+          <tr><td>Beta Phase B3</td><td><code>obar</code> headless Sway 1.12, native Sway IPC (minimal default layout)</td><td>19.72 MiB</td><td>not recorded</td><td>isolated headless smoke with active workspace switching</td></tr>
+          <tr><td>Beta Phase B3</td><td><code>obar</code> headless Sway 1.12, <code>ext_workspace_manager_v1</code> (minimal default layout)</td><td>19.63 MiB</td><td>not recorded</td><td>isolated headless smoke with <code>SWAYSOCK</code> unset</td></tr>
         </tbody>
       </table>
     </div>

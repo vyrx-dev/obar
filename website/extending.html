@@ -104,22 +104,22 @@
     <p>Use the helpers in <code>internal/modules/text.go</code>: <code>drawRightAlignedModule</code> for text, and <code>drawRightAlignedIconModule</code> or <code>drawRightAlignedIconModuleColours</code> for a 13 px glyph, 4 px gap and 12 px value. <code>hasModuleIcon</code> checks coverage, logs once per missing codepoint and falls back to text.</p>
     <div class="code">
       <div class="code-head"><span>go · internal/modules/weather.go (hypothetical, illustrative only)</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-go">// DrawWeather draws a short weather label to the left of the last update module.
-// It returns the text's left and right edges in physical pixels.
+      <pre><code class="language-go">// DrawWeather draws a short weather readout in icon, icon+value or text-only mode.
+// It returns the drawn ink's left and right edges in physical pixels.
 func DrawWeather(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32,
     celsius int, ok bool, mode Mode) (int32, int32) {
-    label := "wx --"
+    value := "--"
     if ok {
-        label = fmt.Sprintf("wx %d°", celsius)
+        value = fmt.Sprintf("%d°", celsius)
     }
-    return drawRightAlignedModule(canvas, faces, scale, nextLeft, label,
-        theme.ModuleForeground)
+    return drawModule(canvas, faces, scale, nextLeft, mode,
+        '\uf2c9', value, "wx "+value, theme.ModuleForeground, theme.ModuleForeground)
 }</code></pre>
     </div>
-    <p>Measure gaps from ink using <code>theme.ModuleTextGap</code> (14 px), never a fixed box. If the module supports icon+value labels or text-only mode, accept <code>modules.Mode</code> and honor <code>ModeIcon</code>, <code>ModeIconText</code> and <code>ModeText</code>. If it draws an icon, use the existing 13 px icon face so the optical size matches the rest of the chain. Never hardcode colours, radii, paddings or durations; tokens come from <code>internal/theme</code>.</p>
+    <p>Measure gaps from ink using <code>theme.ModuleTextGap</code> (14 px), never a fixed box, and leave outer edge alignment to <code>theme.ModuleEdgeInset</code> (8 px; workspaces sit flush when first on the left). If the module supports icon+value labels or text-only mode, accept <code>modules.Mode</code> and route through <code>drawModule</code> (or honor <code>ModeIcon</code>, <code>ModeIconText</code> and <code>ModeText</code> directly). If it draws an icon, use the existing 13 px icon face so the optical size matches the rest of the chain. Never hardcode colours, radii, paddings or durations; tokens come from <code>internal/theme</code>.</p>
 
     <h2 id="schema">2. Register the schema</h2>
-    <p>Add the lowercase ID in three places in <code>internal/settings/settings.go</code>: <code>ModuleIDs</code> in the order the default right chain draws, <code>DefaultModules()</code> for its default layout, and <code>defaultSection(id)</code> for a file that names no valid section. Add the ID to <code>TextModuleIDs</code> in canonical bar order when it supports text-only and icon+value display modes (<code>ValidLabelModule</code> automatically covers every <code>TextModuleIDs</code> entry except <code>volume</code>).</p>
+    <p>Add the lowercase ID in three places in <code>internal/settings/settings.go</code>: <code>ModuleIDs</code> to establish canonical enum and catalogue order, <code>DefaultModules()</code> for its minimal default layout placement and enabled state, and <code>defaultSection(id)</code> for a file that names no valid section. Add the ID to <code>TextModuleIDs</code> in canonical bar order when it supports text-only and icon+value display modes (<code>ValidLabelModule</code> automatically covers every <code>TextModuleIDs</code> entry except <code>volume</code>).</p>
     <div class="code">
       <div class="code-head"><span>go · internal/settings/settings.go (hypothetical additions)</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-go">var ModuleIDs = [...]string{

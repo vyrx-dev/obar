@@ -80,7 +80,7 @@
 
     <h2 id="requirements">Requirements</h2>
     <p>Use a Linux Wayland compositor with <code>zwlr_layer_shell_v1</code>. obar needs Inter (regular 400 and semibold 600) and CaskaydiaCove Nerd Font. The website itself uses your installed system sans and mono fonts. Building from source needs Go 1.27+ with cgo enabled, a C compiler, <code>pkg-config</code>, and development headers for FreeType, fontconfig and libxkbcommon.</p>
-    <p>Workspaces auto-detect Niri through <code>$NIRI_SOCKET</code>, Sway through <code>$SWAYSOCK</code>, and any compositor advertising Wayland's <code>ext_workspace_manager_v1</code> protocol (such as Sway 1.12+, COSMIC, Labwc, MangoWC or River). On compositors without a workspace backend, the workspace row stays hidden and the rest of the bar runs unchanged.</p>
+    <p>Workspaces auto-detect Niri through <code>$NIRI_SOCKET</code>, Sway through <code>$SWAYSOCK</code>, and any compositor whose version advertises Wayland's <code>ext_workspace_manager_v1</code> protocol (for example Sway 1.12+, COSMIC, Labwc, MangoWC and protocol-capable River, Wayfire or Hyprland builds). On compositors without a workspace backend, the workspace row stays hidden and the rest of the bar runs unchanged.</p>
 
     <h2 id="go">Build with Go</h2>
     <p>From an available checkout, build the binary directly:</p>

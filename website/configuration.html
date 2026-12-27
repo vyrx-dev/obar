@@ -79,7 +79,7 @@
     </header>
 
     <h2 id="reference">A working configuration</h2>
-    <p id="view-settings">TOML tables group settings by surface. Save the file and obar applies the valid configuration immediately; remove a key to restore its default. A small working example:</p>
+    <p id="view-settings">TOML tables group settings by surface. Save the file and obar applies the valid configuration immediately; remove a non-layout key to restore its default (to restore the default module layout, remove <code>modules.left</code>, <code>modules.center</code>, <code>modules.right</code> and <code>modules.hidden</code> together). A small working example:</p>
     <div class="code">
       <div class="code-head"><span>toml · config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-toml">[bar]
@@ -109,7 +109,7 @@ osd_position = "top"</code></pre>
         <dl class="pond-columns">
           <div style="--x: 19.92%; --note-w: 140px; --note-shift: -50%"><dt>Left</dt><dd>Start of the bar. Workspaces sits here by default.</dd></div>
           <div style="--x: 50%; --note-w: 140px; --note-shift: -50%"><dt>Center</dt><dd>Centered group. Media sits here by default.</dd></div>
-          <div style="--x: 80.08%; --note-w: 140px; --note-shift: -50%"><dt>Right</dt><dd>Right chain. Check or uncheck rows to show or hide modules without losing their place.</dd></div>
+          <div style="--x: 80.08%; --note-w: 140px; --note-shift: -50%"><dt>Right</dt><dd>Right chain. Uncheck a row to hide it without losing its place.</dd></div>
         </dl>
       </div>
       <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
@@ -144,7 +144,7 @@ hidden = ["left:disk"]</code></pre>
           <tr><td>Middle-click media</td><td>Toggle between the headphones and title label and the headphones alone.</td></tr>
           <tr><td>Middle-click tray</td><td>Toggle between the hover drawer and the normal icon row.</td></tr>
           <tr><td>Middle-click workspaces</td><td>Switch between numbered and pill styles.</td></tr>
-          <tr><td>Left-click an inactive workspace</td><td>Focus it. Scroll with a mouse wheel or two-finger touchpad gesture over the row to step through workspaces on that output.</td></tr>
+          <tr><td>Left-click an inactive workspace</td><td>Switch to it when the backend supports activation (on <code>ext_workspace_manager_v1</code>, requires the workspace <code>Activate</code> capability). Scroll with a mouse wheel or two-finger touchpad gesture over the row to step through workspaces on that output.</td></tr>
           <tr><td>Left-click the clock</td><td>Open the month calendar. Click the month or year title to return to today.</td></tr>
           <tr><td>Middle-click the clock</td><td>Open the countdown timer card.</td></tr>
           <tr><td>Right-click the clock</td><td>Open the Notification Center; Do Not Disturb lives in its bell.</td></tr>
@@ -279,9 +279,9 @@ osd_position = "auto"</code></pre>
     </ul>
 
     <h2 id="live-reload">Reload, reset and migration</h2>
-    <p>obar creates <code>config.toml</code> on first launch. A directory watch applies valid external saves immediately, and interactive changes use a surgical TOML patch that keeps comments, blank lines, formatting and unknown keys. obar fills missing defaults on startup or the next save. Configuration reads and writes are capped at 1 MiB.</p>
+    <p>obar creates <code>config.toml</code> on first launch and writes missing defaults back into the file on startup. A directory watch applies valid external saves immediately, and interactive changes use a surgical TOML patch that updates only the changed keys while keeping comments, blank lines, formatting and unknown keys. Configuration reads and writes are capped at 1 MiB.</p>
     <p>If <code>config.toml</code> is missing and a legacy <code>layout.json</code> exists in the same directory, obar imports the legacy values into a fresh <code>config.toml</code> and leaves <code>layout.json</code> intact. Once <code>config.toml</code> exists, it is the only settings file obar reads and writes.</p>
-    <p>Invalid TOML, or an invalid known setting such as <code>border_radius = 20</code> outside <code>0..16</code>, stops the whole edit from loading and obar keeps the last working configuration. Check the log for <code>obar: settings reload:</code>, fix the value and save again. To reset without restarting, save an empty file or remove tables and keys; defaults apply on reload. Back up the file first. If a legacy <code>layout.json</code> is still present, deleting only <code>config.toml</code> re-imports it on the next start, so remove or update it too for factory defaults.</p>
+    <p>Invalid TOML, or an invalid known setting such as <code>border_radius = 20</code> outside <code>0..16</code>, stops the whole edit from loading and obar keeps the last working configuration. Check the log for <code>obar: settings reload:</code>, fix the value and save again. To reset without restarting, save an empty file or remove the non-layout tables and keys you want defaulted; to restore the default module layout, remove all four of <code>modules.left</code>, <code>modules.center</code>, <code>modules.right</code> and <code>modules.hidden</code> together (removing only one column disables its modules instead of restoring defaults). Back up the file first. If a legacy <code>layout.json</code> is still present, deleting only <code>config.toml</code> re-imports it on the next start, so remove or update it too for factory defaults.</p>
     <p>There are no <code>transparent</code>, <code>opacity</code> or <code>blur</code> TOML keys, and no public <code>--reload</code> or <code>--quit</code> commands. Use <code>surface_opacity = "opaque" | "dim"</code> and save; valid edits to <code>obar</code> reload live.</p>
 
     <h2 id="example">Complete default configuration</h2>
