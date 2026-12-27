@@ -9,20 +9,29 @@ import (
 )
 
 func barTestFaces(t *testing.T) *render.FaceSet {
+	return barTestFacesAtScale(t, 1)
+}
+
+func barTestFacesAtScale(t *testing.T, scale int32) *render.FaceSet {
 	t.Helper()
-	primary, err := render.LoadFace(theme.WorkspaceFontPattern, float64(theme.FontSize))
+	if scale < 1 {
+		scale = 1
+	}
+	fontSize := float64(theme.FontSize * scale)
+	iconSize := float64(theme.ModuleIconSize * scale)
+	primary, err := render.LoadFace(theme.WorkspaceFontPattern, fontSize)
 	if err != nil {
 		t.Skipf("font unavailable: %v", err)
 	}
-	bold, err := render.LoadFace(theme.ModuleFontPattern, float64(theme.FontSize))
+	bold, err := render.LoadFace(theme.ModuleFontPattern, fontSize)
 	if err != nil {
 		t.Skipf("font unavailable: %v", err)
 	}
-	fallback, err := render.LoadFace(theme.NerdFontPattern, float64(theme.FontSize))
+	fallback, err := render.LoadFace(theme.NerdFontPattern, fontSize)
 	if err != nil {
 		t.Skipf("icon font unavailable: %v", err)
 	}
-	icon, err := render.LoadFace(theme.NerdFontPattern, float64(theme.ModuleIconSize))
+	icon, err := render.LoadFace(theme.NerdFontPattern, iconSize)
 	if err != nil {
 		t.Skipf("icon font unavailable: %v", err)
 	}

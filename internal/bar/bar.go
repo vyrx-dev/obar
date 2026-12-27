@@ -213,9 +213,12 @@ type Bar struct {
 	// there too, but the main loop can repaint after an output change, so keep
 	// them race-free.
 	boxes [NumModules]atomic.Int64
-	// moduleBox spans the drawn right chain for the drag gate; it is zero when
-	// that section draws nothing. trayHits and trayGroupBox cover the tray.
+	// moduleBox, leftBox and centerBox span each drawn section for the drag
+	// gate so inter-module gaps and outer edge padding never start a drag;
+	// each is zero when its section draws nothing.
 	moduleBox    atomic.Int64
+	leftBox      atomic.Int64
+	centerBox    atomic.Int64
 	trayHits     atomic.Pointer[[]tray.Hit]
 	trayGroupBox atomic.Int64
 
@@ -474,7 +477,9 @@ func (b *Bar) Destroy() {
 // their section's boxes, so the 14 px gaps between them are part of the module
 // group, not empty background; a gap between sections still drags.
 func (b *Bar) DragAllowed(x, y int32) bool {
-	if containsBox(b.moduleBox.Load(), x, y, b.scale) {
+	if containsBox(b.moduleBox.Load(), x, y, b.scale) ||
+		containsBox(b.leftBox.Load(), x, y, b.scale) ||
+		containsBox(b.centerBox.Load(), x, y, b.scale) {
 		return false
 	}
 	for id := ModuleID(0); id < NumModules; id++ {
@@ -1406,10 +1411,11 @@ func (b *Bar) drawTrayAt(d *moduleDraw, nextLeft int32, leftAligned, rightmost b
 func (b *Bar) drawLeftSection(d *moduleDraw, section []ModuleID, rightBound int32) int32 {
 	gap := theme.ModuleTextGap * d.scale
 	cursor := int32(0)
+	rightmost := int32(0)
 	drawn := false
 
 	for _, id := range section {
-		var left, right int32
+		var left, right, boxRight int32
 		switch id {
 		case ModuleWorkspaces:
 			width := d.measure(ModuleWorkspaces)
@@ -1422,8 +1428,10 @@ func (b *Bar) drawLeftSection(d *moduleDraw, section []ModuleID, rightBound int3
 			b.storeWorkspaceRow(cursor, d.state.workspaces, d.scale)
 			if !drawn {
 				b.box(ModuleWorkspaces).Store(packBox(0, right))
+				boxRight = right
 			} else {
 				d.storeBox(id, left, right)
+				boxRight = right + 8*d.scale
 			}
 		case ModuleMedia:
 			start := cursor
@@ -1437,8 +1445,9 @@ func (b *Bar) drawLeftSection(d *moduleDraw, section []ModuleID, rightBound int3
 			left = start
 			right = start + width
 			modules.DrawMediaText(d.canvas, b.faces, d.scale, left, label, d.state.mediaPaused)
+			boxRight = right + 8*d.scale
 			if !drawn {
-				b.box(ModuleMedia).Store(packBox(0, right+8*d.scale))
+				b.box(ModuleMedia).Store(packBox(0, boxRight))
 			} else {
 				d.storeBox(ModuleMedia, left, right)
 			}
@@ -1457,6 +1466,7 @@ func (b *Bar) drawLeftSection(d *moduleDraw, section []ModuleID, rightBound int3
 			if right <= left {
 				continue
 			}
+			boxRight = right + padding
 		case ModuleClock:
 			start := cursor
 			if !drawn {
@@ -1468,8 +1478,9 @@ func (b *Bar) drawLeftSection(d *moduleDraw, section []ModuleID, rightBound int3
 			}
 			left, _ = d.drawClock(d.canvas, start+width+theme.ClockRightInset*d.scale)
 			right = left + width
+			boxRight = right + 8*d.scale
 			if !drawn {
-				b.box(ModuleClock).Store(packBox(0, right+8*d.scale))
+				b.box(ModuleClock).Store(packBox(0, boxRight))
 			} else {
 				d.storeBox(id, left, right)
 			}
@@ -1483,8 +1494,9 @@ func (b *Bar) drawLeftSection(d *moduleDraw, section []ModuleID, rightBound int3
 				continue
 			}
 			left, right = d.drawAtNextLeft(d.canvas, id, start+width+gap)
+			boxRight = right + 8*d.scale
 			if !drawn {
-				b.box(id).Store(packBox(0, right+8*d.scale))
+				b.box(id).Store(packBox(0, boxRight))
 			} else {
 				d.storeBox(id, left, right)
 			}
@@ -1492,12 +1504,16 @@ func (b *Bar) drawLeftSection(d *moduleDraw, section []ModuleID, rightBound int3
 		if right <= 0 {
 			continue
 		}
+		if boxRight > rightmost {
+			rightmost = boxRight
+		}
 		cursor = right + gap
 		drawn = true
 	}
 	if !drawn {
 		return 0
 	}
+	b.leftBox.Store(packBox(0, rightmost))
 	return cursor - gap
 }
 
@@ -1505,13 +1521,26 @@ func (b *Bar) drawLeftSection(d *moduleDraw, section []ModuleID, rightBound int3
 // sections. A lone media label keeps its exact previous width and position.
 func (b *Bar) drawCenterSection(d *moduleDraw, section []ModuleID, leftBound, rightBound int32) {
 	gap := theme.ModuleTextGap * d.scale
+	trayPadding := theme.TrayPadding * d.scale
 	// Reserve space for visible siblings before fitting the media title.
 	var widths [NumModules]int32
+	var trayFullWidth int32
 	var total, count int32
 	hasMedia := false
 	for _, id := range section {
 		if id == ModuleMedia {
 			hasMedia = true
+			continue
+		}
+		if id == ModuleTray {
+			full := d.measure(ModuleTray)
+			ink := full - 2*trayPadding
+			if ink > 0 {
+				trayFullWidth = full
+				widths[ModuleTray] = ink
+				total += ink
+				count++
+			}
 			continue
 		}
 		if width := d.measure(id); width > 0 {
@@ -1532,31 +1561,67 @@ func (b *Bar) drawCenterSection(d *moduleDraw, section []ModuleID, leftBound, ri
 		return
 	}
 	total += (count - 1) * gap
+	minLeft := int32(0)
+	if leftBound > 0 {
+		minLeft = leftBound + gap
+	}
+	maxRight := d.canvas.W
+	if rightBound < d.canvas.W {
+		maxRight = rightBound - gap
+	}
+	if minLeft+total > maxRight {
+		return
+	}
 	x := (d.canvas.W - total) / 2
+	if x < minLeft {
+		x = minLeft
+	}
+	if x+total > maxRight {
+		x = maxRight - total
+	}
+
+	firstLeft := int32(0)
+	lastRight := int32(0)
+	drawn := false
 	for _, id := range section {
 		width := widths[id]
 		if width <= 0 {
 			continue
 		}
+		var boxLeft, boxRight int32
 		switch id {
 		case ModuleWorkspaces:
 			right := modules.DrawWorkspacesStyledAt(d.canvas, b.faces, d.state.workspaces, d.scale, x,
 				d.workspaceStyle, d.workspaceCells)
 			b.storeWorkspaceRow(x, d.state.workspaces, d.scale)
 			d.storeBox(id, x, right)
+			boxLeft, boxRight = x-6*d.scale, right+8*d.scale
 		case ModuleMedia:
 			modules.DrawMediaText(d.canvas, b.faces, d.scale, x, label, d.state.mediaPaused)
-			b.box(ModuleMedia).Store(packBox(x-6*d.scale, x+width+8*d.scale))
+			boxLeft, boxRight = x-6*d.scale, x+width+8*d.scale
+			b.box(ModuleMedia).Store(packBox(boxLeft, boxRight))
 		case ModuleTray:
-			_, _ = b.drawTrayAt(d, x+width, true, false)
+			groupLeft := x - trayPadding
+			_, _ = b.drawTrayAt(d, groupLeft+trayFullWidth, true, false)
+			boxLeft, boxRight = groupLeft, groupLeft+trayFullWidth
 		case ModuleClock:
 			left, right := d.drawClock(d.canvas, x+width+theme.ClockRightInset*d.scale)
 			d.storeBox(id, left, right)
+			boxLeft, boxRight = left-6*d.scale, right+8*d.scale
 		default:
 			left, right := d.drawAtNextLeft(d.canvas, id, x+width+gap)
 			d.storeBox(id, left, right)
+			boxLeft, boxRight = left-6*d.scale, right+8*d.scale
 		}
+		if !drawn {
+			firstLeft = max(int32(0), boxLeft)
+			drawn = true
+		}
+		lastRight = min(d.canvas.W, boxRight)
 		x += width + gap
+	}
+	if drawn && lastRight > firstLeft {
+		b.centerBox.Store(packBox(firstLeft, lastRight))
 	}
 }
 
@@ -1569,6 +1634,8 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 		b.box(id).Store(0)
 	}
 	b.moduleBox.Store(0)
+	b.leftBox.Store(0)
+	b.centerBox.Store(0)
 	b.trayGroupBox.Store(0)
 	b.trayHits.Store(nil)
 	b.workspaceRow.Store(nil)

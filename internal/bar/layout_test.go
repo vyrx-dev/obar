@@ -419,7 +419,7 @@ var _ = tray.Entry{}
 
 func edgeInsetModuleDraw(t *testing.T, scale int32, state moduleSnapshot) (*Bar, *moduleDraw, int32) {
 	t.Helper()
-	b := &Bar{scale: scale, faces: barTestFaces(t)}
+	b := &Bar{scale: scale, faces: barTestFacesAtScale(t, scale)}
 	width := int32(1920) * scale
 	height := theme.BarHeight * scale
 	canvas := &render.Canvas{
@@ -446,6 +446,15 @@ func measuredModuleWidth(d *moduleDraw, id ModuleID, rightBound int32) int32 {
 	return d.measure(id)
 }
 
+func assertNoDragInLogicalRange(t *testing.T, b *Bar, startX, endX int32) {
+	t.Helper()
+	for x := startX; x < endX; x++ {
+		if b.DragAllowed(x, 10) {
+			t.Fatalf("DragAllowed(%d, 10) = true, want false across [%d, %d)", x, startX, endX)
+		}
+	}
+}
+
 func TestLeftSectionWorkspacesStayFlushBeforeModules(t *testing.T) {
 	workspaces := []niri.Workspace{
 		{ID: 1, Idx: 1, IsActive: true},
@@ -461,10 +470,14 @@ func TestLeftSectionWorkspacesStayFlushBeforeModules(t *testing.T) {
 	if want := modules.WorkspacesWidth(b.faces, workspaces, 1); wsRight != want {
 		t.Fatalf("left workspaces box right = %d, want the full row width %d", wsRight, want)
 	}
-	cpuLeft, _ := boxSpan(t, b, ModuleCPU)
+	cpuLeft, cpuRight := boxSpan(t, b, ModuleCPU)
 	if inkLeft := cpuLeft + 6*1; inkLeft != wsRight+theme.ModuleTextGap*1 {
 		t.Fatalf("cpu ink starts at %d, want %d px after workspaces right %d",
 			inkLeft, theme.ModuleTextGap, wsRight)
+	}
+	assertNoDragInLogicalRange(t, b, 0, cpuRight)
+	if !b.DragAllowed(cpuRight+10, 10) {
+		t.Fatalf("empty background after left section at %d is not draggable", cpuRight+10)
 	}
 }
 
@@ -534,10 +547,114 @@ func TestLeftSectionTrayKeepsInkGaps(t *testing.T) {
 	if gap := trayInkLeft - cpuInkRight; gap != theme.ModuleTextGap {
 		t.Fatalf("cpu ink to tray ink = %d, want %d", gap, theme.ModuleTextGap)
 	}
-	memoryLeft, _ := boxSpan(t, b, ModuleMemory)
+	memoryLeft, memoryRight := boxSpan(t, b, ModuleMemory)
 	memoryInkLeft := memoryLeft + 6*1
 	if gap := memoryInkLeft - trayInkRight; gap != theme.ModuleTextGap {
 		t.Fatalf("tray ink to memory ink = %d, want %d", gap, theme.ModuleTextGap)
+	}
+	assertNoDragInLogicalRange(t, b, 0, memoryRight)
+	if !b.DragAllowed(memoryRight+10, 10) {
+		t.Fatalf("empty background after left tray chain at %d is not draggable", memoryRight+10)
+	}
+}
+
+func TestLeftSectionFirstTrayEdgePaddingBlocksDrag(t *testing.T) {
+	for _, scale := range []int32{1, 2} {
+		for _, drawer := range []bool{false, true} {
+			state := moduleSnapshot{
+				trayPresent: true,
+				trayEntries: trayEntries(2),
+				trayDrawer:  drawer,
+			}
+			b, d, width := edgeInsetModuleDraw(t, scale, state)
+			if drawer {
+				d.state.trayWidth = modules.TrayWidth(b.faces, state.trayEntries, scale, true, false)
+			}
+			b.drawLeftSection(d, []ModuleID{ModuleTray}, width)
+			groupLeft, groupRight := unpackBox(b.trayGroupBox.Load())
+			if want := (theme.ModuleEdgeInset - theme.TrayPadding) * scale; groupLeft != want {
+				t.Fatalf("scale=%d drawer=%v tray groupLeft = %d, want %d", scale, drawer, groupLeft, want)
+			}
+			logicalRight := groupRight / scale
+			assertNoDragInLogicalRange(t, b, 0, logicalRight)
+			if !b.DragAllowed(logicalRight+10, 10) {
+				t.Fatalf("scale=%d drawer=%v background after tray at %d is not draggable", scale, drawer, logicalRight+10)
+			}
+		}
+	}
+}
+
+func TestCenterSectionTrayInkGapsAndDragGate(t *testing.T) {
+	b, d, width := edgeInsetModuleDraw(t, 1, moduleSnapshot{
+		trayPresent: true,
+		trayEntries: trayEntries(2),
+	})
+	b.drawCenterSection(d, []ModuleID{ModuleCPU, ModuleTray, ModuleMemory}, 0, width)
+
+	cpuLeft, cpuRight := boxSpan(t, b, ModuleCPU)
+	cpuInkRight := cpuRight - 8
+	groupLeft, groupRight := unpackBox(b.trayGroupBox.Load())
+	if groupRight <= groupLeft {
+		t.Fatal("center tray drew no group box")
+	}
+	trayInkLeft := groupLeft + theme.TrayPadding
+	trayInkRight := groupRight - theme.TrayPadding
+	if gap := trayInkLeft - cpuInkRight; gap != theme.ModuleTextGap {
+		t.Fatalf("center cpu ink to tray ink = %d, want %d", gap, theme.ModuleTextGap)
+	}
+	memoryLeft, memoryRight := boxSpan(t, b, ModuleMemory)
+	memoryInkLeft := memoryLeft + 6
+	if gap := memoryInkLeft - trayInkRight; gap != theme.ModuleTextGap {
+		t.Fatalf("center tray ink to memory ink = %d, want %d", gap, theme.ModuleTextGap)
+	}
+	assertNoDragInLogicalRange(t, b, cpuLeft, memoryRight)
+	if !b.DragAllowed(cpuLeft-10, 10) || !b.DragAllowed(memoryRight+10, 10) {
+		t.Fatal("empty bar space around center section is not draggable")
+	}
+}
+
+func TestCenterSectionClampsAndSkipsToAvoidOverlap(t *testing.T) {
+	workspaces := make([]niri.Workspace, 6)
+	for i := range workspaces {
+		workspaces[i] = niri.Workspace{ID: uint64(i + 1), Idx: i + 1, IsActive: i == 0}
+	}
+	state := moduleSnapshot{
+		workspaces:  workspaces,
+		trayPresent: true,
+		trayEntries: trayEntries(8),
+	}
+
+	// On a 356 px bar, eight left tray icons reach close to center; six centered
+	// workspaces must clamp right instead of overlapping the left tray.
+	b := &Bar{scale: 1, faces: barTestFaces(t)}
+	narrowW := int32(356)
+	canvas := &render.Canvas{Pix: make([]byte, narrowW*theme.BarHeight*4), W: narrowW, H: theme.BarHeight, Stride: narrowW * 4}
+	d := &moduleDraw{bar: b, canvas: canvas, scale: 1, state: state, measureCanvas: render.Canvas{H: theme.BarHeight}}
+	leftBound := b.drawLeftSection(d, []ModuleID{ModuleTray}, narrowW)
+	b.drawCenterSection(d, []ModuleID{ModuleWorkspaces}, leftBound, narrowW)
+	wsLeft, wsRight := boxSpan(t, b, ModuleWorkspaces)
+	wsInkLeft := wsLeft + 6
+	if wsInkLeft < leftBound+theme.ModuleTextGap {
+		t.Fatalf("center workspaces ink left %d overlaps left tray bound %d (need >= %d)",
+			wsInkLeft, leftBound, leftBound+theme.ModuleTextGap)
+	}
+	if wsRight-8 > narrowW {
+		t.Fatalf("center workspaces ink right %d exceeds bar width %d", wsRight-8, narrowW)
+	}
+
+	// When neither centering nor clamping can fit between left and right, skip
+	// drawing the center group instead of overlapping.
+	b2 := &Bar{scale: 1, faces: barTestFaces(t)}
+	tinyW := int32(240)
+	canvas2 := &render.Canvas{Pix: make([]byte, tinyW*theme.BarHeight*4), W: tinyW, H: theme.BarHeight, Stride: tinyW * 4}
+	d2 := &moduleDraw{bar: b2, canvas: canvas2, scale: 1, state: state, measureCanvas: render.Canvas{H: theme.BarHeight}}
+	leftBound2 := b2.drawLeftSection(d2, []ModuleID{ModuleTray}, tinyW)
+	b2.drawCenterSection(d2, []ModuleID{ModuleWorkspaces}, leftBound2, tinyW)
+	if left, right := unpackBox(b2.box(ModuleWorkspaces).Load()); right > left {
+		t.Fatalf("squeezed-out center workspaces still drew %d..%d", left, right)
+	}
+	if b2.workspaceRow.Load() != nil {
+		t.Fatal("squeezed-out center workspaces still stored workspaceRow")
 	}
 }
 
@@ -571,13 +688,11 @@ func TestModuleEdgeInsetScalesWithOutput(t *testing.T) {
 	if want := theme.ModuleEdgeInset * scale; inkLeft != want {
 		t.Fatalf("scaled first ink starts at %d, want %d", inkLeft, want)
 	}
-	nextLeft, _ := boxSpan(t, b, ModuleMemory)
+	nextLeft, nextRight := boxSpan(t, b, ModuleMemory)
 	if right != nextLeft {
 		t.Fatalf("scaled boxes do not touch: %d and %d", right, nextLeft)
 	}
-	if b.DragAllowed(0, 10) {
-		t.Fatal("scaled first module box did not cover x=0")
-	}
+	assertNoDragInLogicalRange(t, b, 0, nextRight/scale)
 
 	rightBar, rightDraw, rightWidth := edgeInsetModuleDraw(t, scale, moduleSnapshot{})
 	rightBar.drawRightSection(rightDraw, []ModuleID{ModuleBattery})

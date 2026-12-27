@@ -3,6 +3,7 @@ package menu
 import (
 	"testing"
 
+	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
@@ -257,5 +258,121 @@ func TestTransportFiresOnlyWhenReleasedInTheSameBox(t *testing.T) {
 	m.handleLevelRelease(playX, boxY, wl.BtnLeft, 2)
 	if len(chosen) != 1 || chosen[0] != "media:playpause" {
 		t.Fatalf("release inside the box fired %v", chosen)
+	}
+}
+
+func mediaTestFacesAtScale(t *testing.T, scale int32) *render.FaceSet {
+	t.Helper()
+	s := float64(scale)
+	load := func(pattern string, size float64) *render.Face {
+		face, err := render.LoadFace(pattern, size)
+		if err != nil {
+			t.Skipf("font %q unavailable: %v", pattern, err)
+		}
+		return face
+	}
+	return &render.FaceSet{
+		Primary:  load(theme.WorkspaceFontPattern, float64(theme.FontSize)*s),
+		Bold:     load(theme.ModuleFontPattern, float64(theme.FontSize)*s),
+		Fallback: load(theme.NerdFontPattern, float64(theme.FontSize)*s),
+		Title:    load(theme.ModuleFontPattern, 13*s),
+		Small:    load(theme.WorkspaceFontPattern, 11*s),
+		Tiny:     load(theme.WorkspaceFontPattern, 10*s),
+		Large:    load(theme.NerdFontPattern, 18*s),
+	}
+}
+
+func TestMediaCardHiDPIDrawAndHitTest(t *testing.T) {
+	const scale int32 = 2
+	faces := mediaTestFacesAtScale(t, scale)
+	items := []Item{
+		{ID: "media:gap:top", Spacer: true, Height: theme.MediaMenuTopPadding},
+		{
+			ID:         "media:title",
+			Track:      true,
+			Label:      "in the pool",
+			Detail:     "kensuke ushio",
+			Album:      "the pool",
+			ArtSize:    theme.MediaArtSize,
+			CornerID:   "media:players",
+			CornerIcon: '\U000F02CB',
+			Height:     theme.MediaTrackRow,
+			Static:     true,
+		},
+		mediaProgressItem(),
+		{
+			ID:            mediaTransportIDTest,
+			Transport:     true,
+			PreviousIcon:  '\U000F04AE',
+			PlayPauseIcon: '\U000F040A',
+			NextIcon:      '\U000F04AD',
+			PreviousID:    "media:previous",
+			PlayPauseID:   "media:playpause",
+			NextID:        "media:next",
+			Height:        theme.MediaMenuTransportRow,
+		},
+		{ID: "media:gap:bottom", Spacer: true, Height: theme.MediaMenuBottomPadding},
+	}
+
+	m := &Menu{
+		cardWidth:  theme.MediaMenuWidth,
+		iconColumn: theme.MenuIconColumn,
+		maxHeight:  theme.MenuMaxCardHeight,
+		scale:      scale,
+		faces:      faces,
+		background: theme.MenuBackground,
+		placement:  theme.BarPlacement{Position: theme.BarTop, Height: theme.BarHeight},
+		items:      items,
+		open:       true,
+	}
+	m.height = m.clampedCardHeightLocked(Header{}, items)
+	if m.height != 149 {
+		t.Fatalf("2x logical media card height = %d, want 149", m.height)
+	}
+	m.progress.Store(1000)
+	m.content.Store(1000)
+	m.publishDrawStateLocked()
+
+	w := theme.MediaMenuWidth * scale
+	h := m.height * scale
+	pix := make([]byte, w*h*4)
+	m.draw(pix, w, h, w*4, scale)
+
+	// Verify ink rendered inside track, progress, and transport bands at 2x scale.
+	hasInk := func(y0, y1 int32) bool {
+		bg := theme.WithSurfaceOpacity(theme.MenuBackground)
+		for y := y0 * scale; y < y1*scale; y++ {
+			for x := int32(theme.MenuTextIndent) * scale; x < (theme.MediaMenuWidth-theme.MenuTextIndent)*scale; x++ {
+				off := (y*w + x) * 4
+				if pix[off] != bg.B || pix[off+1] != bg.G || pix[off+2] != bg.R {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	trackTop := theme.MenuBorderWidth + theme.MediaMenuTopPadding
+	progressTop := trackTop + theme.MediaTrackRow
+	transportTop := progressTop + theme.MediaMenuProgressRow
+	if !hasInk(trackTop, trackTop+theme.MediaTrackRow) {
+		t.Fatal("2x media track row drew no ink")
+	}
+	if !hasInk(progressTop, progressTop+theme.MediaMenuProgressRow) {
+		t.Fatal("2x media progress row drew no ink")
+	}
+	if !hasInk(transportTop, transportTop+theme.MediaMenuTransportRow) {
+		t.Fatal("2x media transport row drew no ink")
+	}
+
+	// Verify logical hit targets align at 2x scale.
+	cornerX, cornerSize := cornerButton(theme.MediaMenuWidth)
+	if got, ok := m.itemAtLocked(cornerX+cornerSize/2, trackTop+cornerSize/2); !ok || got.ID != "media:players" {
+		t.Fatalf("2x corner hit = %+v (ok=%v), want media:players", got, ok)
+	}
+	tLeft, tBox, tGap := transportCluster(theme.MediaMenuWidth)
+	playX := tLeft + tBox + tGap + tBox/2
+	playY := transportTop + mediaTransportTopOffset + tBox/2
+	if got, ok := m.itemAtLocked(playX, playY); !ok || got.ID != "media:playpause" {
+		t.Fatalf("2x transport hit = %+v (ok=%v), want media:playpause", got, ok)
 	}
 }
