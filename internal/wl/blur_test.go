@@ -1,6 +1,14 @@
 package wl
 
-import "testing"
+import (
+	"encoding/binary"
+	"testing"
+	"time"
+
+	"github.com/rajveermalviya/go-wayland/wayland/client"
+
+	"github.com/vyrx-dev/obar/internal/wl/proto/backgroundeffect"
+)
 
 // TestLogicalBlurRectsClipsToTheSurface: a rect that runs past the surface is
 // trimmed, and the physical coordinates become logical ones at the surface
@@ -51,6 +59,195 @@ func TestApplyBlurWithoutTheProtocolIsANoOp(t *testing.T) {
 	}
 	if called {
 		t.Fatal("applyBlurLocked evaluated the region without the protocol")
+	}
+}
+
+func TestSupportsBlurCapabilityGate(t *testing.T) {
+	var nilClient *Client
+	if nilClient.SupportsBlur() {
+		t.Fatal("nil client reported blur support")
+	}
+	c := &Client{}
+	if c.SupportsBlur() {
+		t.Fatal("client without manager reported blur support")
+	}
+	c.bgEffectCaps.Store(uint32(backgroundeffect.ExtBackgroundEffectManagerV1CapabilityBlur))
+	if c.SupportsBlur() {
+		t.Fatal("client with blur bit but nil manager reported blur support")
+	}
+	c.Globals.BackgroundEffect = &backgroundeffect.ExtBackgroundEffectManagerV1{}
+	c.bgEffectCaps.Store(0)
+	if c.SupportsBlur() {
+		t.Fatal("client with zero capability flags reported blur support")
+	}
+	c.bgEffectCaps.Store(2)
+	if c.SupportsBlur() {
+		t.Fatal("client with non-blur capability flags reported blur support")
+	}
+	c.bgEffectCaps.Store(uint32(backgroundeffect.ExtBackgroundEffectManagerV1CapabilityBlur))
+	if !c.SupportsBlur() {
+		t.Fatal("client with blur capability bit did not report blur support")
+	}
+	c.bgEffectCaps.Store(uint32(backgroundeffect.ExtBackgroundEffectManagerV1CapabilityBlur) | 2)
+	if !c.SupportsBlur() {
+		t.Fatal("client with blur bit plus extra bits did not report blur support")
+	}
+}
+
+func drainSocket(t *testing.T, sock *testWaylandSocket) []byte {
+	t.Helper()
+	var out []byte
+	buf := make([]byte, 4096)
+	for {
+		_ = sock.server.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
+		n, err := sock.server.Read(buf)
+		if n > 0 {
+			out = append(out, buf[:n]...)
+		}
+		if err != nil {
+			break
+		}
+	}
+	_ = sock.server.SetReadDeadline(time.Time{})
+	return out
+}
+
+func TestApplyBlurRequiresBlurCapability(t *testing.T) {
+	sock := newTestWaylandSocket(t)
+	manager := backgroundeffect.NewExtBackgroundEffectManagerV1(sock.ctx)
+	c := &Client{
+		ctx: sock.ctx,
+		Globals: Globals{
+			Compositor:       client.NewCompositor(sock.ctx),
+			BackgroundEffect: manager,
+		},
+	}
+	manager.SetCapabilitiesHandler(func(e backgroundeffect.ExtBackgroundEffectManagerV1CapabilitiesEvent) {
+		c.bgEffectCaps.Store(e.Flags)
+	})
+	calls := 0
+	surface := &LayerSurface{
+		client:    c,
+		wlSurface: client.NewSurface(sock.ctx),
+		Scale:     1,
+		BlurRegion: func(width, height, scale int32) []InputRect {
+			calls++
+			return []InputRect{{X: 0, Y: 0, Width: width, Height: height}}
+		},
+	}
+
+	// Manager bound, but compositor has not advertised the blur capability bit.
+	if surface.applyBlurLocked(100, 28) {
+		t.Fatal("applyBlurLocked succeeded without blur capability")
+	}
+	if calls != 0 || surface.blurEffect != nil || surface.blurApplied {
+		t.Fatalf("unexpected blur state without capability: calls=%d effect=%v applied=%v", calls, surface.blurEffect != nil, surface.blurApplied)
+	}
+	if wire := drainSocket(t, sock); len(wire) != 0 {
+		t.Fatalf("expected no Wayland requests without blur capability, got %d bytes", len(wire))
+	}
+
+	// Compositor advertises blur capability (bit 1).
+	var flagsBuf [4]byte
+	binary.LittleEndian.PutUint32(flagsBuf[:], uint32(backgroundeffect.ExtBackgroundEffectManagerV1CapabilityBlur))
+	manager.Dispatch(0, -1, flagsBuf[:])
+	if !c.SupportsBlur() {
+		t.Fatal("SupportsBlur() = false after blur capability event")
+	}
+	if !surface.applyBlurLocked(100, 28) {
+		t.Fatal("applyBlurLocked failed with blur capability enabled")
+	}
+	if calls != 1 || surface.blurEffect == nil || !surface.blurApplied {
+		t.Fatalf("blur state after enable: calls=%d effect=%v applied=%v", calls, surface.blurEffect != nil, surface.blurApplied)
+	}
+	firstEffect := surface.blurEffect
+	if wire := drainSocket(t, sock); len(wire) == 0 {
+		t.Fatal("expected get_background_effect and set_blur_region requests when blur capability enabled")
+	}
+
+	// Compositor revokes blur capability (flags = 0).
+	binary.LittleEndian.PutUint32(flagsBuf[:], 0)
+	manager.Dispatch(0, -1, flagsBuf[:])
+	if c.SupportsBlur() {
+		t.Fatal("SupportsBlur() = true after blur capability revoked")
+	}
+	if surface.applyBlurLocked(100, 28) {
+		t.Fatal("applyBlurLocked returned true after blur capability revoked")
+	}
+	if surface.blurApplied || len(surface.lastBlurRects) != 0 {
+		t.Fatalf("cached blur state not reset on capability loss: applied=%v rects=%v", surface.blurApplied, surface.lastBlurRects)
+	}
+	if surface.blurEffect != firstEffect {
+		t.Fatal("existing blurEffect should stay attached to avoid duplicate get_background_effect")
+	}
+	surface.clearBlurLocked()
+	if wire := drainSocket(t, sock); len(wire) != 0 {
+		t.Fatalf("expected no Wayland requests while blur capability revoked, got %d bytes", len(wire))
+	}
+
+	// Compositor re-enables blur capability: existing blurEffect is reused and region re-applied.
+	binary.LittleEndian.PutUint32(flagsBuf[:], uint32(backgroundeffect.ExtBackgroundEffectManagerV1CapabilityBlur))
+	manager.Dispatch(0, -1, flagsBuf[:])
+	if !surface.applyBlurLocked(100, 28) {
+		t.Fatal("applyBlurLocked failed after blur capability restored")
+	}
+	if surface.blurEffect != firstEffect {
+		t.Fatal("blurEffect recreated instead of reusing existing surface effect")
+	}
+	if !surface.blurApplied || calls != 2 {
+		t.Fatalf("blur state after restore: applied=%v calls=%d", surface.blurApplied, calls)
+	}
+	if wire := drainSocket(t, sock); len(wire) == 0 {
+		t.Fatal("expected set_blur_region request when blur capability restored")
+	}
+}
+
+func TestResolveGlobalsWiresBackgroundEffectCapabilitiesAndRemoval(t *testing.T) {
+	sock := newTestWaylandSocket(t)
+	display := client.NewDisplay(sock.ctx)
+	c := &Client{
+		display:      display,
+		ctx:          sock.ctx,
+		outputEvents: make(chan OutputEvent, 4),
+	}
+	if err := c.bindRegistry(); err != nil {
+		t.Fatalf("bindRegistry: %v", err)
+	}
+	c.pending = []global{
+		{name: 1, iface: "wl_compositor", version: 4},
+		{name: 2, iface: "wl_shm", version: 1},
+		{name: 3, iface: "zwlr_layer_shell_v1", version: 4},
+		{name: 42, iface: "ext_background_effect_manager_v1", version: 1},
+	}
+	if err := c.resolveGlobals(); err != nil {
+		t.Fatalf("resolveGlobals: %v", err)
+	}
+	if c.Globals.BackgroundEffect == nil {
+		t.Fatal("BackgroundEffect not bound by resolveGlobals")
+	}
+	if c.SupportsBlur() {
+		t.Fatal("SupportsBlur() = true before capabilities event")
+	}
+
+	var buf [4]byte
+	binary.LittleEndian.PutUint32(buf[:], uint32(backgroundeffect.ExtBackgroundEffectManagerV1CapabilityBlur))
+	c.Globals.BackgroundEffect.Dispatch(0, -1, buf[:])
+	if !c.SupportsBlur() {
+		t.Fatal("SupportsBlur() = false after resolveGlobals capabilities handler fired")
+	}
+
+	// Removing an unrelated global keeps blur enabled.
+	binary.LittleEndian.PutUint32(buf[:], 99)
+	c.registry.Dispatch(1, -1, buf[:])
+	if !c.SupportsBlur() {
+		t.Fatal("unrelated global_remove cleared blur capability")
+	}
+
+	// Removing the bound background effect manager disables blur cleanly.
+	binary.LittleEndian.PutUint32(buf[:], 42)
+	c.registry.Dispatch(1, -1, buf[:])
+	if c.SupportsBlur() {
+		t.Fatal("global_remove of ext_background_effect_manager_v1 did not clear blur capability")
 	}
 }
 

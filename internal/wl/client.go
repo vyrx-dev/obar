@@ -12,6 +12,8 @@ import (
 	"syscall"
 
 	"github.com/rajveermalviya/go-wayland/wayland/client"
+
+	"github.com/vyrx-dev/obar/internal/wl/proto/backgroundeffect"
 )
 
 // Client is the Wayland connection plus the globals the bar needs.
@@ -28,9 +30,11 @@ type Client struct {
 
 	wlMu sync.Mutex
 
-	pending  []global
-	Globals  Globals
-	seatCaps atomic.Uint32
+	pending      []global
+	Globals      Globals
+	seatCaps     atomic.Uint32
+	bgEffectCaps atomic.Uint32
+	bgEffectName uint32
 
 	outputsMu    sync.Mutex
 	outputEvents chan OutputEvent
@@ -47,6 +51,13 @@ func (c *Client) SeatHasPointer() bool {
 
 func (c *Client) SeatHasKeyboard() bool {
 	return c.seatCaps.Load()&uint32(client.SeatCapabilityKeyboard) != 0
+}
+
+// SupportsBlur reports whether the compositor advertises both
+// ext_background_effect_manager_v1 and its blur capability bit.
+func (c *Client) SupportsBlur() bool {
+	return c != nil && c.Globals.BackgroundEffect != nil &&
+		c.bgEffectCaps.Load()&uint32(backgroundeffect.ExtBackgroundEffectManagerV1CapabilityBlur) != 0
 }
 
 // Connect opens the Wayland socket, binds the required globals and performs

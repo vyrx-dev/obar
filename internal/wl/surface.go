@@ -539,13 +539,15 @@ func (b *LayerSurface) SetInputRects(rects []InputRect) {
 // applyBlurLocked sends the blur region that belongs to the commit being
 // prepared and reports whether a blur object exists to carry it. It runs under
 // the Wayland lock, after Draw, so an animated surface can derive its region
-// from the same frame it just painted. With no manager (an older compositor)
+// from the same frame it just painted. With no manager, no blur capability bit
 // or no region callback, it does nothing.
 func (b *LayerSurface) applyBlurLocked(width, height int32) bool {
-	manager := b.client.Globals.BackgroundEffect
-	if manager == nil || b.wlSurface == nil || b.BlurRegion == nil {
+	if !b.client.SupportsBlur() || b.wlSurface == nil || b.BlurRegion == nil {
+		b.blurApplied = false
+		b.lastBlurRects = b.lastBlurRects[:0]
 		return false
 	}
+	manager := b.client.Globals.BackgroundEffect
 	rects := logicalBlurRects(b.BlurRegion(width, height, b.Scale), width, height, b.Scale)
 	if b.blurEffect != nil && b.blurApplied && slices.Equal(rects, b.lastBlurRects) {
 		return true
@@ -586,7 +588,7 @@ func (b *LayerSurface) applyBlurLocked(width, height int32) bool {
 func (b *LayerSurface) clearBlurLocked() {
 	b.blurApplied = false
 	b.lastBlurRects = b.lastBlurRects[:0]
-	if b.blurEffect == nil {
+	if b.blurEffect == nil || !b.client.SupportsBlur() {
 		return
 	}
 	region, err := b.client.Globals.Compositor.CreateRegion()

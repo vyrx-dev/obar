@@ -32,8 +32,8 @@ type Globals struct {
 	// set_layer only exists from version 2.
 	LayerShellVersion uint32
 	// BackgroundEffect is optional: a compositor without
-	// ext_background_effect_v1 leaves it nil and a surface's blur region
-	// becomes a no-op, so the layer-rule blur remains the only effect.
+	// ext_background_effect_v1 or without its blur capability bit leaves
+	// SupportsBlur false so a surface's blur region becomes a no-op.
 	BackgroundEffect *backgroundeffect.ExtBackgroundEffectManagerV1
 	Outputs          []*Output
 }
@@ -140,6 +140,10 @@ func (c *Client) bindRegistry() error {
 		}
 	})
 	reg.SetGlobalRemoveHandler(func(e client.RegistryGlobalRemoveEvent) {
+		if c.bgEffectName != 0 && e.Name == c.bgEffectName {
+			c.bgEffectCaps.Store(0)
+			return
+		}
 		c.WlLock()
 		out := c.findOutputByName(e.Name)
 		if out != nil {
@@ -198,7 +202,11 @@ func (c *Client) resolveGlobals() error {
 				fmt.Fprintf(os.Stderr, "obar: bind ext_background_effect_manager_v1: %v\n", err)
 				continue
 			}
+			p.SetCapabilitiesHandler(func(e backgroundeffect.ExtBackgroundEffectManagerV1CapabilitiesEvent) {
+				c.bgEffectCaps.Store(e.Flags)
+			})
 			c.Globals.BackgroundEffect = p
+			c.bgEffectName = g.name
 		}
 	}
 	c.pending = nil
