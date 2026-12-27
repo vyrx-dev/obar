@@ -51,10 +51,27 @@ func mediaProgressItem() Item {
 
 const mediaTransportIDTest = "media:transport"
 
+func TestMediaCardFiveRowHeightAndWidth(t *testing.T) {
+	items := []Item{
+		{ID: "media:gap:top", Spacer: true, Height: theme.MediaMenuTopPadding},
+		{ID: "media:title", Track: true, Height: theme.MediaTrackRow},
+		{ID: "media:progress", Progress: true, Height: theme.MediaMenuProgressRow},
+		{ID: "media:transport", Transport: true, Height: theme.MediaMenuTransportRow},
+		{ID: "media:gap:bottom", Spacer: true, Height: theme.MediaMenuBottomPadding},
+	}
+	m := mediaTestMenu(items)
+	if m.height != 149 {
+		t.Fatalf("media card height = %d, want 149 (1 + 12 + 64 + 28 + 36 + 8)", m.height)
+	}
+	if m.cardWidth != 360 {
+		t.Fatalf("media card width = %d, want 360", m.cardWidth)
+	}
+}
+
 func TestTransportClusterBoxesAreTheOnlyHits(t *testing.T) {
 	m := mediaTestMenu([]Item{mediaTransportItem()})
 	left, box, gap := transportCluster(theme.MediaMenuWidth)
-	boxTop := int32(1 + 12)
+	boxTop := int32(1 + mediaTransportTopOffset)
 
 	tests := []struct {
 		name string
@@ -80,7 +97,7 @@ func TestTransportClusterBoxesAreTheOnlyHits(t *testing.T) {
 		}
 	}
 	if _, ok := m.itemAtLocked(left+6, 1); ok {
-		t.Fatal("the 12 px space above the cluster accepted a click")
+		t.Fatal("the space above the transport cluster accepted a click")
 	}
 }
 
@@ -107,7 +124,7 @@ func TestProgressRowSeeksOnReleaseOnly(t *testing.T) {
 	})
 
 	left, width := progressTrack(theme.MediaMenuWidth)
-	trackY := int32(1 + 12 + 13 + 3 + 2)
+	trackY := int32(1 + mediaProgressCaptionTop + 13 + 3 + 2)
 	m.handleClick(left+width/5, trackY, wl.BtnLeft, 1)
 	if !m.seekDrag || len(seeks) != 0 {
 		t.Fatalf("press: drag=%v seeks=%v, want a drag and no call", m.seekDrag, seeks)
@@ -205,15 +222,15 @@ func TestTrackCornerButtonIsTheOnlyExtraHit(t *testing.T) {
 }
 
 func TestCenteredLeftSettlesInTheMiddle(t *testing.T) {
-	if got := centeredLeft(1920, theme.MediaMenuWidth); got != 730 {
-		t.Fatalf("centeredLeft(1920, 460) = %d, want 730", got)
+	if got := centeredLeft(1920, theme.MediaMenuWidth); got != 780 {
+		t.Fatalf("centeredLeft(1920, %d) = %d, want 780", theme.MediaMenuWidth, got)
 	}
-	if got := centeredLeft(400, theme.MediaMenuWidth); got != 0 {
+	if got := centeredLeft(300, theme.MediaMenuWidth); got != 0 {
 		t.Fatalf("narrow output = %d, want a 0 clamp", got)
 	}
 	m := &Menu{cardWidth: theme.MediaMenuWidth, anchor: AnchorCenter}
-	if got := m.settledLeft(1920); got != 730 {
-		t.Fatalf("settledLeft() = %d, want the centred 730", got)
+	if got := m.settledLeft(1920); got != 780 {
+		t.Fatalf("settledLeft() = %d, want the centred 780", got)
 	}
 }
 
@@ -223,7 +240,7 @@ func TestTransportFiresOnlyWhenReleasedInTheSameBox(t *testing.T) {
 	m.onSelect = func(item Item) { chosen = append(chosen, item.ID) }
 
 	left, box, gap := transportCluster(theme.MediaMenuWidth)
-	boxY := int32(1 + 12 + 6)
+	boxY := int32(1 + mediaTransportTopOffset + 6)
 	playX := left + box + gap + box/2
 
 	m.handleClick(playX, boxY, wl.BtnLeft, 1)
