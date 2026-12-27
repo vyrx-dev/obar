@@ -689,10 +689,10 @@ func writeWebsiteOG(path string, hero2x *image.NRGBA) error {
 	if err != nil {
 		return err
 	}
-	canvas.DrawStringBold(&render.FaceSet{Primary: brandFace, Bold: brandFace}, 64, 82, "Obar", secondary)
-	canvas.DrawStringBold(&render.FaceSet{Primary: titleFace, Bold: titleFace}, 64, 160, "A quieter Wayland bar.", ink)
+	canvas.DrawStringBold(&render.FaceSet{Primary: brandFace, Bold: brandFace}, 64, 82, "obar", secondary)
+	canvas.DrawStringBold(&render.FaceSet{Primary: titleFace, Bold: titleFace}, 64, 160, "A Wayland bar for minimalists.", ink)
 	canvas.DrawString(&render.FaceSet{Primary: subFace}, 64, 208,
-		"Switch workspaces, control your music and adjust your desktop without leaving the bar.", secondary)
+		"A native Wayland status bar written in Go, drawn directly with FreeType.", secondary)
 
 	img := image.NewNRGBA(image.Rect(0, 0, width, height))
 	for i := 0; i+3 < len(surface.Pix); i += 4 {

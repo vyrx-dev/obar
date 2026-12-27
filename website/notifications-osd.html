@@ -80,7 +80,7 @@
 
     <h2 id="daemon">The notification daemon</h2>
     <p>obar implements the freedesktop notification server in-process as <code>org.freedesktop.Notifications</code>. There is no separate daemon to install and no <code>notify-send</code> dependency. Browsers, scripts and command line clients talk to the same session bus name.</p>
-    <p>Only one process can own <code>org.freedesktop.Notifications</code> at a time. If another notification server already owns the name, obar waits without queueing notifications rather than taking the name by force. Stop the other daemon to hand ownership to obar. The companion pill does not own the name; run <code>obar</code> or a standalone notification daemon if you need notifications alongside <code>opill</code>.</p>
+    <p>Only one process can own <code>org.freedesktop.Notifications</code> at a time. If another notification server already owns the name, obar waits without queueing notifications rather than taking the name by force. Stop the other daemon to hand ownership to obar.</p>
 
     <h3 id="toast-behavior">Toast behavior</h3>
     <p>Toasts appear in a lazy strip on the opposite edge by default. The model allows at most four visible toasts, twenty active entries and thirty retained history entries, and only the visible strip is buffered.</p>
@@ -131,7 +131,7 @@
     <p>Output and input toasts replace independently. A later matching device switch, profile switch or wallpaper change replaces the active toast while it is still visible instead of stacking another card. These toasts still follow the DND and placement rules and appear in the Notification Center like any other notification.</p>
 
     <h2 id="osd">Brightness and volume OSD</h2>
-    <p>On <code>obar</code>, the on-screen display shows the brightness or volume on the focused output; on <code>opill</code> it shows on the pill's selected startup output. It then hides automatically. It is one 240 by 54 logical pixel capsule with a source icon, a 130 by 6 track starting at 44 px, and a percentage readout. Volume can reach 200%. Only one OSD appears at a time.</p>
+    <p>The on-screen display shows brightness or volume on the focused output, then hides automatically. It is one 240 by 54 logical pixel capsule with a source icon, a 130 by 6 track starting at 44 px, and a percentage readout. Volume can reach 200%. Only one OSD appears at a time.</p>
 
     <figure class="pond" id="osd-figure" data-width="288">
       <div class="pond-stage">

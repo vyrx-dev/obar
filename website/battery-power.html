@@ -80,7 +80,7 @@
 
     <h2 id="monitoring">Event-driven monitoring</h2>
     <p>obar subscribes to UPower <code>PropertiesChanged</code> on the battery device and re-reads only the values it displays: <code>Percentage</code>, <code>State</code>, <code>NativePath</code> and the charge-threshold properties. There is no polling loop and no timer. A desktop with no battery simply has no reading; nothing wakes up to discover that.</p>
-    <p>The glyph uses a ten-step array from 0 to 90% plus a dedicated full glyph and a charging array. Only UPower's <code>Charging</code> state selects the charging array and sage green; pending charge stays on the normal glyph and foreground. Discharging uses the normal foreground matching the charge step. At or below 10% the danger red wins even while plugged in. Text mode shows <code>bat 76%</code>. The bar module and card are described in <a href="modules.html#module-battery">Modules: battery</a>.</p>
+    <p>The glyph uses a ten-step array from 0 to 90% plus a dedicated full glyph and a charging array. Only UPower's <code>Charging</code> state selects the charging array and sage green; pending charge stays on the normal glyph and foreground. Discharging uses the normal foreground matching the charge step. At or below 10% the danger red wins even while plugged in. Right-click shows the percentage beside the icon; middle-click switches to text mode (<code>bat 76%</code>). The bar module and card are described in <a href="modules.html#module-battery">Modules: battery</a>.</p>
 
     <div class="table-wrap">
       <table>

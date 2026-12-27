@@ -25,7 +25,7 @@ const (
 	CaptureScale int32 = 2
 	// SourceRevision pins the renderer source revision for this capture batch
 	// to the implementation baseline.
-	SourceRevision = "98a9df3a9c1b1d580e226fd05853d8b9a0b5f64c"
+	SourceRevision = "a02d406cda372965e400470f006cda4e9268b6b7"
 	// FixedNow is the single deterministic session time used by every capture.
 	FixedNow = "2026-12-21T10:24:00Z"
 )

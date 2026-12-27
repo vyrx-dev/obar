@@ -986,12 +986,6 @@ figcaption {
   }
 }
 
-@container content (max-width: 376px) {
-  [data-width="376"] .scroll-hint {
-    display: block;
-  }
-}
-
 @container content (max-width: 372px) {
   [data-width="372"] .scroll-hint {
     display: block;
@@ -1019,27 +1013,6 @@ figcaption {
 .bar-details .figure-scroll {
   width: 288px;
   max-width: 100%;
-}
-
-.pill-figures {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 24px;
-  margin-top: 26px;
-}
-
-.pill-figures .shot {
-  margin: 0;
-  min-width: 0;
-}
-
-@container content (min-width: 712px) {
-  .pill-figures {
-    grid-template-columns: auto auto;
-    justify-content: start;
-    align-items: start;
-    gap: 24px;
-  }
 }
 
 /* Pond-style annotations ------------------------------------------------ */

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Installation · obar</title>
-<meta name="description" content="Build obar and opill from source with Go or Nix, start one shell with your Wayland compositor, and learn the first useful gestures.">
+<meta name="description" content="Build obar from source with Go or Nix, start it with your Wayland compositor, and learn the first useful gestures.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
 <script>
@@ -74,68 +74,60 @@
   <main class="content" id="main">
     <header class="page-head">
       <h1>Installation</h1>
-      <p class="lead">Build <code>obar</code> and its floating pill companion <code>opill</code> from a checkout with Go or Nix, start one shell with your compositor, and learn the first gestures.</p>
+      <p class="lead">Build <code>obar</code> from a checkout with Go or Nix, start it with your compositor, and learn the first gestures.</p>
       <p class="md-link"><a href="docs.md">View as Markdown</a></p>
     </header>
 
     <h2 id="requirements">Requirements</h2>
-    <p>Use a Linux Wayland compositor with <code>zwlr_layer_shell_v1</code>. The native applications need Inter (regular 400 and semibold 600) and CaskaydiaCove Nerd Font. The website itself uses your installed system sans and mono fonts. Building from source needs Go 1.27+ with cgo enabled, a C compiler, <code>pkg-config</code>, and development headers for FreeType, fontconfig and libxkbcommon.</p>
-    <p>Workspaces currently require Niri through <code>$NIRI_SOCKET</code>. The rest of the bar and pill run on any layer-shell compositor.</p>
+    <p>Use a Linux Wayland compositor with <code>zwlr_layer_shell_v1</code>. obar needs Inter (regular 400 and semibold 600) and CaskaydiaCove Nerd Font. The website itself uses your installed system sans and mono fonts. Building from source needs Go 1.27+ with cgo enabled, a C compiler, <code>pkg-config</code>, and development headers for FreeType, fontconfig and libxkbcommon.</p>
+    <p>Workspaces auto-detect Niri through <code>$NIRI_SOCKET</code>, Sway through <code>$SWAYSOCK</code>, and any compositor advertising Wayland's <code>ext_workspace_manager_v1</code> protocol (such as Sway 1.12+, COSMIC, Labwc, MangoWC or River). On compositors without a workspace backend, the workspace row stays hidden and the rest of the bar runs unchanged.</p>
 
     <h2 id="go">Build with Go</h2>
-    <p>From an available checkout, build both binaries directly:</p>
+    <p>From an available checkout, build the binary directly:</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">git clone https://github.com/vyrx-dev/obar
 cd obar
-CGO_ENABLED=1 go build -o obar ./cmd/obar
-CGO_ENABLED=1 go build -o opill ./cmd/opill</code></pre>
+CGO_ENABLED=1 go build -o obar ./cmd/obar</code></pre>
     </div>
-    <p>Put both binaries somewhere on your <code>PATH</code>, such as <code>~/.local/bin</code>, before wiring compositor autostart. Launch only one of them at a time; see <a href="#launching">Launch one shell</a>.</p>
+    <p>Put <code>obar</code> somewhere on your <code>PATH</code>, such as <code>~/.local/bin</code>, before wiring compositor autostart; see <a href="#launching">Launch obar</a>.</p>
 
     <h2 id="nix">Build with Nix</h2>
-    <p>On x86-64 Linux, the repository flake packages both binaries with the pinned Go toolchain and native libraries.</p>
+    <p>On x86-64 Linux, the repository flake packages <code>obar</code> with the pinned Go toolchain and native libraries.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">git clone https://github.com/vyrx-dev/obar
 cd obar
 nix build</code></pre>
     </div>
-    <p>The build writes <code>./result/bin/obar</code> and <code>./result/bin/opill</code>. To hack on the code instead, enter the development shell and build into the checkout:</p>
+    <p>The build writes <code>./result/bin/obar</code>. To hack on the code instead, enter the development shell and build into the checkout:</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">nix develop
-CGO_ENABLED=1 go build -o obar ./cmd/obar
-CGO_ENABLED=1 go build -o opill ./cmd/opill</code></pre>
+CGO_ENABLED=1 go build -o obar ./cmd/obar</code></pre>
     </div>
 
     <h2 id="releases">Release packages</h2>
-    <p>Tagged releases are published on the <a href="https://github.com/vyrx-dev/obar/releases">GitHub Releases page <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>. Each release carries a <code>.tar.gz</code> archive containing both executables, plus <code>.deb</code>, <code>.rpm</code> and Arch packages when GoReleaser publishes them. Download the package that matches your distribution from that page and install it with your package manager. An <code>obar-bin</code> AUR package is configured in the release workflow; only use it when it appears in the AUR.</p>
+    <p>Tagged releases are published on the <a href="https://github.com/vyrx-dev/obar/releases">GitHub Releases page <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>. Each release carries a <code>.tar.gz</code> archive containing the <code>obar</code> executable, plus <code>.deb</code>, <code>.rpm</code> and Arch packages when GoReleaser publishes them. Download the package that matches your distribution from that page and install it with your package manager. An <code>obar-bin</code> AUR package is configured in the release workflow; only use it when it appears in the AUR.</p>
 
-    <h2 id="launching">Launch one shell</h2>
-    <p>Run either <code>obar</code> or <code>opill</code>, not both at once. Start it from your compositor's autostart path so it inherits <code>WAYLAND_DISPLAY</code>, <code>XDG_RUNTIME_DIR</code> and <code>DBUS_SESSION_BUS_ADDRESS</code>. To change shells later, switch in place with <code>obar --switch opill</code> and return with <code>opill --switch obar</code>; see <a href="commands.html#shell-switch">shell switching</a>.</p>
+    <h2 id="launching">Launch obar</h2>
+    <p>Start <code>obar</code> from your compositor's autostart path so it inherits <code>WAYLAND_DISPLAY</code>, <code>XDG_RUNTIME_DIR</code> and <code>DBUS_SESSION_BUS_ADDRESS</code> (and <code>NIRI_SOCKET</code> or <code>SWAYSOCK</code> when applicable).</p>
 
-    <p>Start the full bar from the checkout:</p>
+    <p>Start the bar from the checkout:</p>
     <div class="code">
       <div class="code-head"><span>bash · start obar</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">./obar</code></pre>
     </div>
 
-    <p>Or, to use the floating pill companion instead:</p>
-    <div class="code">
-      <div class="code-head"><span>bash · start opill</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">./opill</code></pre>
-    </div>
-
     <h3 id="niri">Niri</h3>
-    <p>Add one line to your Niri config. <code>spawn-at-startup</code> runs the process after the compositor is ready. Replace <code>"obar"</code> with <code>"opill"</code> to start the pill instead.</p>
+    <p>Add one line to your Niri config. <code>spawn-at-startup</code> runs the process after the compositor is ready.</p>
     <div class="code">
       <div class="code-head"><span>kdl · ~/.config/niri/config.kdl</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-kdl">spawn-at-startup "obar"</code></pre>
     </div>
 
     <h3 id="other-compositors">Hyprland and Sway</h3>
-    <p>Use the equivalent autostart hook in your compositor config. Hyprland uses <code>exec-once</code>; Sway uses <code>exec</code>. Replace <code>obar</code> with <code>opill</code> to start the pill.</p>
+    <p>Use the equivalent autostart hook in your compositor config. Hyprland uses <code>exec-once</code>; Sway uses <code>exec</code>.</p>
     <div class="code">
       <div class="code-head"><span>ini · hyprland.conf</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-ini">exec-once = obar</code></pre>
@@ -148,10 +140,10 @@ CGO_ENABLED=1 go build -o opill ./cmd/opill</code></pre>
     <h2 id="first-steps">First interactions</h2>
     <ol>
       <li>Click the clock for the calendar, middle-click it for the timer, or right-click it for the Notification Center.</li>
-      <li>Right-click an empty space on the bar to open the <a href="configuration.html#layout-editor">layout editor</a>. Middle-click empty space to open the wallpaper picker.</li>
-      <li>Scroll over the workspace row to step, double-click empty space to toggle dim surfaces, or drag empty space between the top and bottom edges.</li>
+      <li>Right-click an empty space on the bar to open the <a href="configuration.html#layout-editor">layout editor</a> and enable extra modules. Middle-click empty space to open the wallpaper picker.</li>
+      <li>Right-click a supported icon module to show a value beside its icon, or middle-click it for text-only mode. Scroll vertically or horizontally over the workspace row to step, double-click empty space to toggle dim surfaces, or drag empty space between the top and bottom edges.</li>
     </ol>
-    <p>Bind a command such as <code>obar --menu wifi</code> to a key in your compositor; run <code>obar --menu</code> for all card names. Pill commands and shell switching are listed in <a href="commands.html#ipc">Commands</a>.</p>
+    <p>Bind a command such as <code>obar --menu wifi</code> to a key in your compositor; run <code>obar --menu</code> for all card names, or see <a href="commands.html#ipc">Commands</a> for every one-shot command.</p>
 
     <h2 id="services">Runtime tools by feature</h2>
     <p>Install only what you use. A missing optional service hides its module or shows a placeholder instead of crashing the bar.</p>
@@ -189,7 +181,7 @@ CGO_ENABLED=1 go build -o opill ./cmd/opill</code></pre>
       <a href="#go">Build with Go</a>
       <a href="#nix">Build with Nix</a>
       <a href="#releases">Release packages</a>
-      <a href="#launching">Launch one shell</a>
+      <a href="#launching">Launch obar</a>
       <a class="sub" href="#niri">Niri</a>
       <a class="sub" href="#other-compositors">Hyprland and Sway</a>
       <a href="#first-steps">First interactions</a>

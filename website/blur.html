@@ -152,7 +152,7 @@ surface_opacity = "dim"</code></pre>
     </figure>
 
     <h2 id="regions">Per-shape blur regions</h2>
-    <p>obar binds <code>ext_background_effect_v1</code> when the compositor advertises it and submits per-shape blur regions derived from the same geometry it paints, including inward rounding so HiDPI edges and animations never leak into transparent corners. Compositor support determines whether the backdrop is actually blurred; compositors without layer blur still render the 217/255 translucent surface, and only the blur behind it depends on compositor support.</p>
+    <p>obar binds <code>ext_background_effect_manager_v1</code> when the compositor advertises it, checks the capabilities event for the blur capability bit, and tracks global removal. When blur is actively advertised, obar submits per-shape blur regions derived from the same geometry it paints, including inward rounding so HiDPI edges and animations never leak into transparent corners. On compositors that do not advertise blur support, obar still renders the 217/255 translucent surface when dimmed without sending unsupported blur requests.</p>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Surface</th><th>Region</th></tr></thead>
