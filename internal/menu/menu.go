@@ -2058,8 +2058,8 @@ func (m *Menu) hideLocked() {
 	m.onCloseSettled = nil
 	m.releaseContentLocked()
 	if m.popup != nil {
-		m.popup.SetKeyboardInteractivity(wl.KeyboardNone)
 		m.popup.Hide()
+		m.popup.SetKeyboardInteractivity(wl.KeyboardNone)
 	}
 	if m.catcher != nil {
 		m.catcher.Hide()

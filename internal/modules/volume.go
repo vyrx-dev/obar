@@ -22,7 +22,7 @@ func DrawVolume(canvas *render.Canvas, faces *render.FaceSet, scale, batteryLeft
 	if hasModuleIcon(faces, icon) {
 		return drawRightAlignedIconModule(canvas, faces, scale, batteryLeft, icon, "", theme.VolumeForeground)
 	}
-	return drawRightAlignedModule(canvas, faces, scale, batteryLeft, "vol --", theme.VolumeForeground)
+	return drawRightAlignedModule(canvas, faces, scale, batteryLeft, volumeLabel(percentage, muted, ok), theme.VolumeForeground)
 }
 
 func volumeLabel(percentage int, muted, ok bool) string {

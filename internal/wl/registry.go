@@ -24,10 +24,12 @@ type global struct {
 // at runtime; they are mutated on the dispatch goroutine and read through
 // OutputsSnapshot.
 type Globals struct {
-	Compositor *client.Compositor
-	Shm        *client.Shm
-	Seat       *client.Seat
-	LayerShell *layershell.LayerShell
+	Compositor        *client.Compositor
+	CompositorVersion uint32
+	Shm               *client.Shm
+	Seat              *client.Seat
+	SeatVersion       uint32
+	LayerShell        *layershell.LayerShell
 	// LayerShellVersion is the zwlr_layer_shell_v1 version actually bound;
 	// set_layer only exists from version 2.
 	LayerShellVersion uint32
@@ -55,8 +57,10 @@ type OutputEvent struct {
 // properties are read through Snapshot so the dispatch goroutine and the main
 // goroutine do not race.
 type Output struct {
-	WL   *client.Output
-	Name uint32
+	WL      *client.Output
+	Name    uint32
+	version uint32
+	removed bool
 
 	mu          sync.Mutex
 	displayName string
@@ -165,11 +169,14 @@ func (c *Client) bindRegistry() error {
 		}
 		out := c.findOutputByName(e.Name)
 		if out != nil {
+			out.removed = true
 			c.removeOutputLocked(out)
 			if c.workspaces != nil {
 				c.workspaces.onOutputRemovedLocked(out)
 			}
-			_ = out.WL.Release()
+			if out.version == 0 || out.version >= 3 {
+				_ = out.WL.Release()
+			}
 		}
 		c.WlUnlock()
 		if out != nil {
@@ -184,10 +191,12 @@ func (c *Client) resolveGlobals() error {
 		switch g.iface {
 		case "wl_compositor":
 			p := client.NewCompositor(c.ctx)
-			if err := bind(c.ctx, c.registry, g.name, g.iface, min(g.version, 4), p); err != nil {
+			version := min(g.version, 4)
+			if err := bind(c.ctx, c.registry, g.name, g.iface, version, p); err != nil {
 				return fmt.Errorf("bind wl_compositor: %w", err)
 			}
 			c.Globals.Compositor = p
+			c.Globals.CompositorVersion = version
 		case "wl_shm":
 			p := client.NewShm(c.ctx)
 			if err := bind(c.ctx, c.registry, g.name, g.iface, min(g.version, 2), p); err != nil {
@@ -196,13 +205,15 @@ func (c *Client) resolveGlobals() error {
 			c.Globals.Shm = p
 		case "wl_seat":
 			p := client.NewSeat(c.ctx)
-			if err := bind(c.ctx, c.registry, g.name, g.iface, min(g.version, 7), p); err != nil {
+			version := min(g.version, 7)
+			if err := bind(c.ctx, c.registry, g.name, g.iface, version, p); err != nil {
 				return fmt.Errorf("bind wl_seat: %w", err)
 			}
 			p.SetCapabilitiesHandler(func(e client.SeatCapabilitiesEvent) {
 				c.seatCaps.Store(e.Capabilities)
 			})
 			c.Globals.Seat = p
+			c.Globals.SeatVersion = version
 		case "wl_output":
 			if _, err := c.bindOutputLocked(g); err != nil {
 				return err
@@ -251,10 +262,11 @@ func (c *Client) resolveGlobals() error {
 
 func (c *Client) bindOutputLocked(g global) (*Output, error) {
 	p := client.NewOutput(c.ctx)
-	if err := bind(c.ctx, c.registry, g.name, g.iface, min(g.version, 4), p); err != nil {
+	version := min(g.version, 4)
+	if err := bind(c.ctx, c.registry, g.name, g.iface, version, p); err != nil {
 		return nil, fmt.Errorf("bind wl_output: %w", err)
 	}
-	out := &Output{WL: p, Name: g.name, scale: 1}
+	out := &Output{WL: p, Name: g.name, version: version, scale: 1}
 	c.outputsMu.Lock()
 	c.Globals.Outputs = append(c.Globals.Outputs, out)
 	c.outputsMu.Unlock()
@@ -280,6 +292,9 @@ func (c *Client) bindOutputLocked(g global) (*Output, error) {
 		out.mu.Unlock()
 	})
 	p.SetModeHandler(func(e client.OutputModeEvent) {
+		if e.Flags&uint32(client.OutputModeCurrent) == 0 {
+			return
+		}
 		out.mu.Lock()
 		out.width = e.Width
 		out.height = e.Height

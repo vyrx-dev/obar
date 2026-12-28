@@ -3,7 +3,9 @@ package auto
 
 import (
 	"fmt"
+	"net"
 	"os"
+	"time"
 
 	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/sway"
@@ -26,15 +28,28 @@ type waylandWorkspaceProvider interface {
 
 type openDeps struct {
 	getenv     func(string) string
+	socketLive func(string) bool
 	newNiri    func() workspaces.Source
 	newSway    func(string) workspaces.Source
 	newWayland func() workspaces.Source
 	logNoAvail func()
 }
 
+// probeUnixSocket checks whether path points to a live Unix socket so a stale
+// inherited NIRI_SOCKET or SWAYSOCK from another session does not mask the
+// active compositor's backend.
+func probeUnixSocket(path string) bool {
+	conn, err := net.DialTimeout("unix", path, 50*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
 // Open selects one workspace backend using strict precedence:
-//  1. Native niri IPC when NIRI_SOCKET is set.
-//  2. Native Sway i3-IPC when SWAYSOCK is set.
+//  1. Native niri IPC when NIRI_SOCKET is set and reachable.
+//  2. Native Sway i3-IPC when SWAYSOCK is set and reachable.
 //  3. Generic Wayland ext_workspace_manager_v1 on wlClient.
 //  4. A zero-allocation disabled fallback that disables workspaces cleanly.
 //
@@ -45,9 +60,10 @@ func Open(wlClient *wl.Client) workspaces.Source {
 		provider = wlClient
 	}
 	return openWith(openDeps{
-		getenv:  os.Getenv,
-		newNiri: func() workspaces.Source { return niri.NewClient() },
-		newSway: func(sock string) workspaces.Source { return sway.NewClient(sock) },
+		getenv:     os.Getenv,
+		socketLive: probeUnixSocket,
+		newNiri:    func() workspaces.Source { return niri.NewClient() },
+		newSway:    func(sock string) workspaces.Source { return sway.NewClient(sock) },
 		newWayland: func() workspaces.Source {
 			if provider == nil {
 				return nil
@@ -61,10 +77,19 @@ func Open(wlClient *wl.Client) workspaces.Source {
 }
 
 func openWith(deps openDeps) workspaces.Source {
-	if deps.getenv("NIRI_SOCKET") != "" {
+	isLive := func(path string) bool {
+		if path == "" {
+			return false
+		}
+		if deps.socketLive == nil {
+			return true
+		}
+		return deps.socketLive(path)
+	}
+	if sock := deps.getenv("NIRI_SOCKET"); isLive(sock) {
 		return deps.newNiri()
 	}
-	if sock := deps.getenv("SWAYSOCK"); sock != "" {
+	if sock := deps.getenv("SWAYSOCK"); isLive(sock) {
 		return deps.newSway(sock)
 	}
 	if deps.newWayland != nil {

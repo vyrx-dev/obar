@@ -473,8 +473,11 @@ func TestMissingIconFallsBackToText(t *testing.T) {
 		{"wifi", "wifi home", func(c *render.Canvas) (int32, int32) {
 			return DrawWiFi(c, textFaces, 1, 1900, "home", 76, true, false, true, 4, ModeIcon)
 		}},
-		{"volume", "vol --", func(c *render.Canvas) (int32, int32) {
+		{"volume", "vol 85%", func(c *render.Canvas) (int32, int32) {
 			return DrawVolume(c, textFaces, 1, 1900, 85, false, true, ModeIcon)
+		}},
+		{"volume-muted", "vol muted", func(c *render.Canvas) (int32, int32) {
+			return DrawVolume(c, textFaces, 1, 1900, 85, true, true, ModeIcon)
 		}},
 		{"battery", "bat 79%", func(c *render.Canvas) (int32, int32) {
 			return DrawBattery(c, textFaces, 1, 1900, 79, 2, true, ModeIcon)

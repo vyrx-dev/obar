@@ -155,12 +155,24 @@ type LayerSurface struct {
 	hidden     bool
 	dirty      bool
 	frameCB    *client.Callback
+	// OnClosed, when set, runs when the compositor closes the layer surface
+	// independently of output hot-unplug.
+	OnClosed func()
+
 	// painted is true once a buffer has been committed since the last unmap;
 	// unmapping a painted surface makes the compositor reset the role, so the
 	// next map needs a fresh configure. needsConfigure tracks that.
 	painted        bool
 	needsConfigure bool
 	layerParked    bool
+	// unmapGen increments on every unmap commit (attach nil + commit on a
+	// painted surface) and is paired with a wl_display.sync barrier that
+	// advances ackedUnmapGen once the compositor has processed the unmap.
+	// Any configure event arriving before that barrier was queued prior to
+	// the unmap, so its serial was wiped by wlroots on role reset and must
+	// not be acknowledged.
+	unmapGen      uint64
+	ackedUnmapGen uint64
 }
 
 func NewLayerSurface(c *Client, opts SurfaceOptions) (*LayerSurface, error) {
@@ -171,6 +183,10 @@ func NewLayerSurface(c *Client, opts SurfaceOptions) (*LayerSurface, error) {
 
 	c.WlLock()
 	defer c.WlUnlock()
+
+	if opts.Output != nil && opts.Output.removed {
+		return nil, fmt.Errorf("get_layer_surface: output %q already removed", opts.Output.Snapshot().DisplayName)
+	}
 
 	wl, err := c.Globals.Compositor.CreateSurface()
 	if err != nil {
@@ -236,6 +252,10 @@ func NewLayerSurface(c *Client, opts SurfaceOptions) (*LayerSurface, error) {
 
 	layer.SetConfigureHandler(func(e layershell.LayerSurfaceConfigureEvent) {
 		c.WlLock()
+		if b.hidden || b.ackedUnmapGen < b.unmapGen {
+			c.WlUnlock()
+			return
+		}
 		_ = layer.AckConfigure(e.Serial)
 
 		w, h := int32(e.Width), int32(e.Height)
@@ -254,19 +274,22 @@ func NewLayerSurface(c *Client, opts SurfaceOptions) (*LayerSurface, error) {
 		b.logicalW, b.logicalH = w, h
 		b.configured = true
 		b.needsConfigure = false
-		if !b.hidden {
-			b.setInputLocked(true)
-			b.resizeLocked()
-		}
+		b.setInputLocked(true)
+		b.resizeLocked()
+		onConfigure := b.OnConfigure
 		c.WlUnlock()
-		if b.OnConfigure != nil {
-			b.OnConfigure(w, h)
+		if onConfigure != nil {
+			onConfigure(w, h)
 		}
 	})
 	layer.SetClosedHandler(func(layershell.LayerSurfaceClosedEvent) {
 		c.WlLock()
 		b.configured = false
+		onClosed := b.OnClosed
 		c.WlUnlock()
+		if onClosed != nil {
+			onClosed()
+		}
 	})
 
 	return b, nil
@@ -420,9 +443,16 @@ func (b *LayerSurface) paint() {
 		fmt.Fprintf(os.Stderr, "obar: attach: %v\n", err)
 		return
 	}
-	if err := b.wlSurface.DamageBuffer(0, 0, buf.Width, buf.Height); err != nil {
-		fmt.Fprintf(os.Stderr, "obar: damage_buffer: %v\n", err)
-		return
+	if b.client.Globals.CompositorVersion == 0 || b.client.Globals.CompositorVersion >= 4 {
+		if err := b.wlSurface.DamageBuffer(0, 0, buf.Width, buf.Height); err != nil {
+			fmt.Fprintf(os.Stderr, "obar: damage_buffer: %v\n", err)
+			return
+		}
+	} else {
+		if err := b.wlSurface.Damage(0, 0, b.logicalW, b.logicalH); err != nil {
+			fmt.Fprintf(os.Stderr, "obar: damage: %v\n", err)
+			return
+		}
 	}
 
 	cb, err := b.wlSurface.Frame()
@@ -722,8 +752,8 @@ func (b *LayerSurface) Reanchor(anchor uint32) {
 }
 
 // SetKeyboardInteractivity changes the layer-surface keyboard mode and commits
-// that state. The bar uses exclusive focus only while a drag is active, so
-// Escape can cancel, then returns to none.
+// that state when mapped. When hidden, the requested mode is stored for the
+// next Show remap without issuing an extra commit.
 func (b *LayerSurface) SetKeyboardInteractivity(mode uint32) {
 	b.client.WlLock()
 	defer b.client.WlUnlock()
@@ -731,6 +761,9 @@ func (b *LayerSurface) SetKeyboardInteractivity(mode uint32) {
 		return
 	}
 	b.keyboard = mode
+	if b.hidden {
+		return
+	}
 	_ = b.layerSurf.SetKeyboardInteractivity(mode)
 	_ = b.wlSurface.Commit()
 }
@@ -825,8 +858,8 @@ func (b *LayerSurface) Show() {
 }
 
 // committedExclusiveZoneFor maps a surface's requested zone to what it commits.
-// A hidden surface commits -1: wlr-layer-shell reads zone 0 as "reserve my own
-// height", so a hidden 28 px bar parked at 0 still leaves its gap on screen.
+// A hidden surface commits -1 so it neither reserves space nor shifts against
+// other exclusive zones while unmapped.
 func committedExclusiveZoneFor(requested int32, visible bool) int32 {
 	if visible {
 		return requested
@@ -865,11 +898,12 @@ func (b *LayerSurface) resendLayerStateLocked() {
 func (b *LayerSurface) Hide() {
 	b.client.WlLock()
 	defer b.client.WlUnlock()
-	if b.hidden {
+	if b.hidden || b.layerSurf == nil || b.wlSurface == nil {
 		return
 	}
 	b.hidden = true
 	b.dirty = false
+	wasPainted := b.painted
 	// Only a surface that actually had a buffer can trigger the compositor's
 	// role reset on unmap. A surface hidden before its first paint keeps its
 	// configure and can repaint directly next time.
@@ -888,6 +922,9 @@ func (b *LayerSurface) Hide() {
 		_ = b.layerSurf.SetLayer(LayerBackground)
 		b.layerParked = true
 	}
+	if b.keyboard != KeyboardNone {
+		_ = b.layerSurf.SetKeyboardInteractivity(KeyboardNone)
+	}
 	if b.frameCB != nil {
 		_ = b.frameCB.Destroy()
 		b.frameCB = nil
@@ -905,6 +942,22 @@ func (b *LayerSurface) Hide() {
 	b.lastInputRects = nil
 	_ = b.wlSurface.Attach(nil, 0, 0)
 	_ = b.wlSurface.Commit()
+	if wasPainted && b.client != nil && b.client.display != nil {
+		b.unmapGen++
+		gen := b.unmapGen
+		if cb, err := b.client.display.Sync(); err == nil {
+			cb.SetDoneHandler(func(client.CallbackDoneEvent) {
+				b.client.WlLock()
+				_ = cb.Destroy()
+				if gen > b.ackedUnmapGen {
+					b.ackedUnmapGen = gen
+				}
+				b.client.WlUnlock()
+			})
+		} else {
+			b.ackedUnmapGen = gen
+		}
+	}
 	// Buffers that the compositor has already released can go now; busy ones
 	// are destroyed from their own release handler.
 	b.releaseBufferLocked(b.bufA)
