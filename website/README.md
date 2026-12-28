@@ -162,11 +162,11 @@ Three visual languages stay distinct:
 
 ## Editing conventions
 
-- Keep the restore of the original walkthrough assets verbatim:
+- Keep the walkthrough media assets aligned with `tools/pages.py`:
   `assets/obar.mp4`, `assets/obar.vtt` and `assets/poster.webp` match the
-  original repository blobs and hashes in `tools/pages.py`. The video keeps
-  native controls, `playsinline`, metadata preload, poster, English captions and
-  no autoplay. The caption points readers to the current native layout editor.
+  checked-in hashes and sizes in `tools/pages.py` and `tools/check.py`. The
+  video keeps native controls, `playsinline`, metadata preload, poster, English
+  captions and no autoplay.
 - Use `language-toml` for every TOML example and `language-ini` only for real
   INI. `check.py` parses and type-validates all TOML against the `obar` schema,
   including `modules.labels`.

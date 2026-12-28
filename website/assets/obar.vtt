@@ -1,147 +1,111 @@
 WEBVTT
 
-00:00.000 --> 00:02.350
-[Instrumental music builds]
-~25 MiB at idle. What does that get you?
+00:00:00.000 --> 00:00:03.000
+[Music begins with a steady beat]
+obar. A Wayland bar for minimalists.
 
-00:04.000 --> 00:07.800
-Double-click empty space to toggle transparency
-across the bar and menus.
+00:00:03.000 --> 00:00:05.800
+Dots or digits?
+Middle-click the workspaces.
 
-00:08.850 --> 00:11.500
-Middle-click the numbers for Glide.
-Click a dot to switch workspaces.
+00:00:05.800 --> 00:00:07.500
+[Click]
+The fourth workspace becomes active.
 
-00:12.650 --> 00:16.000
-Right-click empty space to edit the layout.
-Drag the clock to the center.
+00:00:07.500 --> 00:00:10.300
+Prefer text over icons?
+Middle-click a module.
 
-00:16.500 --> 00:20.000
-Check the modules you want on the right.
+00:00:10.400 --> 00:00:12.000
+Right-click empty bar space
+to open the Layout Editor.
 
-00:20.850 --> 00:23.700
-Switch from Balanced to Power Saver.
-The charge limit stays at 80%.
+00:00:12.000 --> 00:00:14.500
+[Quick clicks]
+Add CPU, RAM, disk, AI and GitHub.
 
-00:24.000 --> 00:25.500
-Set the volume for each app.
+00:00:14.500 --> 00:00:16.000
+Drag GitHub to the left.
 
-00:25.500 --> 00:28.750
-Switch from laptop speakers to USB headphones.
+00:00:16.000 --> 00:00:17.500
+Hide Bluetooth with a click.
 
-00:29.000 --> 00:32.250
-Switch to the saved 5 GHz Wi-Fi network.
+00:00:17.500 --> 00:00:19.500
+[Keys tapping]
+go build ./... && go test ./...
 
-00:32.500 --> 00:36.150
-Connect headphones over Bluetooth.
+00:00:19.500 --> 00:00:21.000
+CPU usage climbs across the cores.
 
-00:36.500 --> 00:39.350
-Hover over the arrow to reveal the tray.
-Move away to collapse it.
+00:00:21.000 --> 00:00:23.500
+Memory use rises as compile,
+go and link run.
 
-00:39.850 --> 00:41.250
-Open GitHub notifications.
+00:00:23.500 --> 00:00:25.500
+AI usage. Four plans. One glance.
+Claude Max and Codex ChatGPT Plus.
 
-00:41.250 --> 00:42.750
-Browse pull requests and issues.
+00:00:25.500 --> 00:00:27.900
+Antigravity Pro and OpenCode Go.
+Rolling and weekly meters update.
 
-00:42.750 --> 00:44.225
-See new stars and followers.
+00:00:27.900 --> 00:00:29.500
+Choose the folders you track.
+Disk shows Downloads and Desktop.
 
-00:44.500 --> 00:46.325
-Last Update detects Fedora.
+00:00:29.500 --> 00:00:31.800
+[Typing] Add Music, Pictures and Videos
+to the disk paths in config.toml.
 
-00:46.325 --> 00:48.150
-On Arch Linux it shows the last upgrade.
-
-00:48.500 --> 00:50.500
-Disk tracks Downloads and Desktop.
-
-00:50.500 --> 00:55.000
-Add Music, Pictures and Videos to
-disk.paths in config.toml.
-
-00:55.000 --> 00:56.825
+00:00:31.800 --> 00:00:33.450
 Save to update the menu.
+All five folders appear.
 
-00:57.000 --> 00:59.750
-See which five processes use the most memory.
+00:00:33.450 --> 00:00:35.180
+Lazy loaded. No polling or buffers
+for inactive modules.
 
-01:00.000 --> 01:02.750
-See the five busiest processes by CPU usage.
+00:00:35.180 --> 00:00:37.500
+About 24 MiB idle. Written in Go.
+No GTK, no Qt, no web runtime.
 
-01:03.000 --> 01:07.500
-Compare AI usage across subscriptions.
-Antigravity is at 96% for the week.
+00:00:37.500 --> 00:00:39.570 line:7%
+Middle-click the clock.
+Type 5s and click Start.
 
-01:08.925 --> 01:12.250
-Middle-click empty space to browse wallpapers.
-Click the center preview to apply it.
+00:00:39.570 --> 00:00:42.000
+The timer closes.
+An amber line counts down on the bar.
 
-01:12.250 --> 01:15.500
-The desktop switches from Fjord to Aurora.
+00:00:42.000 --> 00:00:44.500
+Stay in flow.
+The line shrinks to zero.
 
-01:16.500 --> 01:19.000
-Middle-click the clock to start a timer.
+00:00:44.500 --> 00:00:46.650 line:5%
+[Chime] Timer finished.
+Download and design alerts stack below.
 
-01:19.000 --> 01:23.000
-The amber line shrinks as time runs out.
+00:00:46.650 --> 00:00:49.000
+Middle-click the bar to browse wallpapers.
+[Two clicks] Step left through the previews.
 
-01:23.500 --> 01:27.500
-[Chimes] Four notifications stack
-at the bottom of the desktop.
+00:00:49.000 --> 00:00:50.100
+Click to apply.
 
-01:27.500 --> 01:29.350
-Volume rises from 42% to 72%.
+00:00:50.100 --> 00:00:51.650 line:10%
+Drag the bar to the bottom.
 
-01:29.350 --> 01:31.500
-Brightness rises from 50% to 80%.
+00:00:51.650 --> 00:00:52.550
+[Volume ticks up]
 
-01:31.700 --> 01:34.500
-Right-click the clock to see notifications.
+00:00:52.550 --> 00:00:54.930 position:15% size:26%
+All 23 menus
+at a glance.
 
-01:35.000 --> 01:39.000
-Hold and drag the bar to either edge.
+00:00:54.930 --> 00:00:56.950
+[Typing]
+less config. more control.
 
-01:39.500 --> 01:42.700
-Why so light? Native Go. No heavy widget framework or toolkit.
-
-01:42.750 --> 01:47.800
-I don't think functionality and optimization
-have to come at the expense of each other.
-
-01:48.000 --> 01:49.500
-Want a simpler layout?
-
-01:49.500 --> 01:52.500
-Hide the system meters and close their menus
-to stop their checks.
-
-01:53.000 --> 01:55.000
-Middle-click Glide to restore the numbers.
-
-01:55.500 --> 02:01.000
-Middle-click icons for text labels.
-Middle-click again to restore the icons.
-
-02:01.000 --> 02:03.000
-Numbered workspaces, a centered clock
-and the essentials on the right.
-
-02:03.500 --> 02:06.450
-Need a hand? Run obar --wiki.
-
-02:06.500 --> 02:08.500
-Open the website and choose Configure.
-
-02:08.500 --> 02:12.700
-Drag CPU to the left. The preview updates as you go.
-
-02:12.750 --> 02:14.800
-Edit the module columns.
-
-02:14.800 --> 02:17.875
-Save ~/.config/obar/config.toml and apply live.
-
-02:18.000 --> 02:23.900
-An all-in-one bar for minimalists.
+00:00:56.950 --> 00:00:59.000
+obar. A Wayland bar for minimalists.
+github.com/vyrx-dev/obar

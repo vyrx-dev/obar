@@ -655,7 +655,7 @@ def check_overview(pages: dict[str, Page]) -> None:
             "preload": "metadata",
             "poster": "assets/poster.webp",
             "src": "assets/obar.mp4",
-            "width": "1440",
+            "width": "1920",
             "height": "1080",
             "aria_label": "obar walkthrough",
         }
@@ -680,8 +680,7 @@ def check_overview(pages: dict[str, Page]) -> None:
         fail("index.html: video needs its fallback link")
     for needle in (
         'id="demo" class="walkthrough"',
-        "A 2 minute 24 second tour of obar.",
-        "The web editor shown near the end has since been replaced",
+        "A 59 second tour of obar, including the",
         'href="configuration.html#layout-editor"',
         "native layout editor",
     ):
@@ -703,12 +702,12 @@ def check_overview(pages: dict[str, Page]) -> None:
     for asset, expected_hash in DEMO_ASSETS.items():
         path = ROOT / asset
         if not path.exists():
-            fail(f"index.html: missing restored walkthrough asset {asset}")
+            fail(f"index.html: missing walkthrough asset {asset}")
         elif sha256_file(path) != expected_hash:
-            fail(f"{asset}: SHA-256 does not match the original walkthrough asset")
+            fail(f"{asset}: SHA-256 does not match the checked-in walkthrough asset")
     css = (ROOT / "assets" / "style.css").read_text(encoding="utf-8")
-    if "aspect-ratio: 4 / 3;" not in css or "width: min(100%, 760px);" not in css:
-        fail("assets/style.css: walkthrough video needs 4:3 presentation at max 760px")
+    if "aspect-ratio: 16 / 9;" not in css or "width: min(100%, 760px);" not in css:
+        fail("assets/style.css: walkthrough video needs 16:9 presentation at max 760px")
 
 
 def figure_block(source: str, figure_id: str) -> str:
@@ -1308,7 +1307,7 @@ def check_css_js(pages: dict[str, Page]) -> None:
         "padding: 48px 40px 80px;",
         "border-left: 2px solid transparent;",
         "width: min(100%, 760px);",
-        "aspect-ratio: 4 / 3;",
+        "aspect-ratio: 16 / 9;",
         "background: #efeee9;",
         "overflow-x: auto;",
         "overscroll-behavior-inline: contain;",
@@ -1690,18 +1689,18 @@ def check_required_files() -> None:
         if (ROOT / name).exists():
             fail(f"obsolete file must be removed: {name}")
     demo_sizes = {
-        "assets/obar.mp4": 19382952,
-        "assets/obar.vtt": 3249,
-        "assets/poster.webp": 11408,
+        "assets/obar.mp4": 11283241,
+        "assets/obar.vtt": 2377,
+        "assets/poster.webp": 9808,
     }
     for asset, expected_hash in DEMO_ASSETS.items():
         path = ROOT / asset
         if not path.exists():
             continue
         if sha256_file(path) != expected_hash:
-            fail(f"{asset}: SHA-256 does not match the original walkthrough asset")
+            fail(f"{asset}: SHA-256 does not match the checked-in walkthrough asset")
         if path.stat().st_size != demo_sizes[asset]:
-            fail(f"{asset}: size {path.stat().st_size} does not match original {demo_sizes[asset]}")
+            fail(f"{asset}: size {path.stat().st_size} does not match expected {demo_sizes[asset]}")
     og = ROOT / "assets" / "obar-og.png"
     if og.exists() and png_size(og) != (1200, 630):
         fail(f"assets/obar-og.png must be 1200x630, found {png_size(og)}")
@@ -1751,7 +1750,7 @@ def check_docs_export() -> None:
     if "[Watch the walkthrough]" in current or "assets/obar.mp4" in current.replace(walkthrough, ""):
         fail("docs.md: video fallback link must not be emitted twice")
     for needle in (
-        "A 2 minute 24 second tour of obar.",
+        "A 59 second tour of obar, including the",
         "[native layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor)",
         "The compositor blurs the wallpaper inside a rounded region behind the bar and cards.",
         "Left, or top in the narrow diagram",

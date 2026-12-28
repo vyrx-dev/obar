@@ -8,7 +8,7 @@
 
 [Watch the obar walkthrough](https://vyrx-dev.github.io/obar/assets/obar.mp4)
 
-A 2 minute 24 second tour of obar. The web editor shown near the end has since been replaced by the [native layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor).
+A 59 second tour of obar, including the [native layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor), live developer modules and wallpaper picker.
 
 ## What stays running?
 

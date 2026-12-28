@@ -91,16 +91,16 @@ REQUIRED_FRAGMENTS = {
     ],
 }
 
-# Byte-for-byte identity for the original walkthrough media restored from
-# 14803d7~1. Shallow deployment checkouts may omit old git objects, so the
+# Byte-for-byte identity for the 1080p launch walkthrough media.
+# Shallow deployment checkouts may omit old git objects, so the
 # checker verifies these hashes directly.
 DEMO_ASSETS = {
     "assets/obar.mp4":
-        "2554312d0cac3fc3b5f7f54b93ca09e0ed981df71067d132c13075224729eed2",
+        "309d2ef65d550c0c2858aa260ca5e5b937311b8f9afdca0bda701eae1a8ef7a3",
     "assets/obar.vtt":
-        "75b5fca0e74f145f0e0a4b9a92bcd1f4ed6dbeb011bfae5c5ddf8a2359dda5fd",
+        "587ec29691e5c6268f8479f8d77e86b1e09d85404cec82b133481db6145b827c",
     "assets/poster.webp":
-        "a8f1f0be66bc08964300377648f25c85239e4a145507d7ea24e26eb07d7bec0a",
+        "175eef787f7c0676c976559cf5b6dba7adda3e87b1e021f17afa7a965b50b3a8",
 }
 
 # Sorted expected screenshots in website/assets/screenshots.

@@ -658,7 +658,7 @@ html[data-theme="light"] .theme-toggle .moon {
   display: block;
   width: 100%;
   height: auto;
-  aspect-ratio: 4 / 3;
+  aspect-ratio: 16 / 9;
   background: #efeee9;
   object-fit: contain;
   border: 0;
