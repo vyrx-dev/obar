@@ -18,9 +18,9 @@ func newTestWorkspaceClient(t *testing.T, outputs ...string) (*Client, *testWayl
 		outs[i] = &Output{
 			WL:          p,
 			Name:        uint32(100 + i),
-			displayName: name,
-			emittedName: name,
-			scale:       1,
+			outputCore:  outputCore{displayName: name, scale: 1},
+			pendingCore: outputCore{displayName: name, scale: 1},
+			emitted:     OutputInfo{DisplayName: name, Scale: 1},
 			ready:       true,
 		}
 	}
@@ -258,7 +258,7 @@ func TestWorkspaceSharedGroupOutputsLateNameAndRemoval(t *testing.T) {
 	dispatchN(t, c, 1)
 
 	outs[0].mu.Lock()
-	outs[0].displayName = "DP-1"
+	outs[0].pendingCore.displayName = "DP-1"
 	outs[0].mu.Unlock()
 	c.outputDone(outs[0])
 	mustDrainUpdate(t, src.Updates())
