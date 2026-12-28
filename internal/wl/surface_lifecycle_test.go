@@ -47,7 +47,8 @@ func readWireMsgs(t *testing.T, conn *net.UnixConn) []lifecycleWireMsg {
 	return msgs
 }
 
-func TestConfigureIgnoredWhileHiddenAndBeforeUnmapSync(t *testing.T) {
+func newLifecycleSurface(t *testing.T, version uint32) (*testWaylandSocket, *LayerSurface) {
+	t.Helper()
 	socket := newTestWaylandSocket(t)
 	disp := client.NewDisplay(socket.ctx)
 	comp := client.NewCompositor(socket.ctx)
@@ -57,7 +58,7 @@ func TestConfigureIgnoredWhileHiddenAndBeforeUnmapSync(t *testing.T) {
 		ctx:     socket.ctx,
 		Globals: Globals{
 			Compositor:        comp,
-			CompositorVersion: 4,
+			CompositorVersion: version,
 			Shm:               client.NewShm(socket.ctx),
 			LayerShell:        shell,
 			LayerShellVersion: 4,
@@ -76,6 +77,47 @@ func TestConfigureIgnoredWhileHiddenAndBeforeUnmapSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewLayerSurface: %v", err)
 	}
+	return socket, surf
+}
+
+func TestHiddenInitialConfigureSurvivesUntilShow(t *testing.T) {
+	socket, surf := newLifecycleSurface(t, 4)
+	if err := surf.Realize(); err != nil {
+		t.Fatal(err)
+	}
+	surf.Hide() // No buffer was attached, so the initial configure is still valid.
+	payload := make([]byte, 12)
+	binary.LittleEndian.PutUint32(payload, 17)
+	surf.layerSurf.Dispatch(0, -1, payload)
+	acked := false
+	for _, m := range readWireMsgs(t, socket.server) {
+		if m.objectID == surf.layerSurf.ID() && m.opcode == 6 && binary.LittleEndian.Uint32(m.payload) == 17 {
+			acked = true
+		}
+	}
+	if !acked || !surf.configured || surf.bufA != nil || surf.bufB != nil {
+		t.Fatal("hidden surface should retain its valid configure without allocating buffers")
+	}
+	surf.Show()
+	if surf.bufA == nil || !surf.configured {
+		t.Fatal("Show waited for a redundant configure")
+	}
+	surf.Destroy()
+}
+
+func TestLegacyCompositorSkipsBufferScale(t *testing.T) {
+	socket, surf := newLifecycleSurface(t, 2)
+	for _, m := range readWireMsgs(t, socket.server) {
+		if m.objectID == surf.wlSurface.ID() && m.opcode == 8 {
+			t.Fatal("set_buffer_scale requires wl_surface version 3")
+		}
+	}
+}
+
+func TestConfigureIgnoredBeforeUnmapSync(t *testing.T) {
+	socket, surf := newLifecycleSurface(t, 4)
+	c := surf.client
+	disp := c.display
 	// Drain initial setup requests.
 	_ = readWireMsgs(t, socket.server)
 

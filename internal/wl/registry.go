@@ -283,7 +283,10 @@ func (c *Client) bindOutputLocked(g global) (*Output, error) {
 	})
 	p.SetScaleHandler(func(e client.OutputScaleEvent) {
 		out.mu.Lock()
-		out.scale = e.Factor
+		// wl_surface.set_buffer_scale is unavailable before version 3.
+		if c.Globals.CompositorVersion == 0 || c.Globals.CompositorVersion >= 3 {
+			out.scale = e.Factor
+		}
 		out.mu.Unlock()
 	})
 	p.SetGeometryHandler(func(e client.OutputGeometryEvent) {

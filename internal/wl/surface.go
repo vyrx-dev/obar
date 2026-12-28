@@ -161,10 +161,8 @@ type LayerSurface struct {
 
 	// painted is true once a buffer has been committed since the last unmap;
 	// unmapping a painted surface makes the compositor reset the role, so the
-	// next map needs a fresh configure. needsConfigure tracks that.
-	painted        bool
-	needsConfigure bool
-	layerParked    bool
+	// next map needs a fresh configure.
+	painted bool
 	// unmapGen increments on every unmap commit (attach nil + commit on a
 	// painted surface) and is paired with a wl_display.sync barrier that
 	// advances ackedUnmapGen once the compositor has processed the unmap.
@@ -229,8 +227,10 @@ func NewLayerSurface(c *Client, opts SurfaceOptions) (*LayerSurface, error) {
 		inputNone:              opts.InputNone,
 	}
 
-	if err := wl.SetBufferScale(scale); err != nil {
-		return nil, fmt.Errorf("set_buffer_scale: %w", err)
+	if c.Globals.CompositorVersion >= 3 {
+		if err := wl.SetBufferScale(scale); err != nil {
+			return nil, fmt.Errorf("set_buffer_scale: %w", err)
+		}
 	}
 	if err := layer.SetAnchor(opts.Anchor); err != nil {
 		return nil, err
@@ -252,7 +252,7 @@ func NewLayerSurface(c *Client, opts SurfaceOptions) (*LayerSurface, error) {
 
 	layer.SetConfigureHandler(func(e layershell.LayerSurfaceConfigureEvent) {
 		c.WlLock()
-		if b.hidden || b.ackedUnmapGen < b.unmapGen {
+		if b.layerSurf == nil || b.ackedUnmapGen < b.unmapGen {
 			c.WlUnlock()
 			return
 		}
@@ -273,7 +273,12 @@ func NewLayerSurface(c *Client, opts SurfaceOptions) (*LayerSurface, error) {
 		}
 		b.logicalW, b.logicalH = w, h
 		b.configured = true
-		b.needsConfigure = false
+		// Hiding before the first paint does not reset the role. Keep the
+		// configure for Show, but defer input, buffers and drawing until then.
+		if b.hidden {
+			c.WlUnlock()
+			return
+		}
 		b.setInputLocked(true)
 		b.resizeLocked()
 		onConfigure := b.OnConfigure
@@ -835,25 +840,14 @@ func (b *LayerSurface) Show() {
 	b.hidden = false
 	b.dirty = true
 	b.setInputLocked(true)
-	if b.needsConfigure || !b.configured {
-		// No configure is known for this map, so re-send the layer state and
-		// wait for the compositor's configure before attaching a buffer.
-		b.layerParked = false
-		b.resendLayerStateLocked()
+	b.resendLayerStateLocked()
+	if !b.configured {
+		// Request a fresh configure before attaching any buffer.
 		_ = b.wlSurface.Commit()
 		return
 	}
-	// The compositor already answered this map with a configure while the
-	// surface was hidden. Its size is still valid, so restore the layer state
-	// and attach the buffer in the same commit. Waiting for another configure
-	// here is what left the bar mapped, reserving its zone but blank: niri
-	// does not re-send one for state it already arranged.
-	if b.layerParked {
-		b.layerParked = false
-		b.resendLayerStateLocked()
-	} else {
-		b.setExclusiveZoneLocked(b.exclusiveZone)
-	}
+	// A configure received before the first paint is still valid. Niri
+	// need not send another one for a geometry it has already arranged.
 	b.resizeLocked()
 }
 
@@ -908,7 +902,6 @@ func (b *LayerSurface) Hide() {
 	// role reset on unmap. A surface hidden before its first paint keeps its
 	// configure and can repaint directly next time.
 	if b.painted {
-		b.needsConfigure = true
 		b.painted = false
 		// The compositor discards the old configure with the role, so no
 		// buffer may be attached until the fresh configure is acknowledged.
@@ -920,7 +913,6 @@ func (b *LayerSurface) Hide() {
 	// with visible layers; Show moves it back before the remap commit.
 	if b.client.Globals.LayerShellVersion >= 2 {
 		_ = b.layerSurf.SetLayer(LayerBackground)
-		b.layerParked = true
 	}
 	if b.keyboard != KeyboardNone {
 		_ = b.layerSurf.SetKeyboardInteractivity(KeyboardNone)
