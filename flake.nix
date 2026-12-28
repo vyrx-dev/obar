@@ -13,7 +13,7 @@
         src = ./.;
         vendorHash = "sha256-keQczICBSB4olUSf7bPUcGWdDBfe9ZFeBEBc6Zin61M=";
         subPackages = [ "cmd/obar" ];
-        nativeBuildInputs = with pkgs; [ pkg-config ];
+        nativeBuildInputs = with pkgs; [ pkg-config makeWrapper ];
         buildInputs = with pkgs; [
           freetype
           fontconfig
@@ -22,6 +22,10 @@
         ];
         env.CGO_ENABLED = 1;
         ldflags = [ "-s" "-w" "-X" "main.version=${finalAttrs.version}" ];
+        postInstall = ''
+          wrapProgram $out/bin/obar \
+            --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.fontconfig ]}
+        '';
         meta = {
           description = "Lightweight native Wayland status bar";
           homepage = "https://github.com/vyrx-dev/obar";

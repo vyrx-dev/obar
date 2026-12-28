@@ -41,6 +41,8 @@ type Client struct {
 	workspaces       *workspaceSource
 	pendingFDs       []int
 	retiredKeyboards map[uint32]struct{}
+	pointerRouter    *PointerRouter
+	keyboardRouter   *KeyboardRouter
 
 	outputsMu    sync.Mutex
 	outputEvents chan OutputEvent
@@ -141,7 +143,7 @@ func Connect() (*Client, error) {
 	c := &Client{
 		display:      disp,
 		ctx:          disp.Context(),
-		outputEvents: make(chan OutputEvent, 16),
+		outputEvents: make(chan OutputEvent, 64),
 	}
 
 	disp.SetErrorHandler(func(e client.DisplayErrorEvent) {
@@ -209,6 +211,10 @@ func (c *Client) Dispatch() error {
 	} else if eventExpectsFD(sender, opcode) {
 		dispatchFD = c.popPendingFDLocked()
 	}
+	// Resolve pointer/keyboard enter & leave target surfaces atomically under
+	// WlLock so a concurrent Surface.Destroy cannot race with go-wayland's
+	// unlocked Context.GetProxy + unchecked type assertion.
+	handledInput, inputDispatch := c.resolveSurfaceFocusLocked(sender, opcode, data)
 	c.WlUnlock()
 
 	if staleRetiredKeymapFD >= 0 {
@@ -220,12 +226,12 @@ func (c *Client) Dispatch() error {
 		// events.
 		return nil
 	}
-	if c.staleSurfaceEvent(sender, opcode, data) {
-		// Pointer/keyboard enter and leave events embed a wl_surface proxy.
-		// go-wayland dereferences it without a nil check, so an event that
-		// races with surface destruction would panic inside its dispatcher.
+	if handledInput {
 		if dispatchFD >= 0 {
 			_ = syscall.Close(dispatchFD)
+		}
+		if inputDispatch != nil {
+			inputDispatch()
 		}
 		return nil
 	}
@@ -240,31 +246,60 @@ func (c *Client) Dispatch() error {
 	return nil
 }
 
-// staleSurfaceEvent reports whether a wl_pointer/wl_keyboard enter or leave
-// event refers to a wl_surface that has already been destroyed. The generated
-// go-wayland dispatchers look the proxy up and type-assert it unconditionally.
-func (c *Client) staleSurfaceEvent(sender client.Proxy, opcode uint32, data []byte) bool {
-	var guard bool
-	switch sender.(type) {
+// resolveSurfaceFocusLocked decodes wl_pointer/wl_keyboard enter and leave
+// events under WlLock and returns a closure to invoke the router outside the
+// lock. When the embedded surface proxy has already been destroyed, it returns
+// handled=true with a nil closure so the stale event is dropped safely.
+func (c *Client) resolveSurfaceFocusLocked(sender client.Proxy, opcode uint32, data []byte) (bool, func()) {
+	switch s := sender.(type) {
 	case *client.Pointer:
-		guard = opcode == 0 || opcode == 1 // enter, leave
+		if opcode != 0 && opcode != 1 {
+			return false, nil
+		}
+		if len(data) < 8 {
+			return true, nil
+		}
+		proxy := c.ctx.GetProxy(binary.LittleEndian.Uint32(data[4:8]))
+		surf, ok := proxy.(*client.Surface)
+		if !ok || surf == nil {
+			return true, nil
+		}
+		router := c.pointerRouter
+		if router == nil || router.pointer != s {
+			return true, nil
+		}
+		if opcode == 0 {
+			if len(data) < 16 {
+				return true, nil
+			}
+			x := int32(client.Fixed(data[8:12]))
+			y := int32(client.Fixed(data[12:16]))
+			return true, func() { router.enter(surf, x, y) }
+		}
+		return true, func() { router.leave(surf) }
 	case *client.Keyboard:
-		guard = opcode == 1 || opcode == 2 // enter, leave; keymap is 0
+		if opcode != 1 && opcode != 2 {
+			return false, nil
+		}
+		if len(data) < 8 {
+			return true, nil
+		}
+		proxy := c.ctx.GetProxy(binary.LittleEndian.Uint32(data[4:8]))
+		surf, ok := proxy.(*client.Surface)
+		if !ok || surf == nil {
+			return true, nil
+		}
+		router := c.keyboardRouter
+		if router == nil || router.keyboard != s {
+			return true, nil
+		}
+		if opcode == 1 {
+			return true, func() { router.enter(surf) }
+		}
+		return true, func() { router.leave(surf) }
 	default:
-		return false
+		return false, nil
 	}
-	if !guard || len(data) < 8 {
-		return false
-	}
-	id := binary.LittleEndian.Uint32(data[4:8])
-	c.WlLock()
-	proxy := c.ctx.GetProxy(id)
-	c.WlUnlock()
-	if proxy == nil {
-		return true
-	}
-	_, ok := proxy.(*client.Surface)
-	return !ok
 }
 
 func (c *Client) Roundtrip() error {

@@ -151,8 +151,8 @@ func NewPointer(c *Client) (*PointerRouter, error) {
 	}
 	c.WlLock()
 	pointer, err := c.Globals.Seat.GetPointer()
-	c.WlUnlock()
 	if err != nil {
+		c.WlUnlock()
 		return nil, err
 	}
 	r := &PointerRouter{
@@ -163,6 +163,8 @@ func NewPointer(c *Client) (*PointerRouter, error) {
 		xScrollers: make(map[*client.Surface]AxisHandler),
 		hoverers:   make(map[*client.Surface]HoverHandler),
 	}
+	c.pointerRouter = r
+	c.WlUnlock()
 	pointer.SetEnterHandler(func(e client.PointerEnterEvent) {
 		r.enter(e.Surface, int32(e.SurfaceX), int32(e.SurfaceY))
 	})
@@ -374,9 +376,14 @@ func (r *PointerRouter) Close() {
 	if r.wlClient != nil {
 		r.wlClient.WlLock()
 		defer r.wlClient.WlUnlock()
+		if r.wlClient.pointerRouter == r {
+			r.wlClient.pointerRouter = nil
+		}
 	}
 	if r.pointer != nil {
-		_ = r.pointer.Release()
+		if r.wlClient == nil || r.wlClient.Globals.SeatVersion == 0 || r.wlClient.Globals.SeatVersion >= 3 {
+			_ = r.pointer.Release()
+		}
 		r.pointer = nil
 	}
 }
@@ -406,14 +413,28 @@ type KeyboardRouter struct {
 	xkb      *xkbState
 }
 
+func (r *KeyboardRouter) enter(surface *client.Surface) {
+	r.mu.Lock()
+	r.focused = surface
+	r.mu.Unlock()
+}
+
+func (r *KeyboardRouter) leave(surface *client.Surface) {
+	r.mu.Lock()
+	if r.focused == surface {
+		r.focused = nil
+	}
+	r.mu.Unlock()
+}
+
 func NewKeyboard(c *Client) (*KeyboardRouter, error) {
 	if c.Globals.Seat == nil || !c.SeatHasKeyboard() {
 		return nil, nil
 	}
 	c.WlLock()
 	keyboard, err := c.Globals.Seat.GetKeyboard()
-	c.WlUnlock()
 	if err != nil {
+		c.WlUnlock()
 		return nil, err
 	}
 	r := &KeyboardRouter{
@@ -422,6 +443,8 @@ func NewKeyboard(c *Client) (*KeyboardRouter, error) {
 		handlers: make(map[*client.Surface]KeyHandler),
 		xkb:      newXKBState(),
 	}
+	c.keyboardRouter = r
+	c.WlUnlock()
 	keyboard.SetKeymapHandler(func(e client.KeyboardKeymapEvent) {
 		if e.Fd >= 0 {
 			data := readKeymap(e.Fd, e.Size)
@@ -442,16 +465,10 @@ func NewKeyboard(c *Client) (*KeyboardRouter, error) {
 		}
 	})
 	keyboard.SetEnterHandler(func(e client.KeyboardEnterEvent) {
-		r.mu.Lock()
-		r.focused = e.Surface
-		r.mu.Unlock()
+		r.enter(e.Surface)
 	})
 	keyboard.SetLeaveHandler(func(e client.KeyboardLeaveEvent) {
-		r.mu.Lock()
-		if r.focused == e.Surface {
-			r.focused = nil
-		}
-		r.mu.Unlock()
+		r.leave(e.Surface)
 	})
 	keyboard.SetKeyHandler(func(e client.KeyboardKeyEvent) {
 		if e.State != 1 {
@@ -518,9 +535,14 @@ func (r *KeyboardRouter) Close() {
 	}
 	if r.wlClient != nil {
 		r.wlClient.WlLock()
+		if r.wlClient.keyboardRouter == r {
+			r.wlClient.keyboardRouter = nil
+		}
 		if r.keyboard != nil {
 			r.wlClient.retireKeyboardLocked(r.keyboard.ID())
-			_ = r.keyboard.Release()
+			if r.wlClient.Globals.SeatVersion == 0 || r.wlClient.Globals.SeatVersion >= 3 {
+				_ = r.keyboard.Release()
+			}
 			r.keyboard = nil
 		}
 		r.wlClient.WlUnlock()

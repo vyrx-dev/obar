@@ -60,6 +60,7 @@ nfpms:
         dependencies:
           - libfreetype6
           - libfontconfig1
+          - fontconfig
           - libxkbcommon0
         recommends:
           - swaybg

@@ -206,3 +206,43 @@ func TestRequestFocus(t *testing.T) {
 		t.Fatal("async RequestFocus did not invoke Focus")
 	}
 }
+
+func TestOpenSkipsUnreachableSockets(t *testing.T) {
+	swaySrc := newFakeSource("sway", false)
+	wlSrc := newFakeSource("wayland", true)
+
+	src := openWith(openDeps{
+		getenv: func(k string) string {
+			switch k {
+			case "NIRI_SOCKET":
+				return "/tmp/stale-niri.sock"
+			case "SWAYSOCK":
+				return "/tmp/live-sway.sock"
+			default:
+				return ""
+			}
+		},
+		socketLive: func(path string) bool { return path == "/tmp/live-sway.sock" },
+		newNiri:    func() workspaces.Source { t.Fatal("stale NIRI_SOCKET should not be selected"); return nil },
+		newSway:    func(string) workspaces.Source { return swaySrc },
+		newWayland: func() workspaces.Source { return wlSrc },
+	})
+	if src != swaySrc {
+		t.Fatalf("got %v, want live swaySrc when NIRI_SOCKET is stale", src)
+	}
+
+	src = openWith(openDeps{
+		getenv: func(k string) string {
+			if k == "SWAYSOCK" {
+				return "/tmp/stale-sway.sock"
+			}
+			return ""
+		},
+		socketLive: func(string) bool { return false },
+		newSway:    func(string) workspaces.Source { t.Fatal("stale SWAYSOCK should not be selected"); return nil },
+		newWayland: func() workspaces.Source { return wlSrc },
+	})
+	if src != wlSrc {
+		t.Fatalf("got %v, want wlSrc when SWAYSOCK is stale", src)
+	}
+}
