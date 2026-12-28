@@ -79,28 +79,52 @@
     </header>
 
     <h2 id="requirements">Requirements</h2>
-    <p>Use a Linux Wayland compositor with <code>zwlr_layer_shell_v1</code>. obar needs Inter (regular 400 and semibold 600) and CaskaydiaCove Nerd Font. The website itself uses your installed system sans and mono fonts. Building from source needs Go 1.27+ with cgo enabled, a C compiler, <code>pkg-config</code>, and development headers for FreeType, fontconfig and libxkbcommon.</p>
-    <p>Workspaces auto-detect Niri through <code>$NIRI_SOCKET</code>, Sway through <code>$SWAYSOCK</code>, and any compositor whose version advertises Wayland's <code>ext_workspace_manager_v1</code> protocol (for example Sway 1.12+, COSMIC, Labwc, MangoWC and protocol-capable River, Wayfire or Hyprland builds). On compositors without a workspace backend, the workspace row stays hidden and the rest of the bar runs unchanged.</p>
+    <p>Use a Linux Wayland compositor with <code>zwlr_layer_shell_v1</code>. obar renders text with Inter (regular 400 and semibold 600) and module glyphs with CaskaydiaCove Nerd Font (optional; supported icon modules fall back to text labels when absent). Building from source needs Go 1.27+ with cgo enabled, a C compiler, <code>pkg-config</code>, and development headers for FreeType, fontconfig and libxkbcommon.</p>
+    <p>Workspaces auto-detect Niri through <code>$NIRI_SOCKET</code>, Sway through <code>$SWAYSOCK</code>, and compositors that expose Wayland's <code>ext_workspace_manager_v1</code> protocol with activation enabled. On compositors without a workspace backend, the workspace row stays hidden while the rest of the bar runs; on multi-display setups, OSD placement then follows the last hovered bar. Only Niri has been tested in daily desktop use so far, and Sway 1.12 has passed limited headless tests; see the <a href="index.html#planned">alpha testing matrix</a>.</p>
 
-    <h2 id="go">Build with Go</h2>
-    <p>From an available checkout, build the binary directly:</p>
+    <h2 id="go">Build from source</h2>
+    <p>Install the native development packages for your distribution, along with Go matching <code>go.mod</code> (1.27+):</p>
+
     <div class="code">
-      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <div class="code-head"><span>bash · Arch Linux</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">sudo pacman -S --needed go base-devel pkgconf freetype2 fontconfig libxkbcommon inter-font ttf-cascadia-code-nerd</code></pre>
+    </div>
+
+    <div class="code">
+      <div class="code-head"><span>bash · Debian / Ubuntu</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">sudo apt install build-essential pkg-config libfreetype-dev libfontconfig-dev fontconfig libxkbcommon-dev fonts-inter</code></pre>
+    </div>
+    <p>If your distribution packages an older Go release, install Go 1.27+ from <a href="https://go.dev/dl/">go.dev/dl <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> and install CaskaydiaCove Nerd Font into <code>~/.local/share/fonts</code>.</p>
+
+    <div class="code">
+      <div class="code-head"><span>bash · Fedora</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">sudo dnf install golang gcc pkgconf-pkg-config freetype-devel fontconfig-devel fontconfig libxkbcommon-devel rsms-inter-fonts</code></pre>
+    </div>
+
+    <div class="code">
+      <div class="code-head"><span>bash · openSUSE</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">sudo zypper install go gcc pkg-config freetype2-devel fontconfig-devel fontconfig libxkbcommon-devel inter-fonts</code></pre>
+    </div>
+
+    <p>Clone the repository, compile with cgo enabled and install the binary onto your <code>PATH</code>:</p>
+    <div class="code">
+      <div class="code-head"><span>bash · build and install</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">git clone https://github.com/vyrx-dev/obar
 cd obar
-CGO_ENABLED=1 go build -o obar ./cmd/obar</code></pre>
+CGO_ENABLED=1 go build -o obar ./cmd/obar
+install -Dm755 obar ~/.local/bin/obar</code></pre>
     </div>
-    <p>Put <code>obar</code> somewhere on your <code>PATH</code>, such as <code>~/.local/bin</code>, before wiring compositor autostart; see <a href="#launching">Launch obar</a>.</p>
+    <p>Verify the binary with <code>obar -version</code>, then wire compositor autostart under <a href="#launching">Launch obar</a>.</p>
 
     <h2 id="nix">Build with Nix</h2>
-    <p>On x86-64 Linux, the repository flake packages <code>obar</code> with the pinned Go toolchain and native libraries.</p>
+    <p>On NixOS or any x86-64 Linux with Nix flakes enabled, the repository flake packages <code>obar</code> with the pinned Go toolchain and native libraries.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">git clone https://github.com/vyrx-dev/obar
 cd obar
 nix build</code></pre>
     </div>
-    <p>The build writes <code>./result/bin/obar</code>. To hack on the code instead, enter the development shell and build into the checkout:</p>
+    <p>The build writes <code>./result/bin/obar</code>. To work on the code with the pinned development tools instead, enter the development shell:</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">nix develop
@@ -178,7 +202,7 @@ CGO_ENABLED=1 go build -o obar ./cmd/obar</code></pre>
     <p class="toc-label">On this page</p>
     <nav>
       <a href="#requirements">Requirements</a>
-      <a href="#go">Build with Go</a>
+      <a href="#go">Build from source</a>
       <a href="#nix">Build with Nix</a>
       <a href="#releases">Release packages</a>
       <a href="#launching">Launch obar</a>

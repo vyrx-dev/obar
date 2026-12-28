@@ -237,29 +237,31 @@ git diff --check</code></pre>
       </table>
     </div>
 
-    <h2 id="build">Build from source</h2>
-    <p>For a regular installation use <a href="installation.html">Installation</a>. To work on obar, clone the repository and use the Go toolchain or enter <code>nix develop</code> from the checkout on x86-64 Linux.</p>
+    <h2 id="build">Build and test locally</h2>
+    <p>Install the native build packages for your distribution (Go 1.27+ with cgo, a C compiler, <code>pkg-config</code>, FreeType, fontconfig and <code>libxkbcommon</code> headers) listed on the <a href="installation.html#go">Installation</a> page. Running the full test suite also uses <code>dbus-daemon</code> for private session-bus tests, optional <code>golangci-lint</code> v2 for linting, and <code>python3</code> plus <code>node</code> for the website checks.</p>
     <div class="code">
-      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <div class="code-head"><span>bash · standard Linux</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">git clone https://github.com/vyrx-dev/obar
 cd obar
 CGO_ENABLED=1 go build -o obar ./cmd/obar
-./obar -version</code></pre>
+./obar -version
+CGO_ENABLED=1 go test -race -count=1 ./...</code></pre>
     </div>
+    <p>If your environment uses a deep <code>TMPDIR</code> path, prefix <code>TMPDIR=/tmp</code> so Unix socket fixtures stay within Linux's 108-byte socket path limit. On NixOS or Linux with Nix flakes, enter <code>nix develop</code> instead to get the pinned Go toolchain, headers, <code>dbus-daemon</code> and <code>golangci-lint</code> automatically.</p>
 
     <h2 id="skills">Development guides</h2>
     <p>Keep changes small, match the surrounding code and follow the package map and invariants above. Run the verification gates below before opening a pull request.</p>
 
     <h2 id="verification">Verification gates</h2>
-    <p>Run these before finishing a code change. On Nix, enter <code>nix develop</code> or prefix each command with <code>nix develop --command</code>.</p>
+    <p>Run these before opening a pull request. On standard Linux, run them directly once the dependencies above are installed; on Nix, enter <code>nix develop</code> or prefix each command with <code>nix develop --command</code>.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">gofmt -l cmd internal
-go vet ./...
-go vet -tags websitecapture ./...
-go build ./...
-go build -tags websitecapture ./...
-go test -race -count=1 ./...
+CGO_ENABLED=1 go vet ./...
+CGO_ENABLED=1 go vet -tags websitecapture ./...
+CGO_ENABLED=1 go build ./...
+CGO_ENABLED=1 go build -tags websitecapture ./...
+TMPDIR=/tmp CGO_ENABLED=1 go test -race -count=1 ./...
 golangci-lint run ./...
 golangci-lint run --build-tags websitecapture ./...
 
@@ -325,7 +327,7 @@ XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
       <li><strong>Run the gates.</strong> Run formatting, vet, build, race tests and lint, plus the website checks for documentation edits, and measure idle if the change can wake the process.</li>
       <li><strong>Open a pull request.</strong> Describe the user-visible behavior and the invariant it respects, and link the issue if there is one. Reviewers look for hidden timers, unbounded work and theme drift before style.</li>
     </ol>
-    <p>Documentation corrections, hermetic tests for existing backends, missing-glyph fallbacks and small card accessibility fixes are welcome. New modules are welcome too after reading the <a href="extending.html">Extending obar</a> walkthrough; the four-package wiring is the review surface.</p>
+    <p>Documentation corrections, real-desktop compositor reports, hermetic tests for existing backends, missing-glyph fallbacks and small card accessibility fixes are welcome. New feature proposals belong in <a href="https://github.com/vyrx-dev/obar/discussions/categories/ideas">Ideas <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> before opening a pull request.</p>
 
     <nav class="pager" aria-label="Previous page">
       <a class="prev" href="extending.html">
@@ -344,7 +346,7 @@ XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
       <a href="#packages">Package map</a>
       <a href="#extending">Extending obar</a>
       <a href="#invariants">Engineering invariants</a>
-      <a href="#build">Build from source</a>
+      <a href="#build">Build and test locally</a>
       <a href="#skills">Development guides</a>
       <a href="#verification">Verification gates</a>
       <a href="#benchmarks">Measured resource evidence</a>
