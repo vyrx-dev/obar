@@ -1,6 +1,7 @@
 package wl
 
 import (
+	"bytes"
 	"encoding/binary"
 	"net"
 	"testing"
@@ -49,6 +50,19 @@ func readWireMsgs(t *testing.T, conn *net.UnixConn) []lifecycleWireMsg {
 
 func newLifecycleSurface(t *testing.T, version uint32) (*testWaylandSocket, *LayerSurface) {
 	t.Helper()
+	return newLifecycleSurfaceWithOptions(t, version, SurfaceOptions{
+		Layer:         LayerTop,
+		Anchor:        AnchorTop,
+		Width:         280,
+		Height:        180,
+		ExclusiveZone: -1,
+		Keyboard:      KeyboardExclusive,
+		Namespace:     "obar-test",
+	})
+}
+
+func newLifecycleSurfaceWithOptions(t *testing.T, version uint32, opts SurfaceOptions) (*testWaylandSocket, *LayerSurface) {
+	t.Helper()
 	socket := newTestWaylandSocket(t)
 	disp := client.NewDisplay(socket.ctx)
 	comp := client.NewCompositor(socket.ctx)
@@ -65,15 +79,7 @@ func newLifecycleSurface(t *testing.T, version uint32) (*testWaylandSocket, *Lay
 		},
 	}
 
-	surf, err := NewLayerSurface(c, SurfaceOptions{
-		Layer:         LayerTop,
-		Anchor:        AnchorTop,
-		Width:         280,
-		Height:        180,
-		ExclusiveZone: -1,
-		Keyboard:      KeyboardExclusive,
-		Namespace:     "obar-test",
-	})
+	surf, err := NewLayerSurface(c, opts)
 	if err != nil {
 		t.Fatalf("NewLayerSurface: %v", err)
 	}
@@ -210,7 +216,7 @@ func TestNewLayerSurfaceRejectsRemovedOutput(t *testing.T) {
 			LayerShell: layershell.NewLayerShell(socket.ctx),
 		},
 	}
-	removed := &Output{displayName: "DP-1", removed: true}
+	removed := &Output{outputCore: outputCore{displayName: "DP-1"}, removed: true}
 	if _, err := NewLayerSurface(c, SurfaceOptions{Output: removed}); err == nil {
 		t.Fatal("NewLayerSurface accepted an already-removed output")
 	}
@@ -309,9 +315,133 @@ func TestOutputModeIgnoresNonCurrentMode(t *testing.T) {
 	// Non-current preferred mode must not overwrite the active current mode.
 	sendMode(uint32(client.OutputModePreferred), 3840, 2160)
 	sendMode(0, 1280, 720)
+	out.WL.Dispatch(2, -1, nil)
 
 	info := out.Snapshot()
 	if info.Width != 2560 || info.Height != 1440 {
 		t.Fatalf("output size = %dx%d, want 2560x1440", info.Width, info.Height)
+	}
+}
+
+func TestConfigureResolvesZeroAxesInLogicalPixels(t *testing.T) {
+	_, surf := newLifecycleSurfaceWithOptions(t, 4, SurfaceOptions{Anchor: 15, Scale: 1, SingleBuffer: true})
+	defer surf.Destroy()
+	configure := func(w, h uint32) { surf.layerSurf.Dispatch(0, -1, wireWords(17, w, h)) }
+	configure(0, 0)
+	if _, _, ok := surf.ConfiguredLogicalSize(); ok || surf.bufA != nil {
+		t.Fatal("unresolved configure became drawable")
+	}
+	surf.output = &Output{outputCore: outputCore{width: 2560, height: 1440, scale: 2}, logical: outputSize{1706, 960}}
+	for _, tc := range []struct {
+		w, h         uint32
+		wantW, wantH int32
+	}{
+		{0, 0, 1706, 960}, {0, 700, 1706, 700}, {1500, 0, 1500, 960},
+	} {
+		configure(tc.w, tc.h)
+		if w, h, ok := surf.ConfiguredLogicalSize(); !ok || w != tc.wantW || h != tc.wantH {
+			t.Fatalf("configure %+v -> %dx%d, ok=%v", tc, w, h, ok)
+		}
+	}
+	surf.output = nil
+	configure(0, 0)
+	if w, h, ok := surf.ConfiguredLogicalSize(); !ok || w != 1500 || h != 960 {
+		t.Fatalf("lost previous extent %dx%d, ok=%t", w, h, ok)
+	}
+	surf.requestedWidth, surf.requestedHeight = 240, 54
+	surf.output = &Output{logical: outputSize{1706, 960}}
+	configure(0, 0)
+	if w, h, ok := surf.ConfiguredLogicalSize(); !ok || w != 240 || h != 54 {
+		t.Fatalf("request not preferred: %dx%d, ok=%t", w, h, ok)
+	}
+}
+
+func TestCatcherWireAndConfiguredSize(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		top, bottom int32
+		want        []byte
+	}{
+		{"top", 58, 0, wireWords(0, 58, 1706, 902)},
+		{"bottom", 0, 58, wireWords(0, 0, 1706, 902)},
+		{"consumed", 960, 0, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sock, surf := newLifecycleSurfaceWithOptions(t, 4, SurfaceOptions{
+				Anchor: AnchorTop | AnchorBottom | AnchorLeft | AnchorRight, Layer: LayerTop,
+				ExclusiveZone: -1, Keyboard: KeyboardNone, Scale: 1, SingleBuffer: true,
+				InputExcludeTop: tc.top, InputExcludeBottom: tc.bottom,
+			})
+			surf.Draw = func([]byte, int32, int32, int32, int32) {}
+			checkState := func(msgs []lifecycleWireMsg) {
+				t.Helper()
+				want := map[uint16][]byte{0: wireWords(0, 0), 1: wireWords(15), 2: wireWords(^uint32(0)), 4: wireWords(0)}
+				for _, msg := range msgs {
+					if msg.objectID != surf.layerSurf.ID() {
+						continue
+					}
+					if payload, ok := want[msg.opcode]; ok {
+						if !bytes.Equal(msg.payload, payload) {
+							t.Fatalf("layer request %+v, want %v", msg, payload)
+						}
+						delete(want, msg.opcode)
+					}
+					if msg.opcode == 3 && !bytes.Equal(msg.payload, wireWords(0, 0, 0, 0)) {
+						t.Fatal("non-zero margin")
+					}
+				}
+				if len(want) != 0 {
+					t.Fatalf("missing layer state %v", want)
+				}
+			}
+			checkState(readWireMsgs(t, sock.server))
+			surf.Hide()
+			surf.layerSurf.Dispatch(0, -1, wireWords(10, 1706, 960))
+			if _, _, ok := surf.ConfiguredLogicalSize(); ok {
+				t.Fatal("hidden configure exposed")
+			}
+			_ = readWireMsgs(t, sock.server)
+			surf.Show()
+			msgs := readWireMsgs(t, sock.server)
+			checkState(msgs)
+			if w, h, ok := surf.ConfiguredLogicalSize(); !ok || w != 1706 || h != 960 {
+				t.Fatalf("retained configure = %dx%d, ok=%t", w, h, ok)
+			}
+			var region uint32
+			var added []byte
+			for _, msg := range msgs {
+				if msg.objectID == surf.client.Globals.Compositor.ID() && msg.opcode == 1 {
+					region = binary.NativeEndian.Uint32(msg.payload)
+				}
+				if msg.objectID == region && msg.opcode == 1 {
+					added = append(added, msg.payload...)
+				}
+				if msg.objectID == region && msg.opcode == 2 {
+					t.Fatal("bar excluded twice")
+				}
+			}
+			if region == 0 || !bytes.Equal(added, tc.want) {
+				t.Fatalf("region %d add = %v, want %v", region, added, tc.want)
+			}
+			buf := surf.bufA
+			if buf == nil || surf.bufB != nil || len(buf.Data) != 1706*960*4 {
+				t.Fatal("expected one logical-resolution buffer")
+			}
+			surf.Hide()
+			surf.Show()
+			surf.layerSurf.Dispatch(0, -1, wireWords(11, 1200, 800))
+			if _, _, ok := surf.ConfiguredLogicalSize(); ok {
+				t.Fatal("stale configure accepted before unmap barrier")
+			}
+			checkState(readWireMsgs(t, sock.server))
+			buf.Buffer.Dispatch(0, -1, nil)
+			if buf.Data != nil || buf.Buffer != nil || surf.bufA != nil {
+				t.Fatal("buffer survived compositor release")
+			}
+			surf.Destroy()
+			if _, _, ok := surf.ConfiguredLogicalSize(); ok {
+				t.Fatal("destroyed surface exposed")
+			}
+		})
 	}
 }

@@ -258,21 +258,13 @@ func NewLayerSurface(c *Client, opts SurfaceOptions) (*LayerSurface, error) {
 		}
 		_ = layer.AckConfigure(e.Serial)
 
-		w, h := int32(e.Width), int32(e.Height)
-		if w == 0 {
-			w = b.requestedWidth
-			if w == 0 {
-				w = b.outputWidthLocked()
-			}
-		}
-		if h == 0 {
-			h = b.requestedHeight
-			if h == 0 {
-				h = b.outputHeightLocked()
-			}
-		}
+		w, h := b.resolveSizeLocked(int32(e.Width), int32(e.Height))
 		b.logicalW, b.logicalH = w, h
-		b.configured = true
+		b.configured = w > 0 && h > 0
+		if !b.configured {
+			c.WlUnlock()
+			return
+		}
 		// Hiding before the first paint does not reset the role. Keep the
 		// configure for Show, but defer input, buffers and drawing until then.
 		if b.hidden {
@@ -300,22 +292,42 @@ func NewLayerSurface(c *Client, opts SurfaceOptions) (*LayerSurface, error) {
 	return b, nil
 }
 
-func (b *LayerSurface) outputWidthLocked() int32 {
-	if b.output != nil {
-		if info := b.output.Snapshot(); info.Width > 0 {
-			return info.Width / b.Scale
+// resolveSizeLocked leaves the requested stretch axes intact for remapping.
+// A zero configure lets us choose each axis independently in logical pixels.
+func (b *LayerSurface) resolveSizeLocked(w, h int32) (int32, int32) {
+	if w == 0 {
+		w = b.requestedWidth
+	}
+	if h == 0 {
+		h = b.requestedHeight
+	}
+	if (w == 0 || h == 0) && b.output != nil {
+		info := b.output.Snapshot()
+		if w == 0 {
+			w = info.LogicalWidth
+		}
+		if h == 0 {
+			h = info.LogicalHeight
 		}
 	}
-	return b.logicalW
+	if w <= 0 {
+		w = b.logicalW
+	}
+	if h <= 0 {
+		h = b.logicalH
+	}
+	return w, h
 }
 
-func (b *LayerSurface) outputHeightLocked() int32 {
-	if b.output != nil {
-		if info := b.output.Snapshot(); info.Height > 0 {
-			return info.Height / b.Scale
-		}
+// ConfiguredLogicalSize reports the current visible surface extent, including
+// a configure retained while hidden and applied by Show.
+func (b *LayerSurface) ConfiguredLogicalSize() (w, h int32, ok bool) {
+	b.client.WlLock()
+	defer b.client.WlUnlock()
+	if b.layerSurf == nil || b.hidden || !b.configured || b.logicalW <= 0 || b.logicalH <= 0 {
+		return 0, 0, false
 	}
-	return b.logicalH
+	return b.logicalW, b.logicalH, true
 }
 
 // Realize commits the initial state so the compositor sends the first
@@ -991,12 +1003,10 @@ func (b *LayerSurface) setInputLocked(enabled bool) {
 				}
 			}
 		} else {
-			_ = region.Add(0, 0, width, height)
-			if b.inputExcludeTop > 0 && height > b.inputExcludeTop {
-				_ = region.Subtract(0, 0, width, b.inputExcludeTop)
-			}
-			if b.inputExcludeBottom > 0 && height > b.inputExcludeBottom {
-				_ = region.Subtract(0, height-b.inputExcludeBottom, width, b.inputExcludeBottom)
+			top := max(0, b.inputExcludeTop)
+			bottom := height - max(0, b.inputExcludeBottom)
+			if width > 0 && bottom > top {
+				_ = region.Add(0, top, width, bottom-top)
 			}
 		}
 	}

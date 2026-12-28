@@ -122,18 +122,19 @@ func overlayInset(placement theme.OverlayPlacement) (theme.BarPosition, int32) {
 	return edge, inset
 }
 
-// layerGeometry is the pure part of the layer-shell setup: the anchor for the
-// capsule's edge, the left margin that centres it, and the top or bottom margin
-// Origin measured.
+// A single vertical anchor lets layer-shell centre the capsule horizontally.
+// Only a narrow output needs an explicit left margin to preserve the inset.
 func layerGeometry(outputWidth, outputHeight int32, placement theme.OverlayPlacement) (anchor uint32, marginLeft, marginTop, marginBottom int32) {
-	x, _ := Origin(outputWidth, outputHeight, placement)
-	marginLeft = x
+	if outputWidth > 0 && outputWidth < theme.OSDWidth+2*theme.OSDEdgeInset {
+		anchor = wl.AnchorLeft
+		marginLeft, _ = Origin(outputWidth, outputHeight, placement)
+	}
 	edge, inset := overlayInset(placement)
 	if edge == theme.BarTop {
-		anchor = uint32(wl.AnchorLeft | wl.AnchorTop)
+		anchor |= wl.AnchorTop
 		marginTop = inset
 	} else {
-		anchor = uint32(wl.AnchorLeft | wl.AnchorBottom)
+		anchor |= wl.AnchorBottom
 		marginBottom = inset
 	}
 	return anchor, marginLeft, marginTop, marginBottom

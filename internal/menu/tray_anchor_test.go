@@ -112,3 +112,22 @@ func TestSetPageReanchorsTheTrayCard(t *testing.T) {
 		t.Fatalf("page swap changed the stored anchor x to %d", m.anchorLeft)
 	}
 }
+
+func TestTrayPageWidthsClampAndRestoreIconPosition(t *testing.T) {
+	const screenW = 1706
+	m := &Menu{open: true, scale: 2, anchor: AnchorAt, anchorLeft: 1400, cardWidth: 260, maxHeight: 600}
+	defer m.stopAnimationLocked()
+	for _, tc := range []struct {
+		width, left             int32
+		leftBorder, rightBorder bool
+	}{
+		{260, 1400, true, true}, {460, 1246, true, false}, {1800, 0, false, false}, {260, 1400, true, true},
+	} {
+		m.SetPage(Header{}, []Item{{ID: "back", Label: "Back"}}, tc.width)
+		left := m.settledLeft(screenW)
+		l, r := sideBorders(m.anchor, left, m.cardWidth, screenW)
+		if left != tc.left || l != tc.leftBorder || r != tc.rightBorder || m.anchorLeft != 1400 {
+			t.Fatalf("width %d: left %d, borders %t/%t, icon %d", tc.width, left, l, r, m.anchorLeft)
+		}
+	}
+}

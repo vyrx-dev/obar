@@ -14,6 +14,7 @@ import (
 	"github.com/rajveermalviya/go-wayland/wayland/client"
 
 	"github.com/vyrx-dev/obar/internal/wl/proto/backgroundeffect"
+	"github.com/vyrx-dev/obar/internal/wl/proto/xdgoutput"
 )
 
 // Client is the Wayland connection plus the globals the bar needs.
@@ -30,19 +31,23 @@ type Client struct {
 
 	wlMu sync.Mutex
 
-	pending          []global
-	Globals          Globals
-	seatCaps         atomic.Uint32
-	bgEffectCaps     atomic.Uint32
-	bgEffectGen      atomic.Uint64
-	bgEffectRemoved  atomic.Bool
-	bgEffectName     uint32
-	workspaceGlobals []global
-	workspaces       *workspaceSource
-	pendingFDs       []int
-	retiredKeyboards map[uint32]struct{}
-	pointerRouter    *PointerRouter
-	keyboardRouter   *KeyboardRouter
+	pending                    []global
+	globalsResolved            bool // process hotplug during the second roundtrip, before live
+	xdgManager                 *xdgoutput.ZxdgOutputManagerV1
+	xdgManagerName, xdgVersion uint32
+	xdgErrorOnce               sync.Once
+	Globals                    Globals
+	seatCaps                   atomic.Uint32
+	bgEffectCaps               atomic.Uint32
+	bgEffectGen                atomic.Uint64
+	bgEffectRemoved            atomic.Bool
+	bgEffectName               uint32
+	workspaceGlobals           []global
+	workspaces                 *workspaceSource
+	pendingFDs                 []int
+	retiredKeyboards           map[uint32]struct{}
+	pointerRouter              *PointerRouter
+	keyboardRouter             *KeyboardRouter
 
 	outputsMu    sync.Mutex
 	outputEvents chan OutputEvent
@@ -146,6 +151,7 @@ func Connect() (*Client, error) {
 		outputEvents: make(chan OutputEvent, 64),
 	}
 
+	c.WlLock()
 	disp.SetErrorHandler(func(e client.DisplayErrorEvent) {
 		id := uint32(0)
 		if e.ObjectId != nil {
@@ -159,6 +165,7 @@ func Connect() (*Client, error) {
 		delete(c.retiredKeyboards, e.Id)
 		c.WlUnlock()
 	})
+	c.WlUnlock()
 
 	if err := c.bindRegistry(); err != nil {
 		return nil, err
@@ -303,18 +310,23 @@ func (c *Client) resolveSurfaceFocusLocked(sender client.Proxy, opcode uint32, d
 }
 
 func (c *Client) Roundtrip() error {
+	c.WlLock()
 	cb, err := c.display.Sync()
 	if err != nil {
+		c.WlUnlock()
 		return err
 	}
 	done := false
 	cb.SetDoneHandler(func(client.CallbackDoneEvent) { done = true })
+	c.WlUnlock()
 	for !done {
 		if err := c.Dispatch(); err != nil {
 			return err
 		}
 	}
+	c.WlLock()
 	_ = cb.Destroy()
+	c.WlUnlock()
 	return nil
 }
 

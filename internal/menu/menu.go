@@ -1401,11 +1401,7 @@ func (m *Menu) openLocked(header Header, items []Item) error {
 	m.stopWallpaperAnimationLocked()
 	m.resetContentLocked(header, items)
 
-	screenWidth := int32(0)
-	if info := m.output.Snapshot(); info.Width > 0 {
-		screenWidth = info.Width / m.scale
-	}
-	x := m.settledLeft(screenWidth)
+	x := m.settledLeft(m.output.Snapshot().LogicalWidth)
 	m.popupX = x
 	m.height = m.clampedCardHeightLocked(header, items)
 	m.storeDrawStateLocked()
@@ -1606,9 +1602,7 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 	oldPopupX := m.popupX
 	screenWidth := int32(0)
 	if m.output != nil {
-		if info := m.output.Snapshot(); info.Width > 0 && m.scale > 0 {
-			screenWidth = info.Width / m.scale
-		}
+		screenWidth = m.output.Snapshot().LogicalWidth
 	}
 	if width >= 80 && width != m.cardWidth {
 		m.cardWidth = width
@@ -1760,31 +1754,33 @@ func (m *Menu) cardTopLocked(screenHeight, cardHeight int32) int32 {
 	return m.placement.Offset()
 }
 
-func (m *Menu) createLocked(x, height int32) error {
-	info := m.output.Snapshot()
-	screenWidth, screenHeight := info.Width/m.scale, info.Height/m.scale
-	if screenWidth <= 0 || screenHeight <= 0 {
-		return fmt.Errorf("menu: output has no size")
-	}
+func (m *Menu) catcherOptions() wl.SurfaceOptions {
 	catcherTop, catcherBottom := m.barOffsets()
-	top, bottom := m.popupOffsets()
-
-	catcher, err := wl.NewLayerSurface(m.client, wl.SurfaceOptions{
+	return wl.SurfaceOptions{
 		Output:        m.output,
 		Namespace:     "obar-menu-catcher",
-		Anchor:        wl.AnchorTop | wl.AnchorLeft,
-		Width:         screenWidth,
-		Height:        screenHeight,
+		Anchor:        wl.AnchorTop | wl.AnchorBottom | wl.AnchorLeft | wl.AnchorRight,
+		Width:         0,
+		Height:        0,
 		ExclusiveZone: -1,
 		Layer:         wl.LayerTop,
 		Keyboard:      wl.KeyboardNone,
-		Scale:         m.scale,
+		Scale:         1, // The transparent catcher needs no HiDPI detail.
 		SingleBuffer:  true,
 		// Leave the bar strip clickable so a second module click reaches the
 		// bar and can close the menu without moving the cursor.
 		InputExcludeTop:    catcherTop,
 		InputExcludeBottom: catcherBottom,
-	})
+	}
+}
+
+func (m *Menu) createLocked(x, height int32) error {
+	info := m.output.Snapshot()
+	if info.LogicalWidth <= 0 || info.LogicalHeight <= 0 {
+		return fmt.Errorf("menu: output has no size")
+	}
+	top, bottom := m.popupOffsets()
+	catcher, err := wl.NewLayerSurface(m.client, m.catcherOptions())
 	if err != nil {
 		return err
 	}
@@ -1827,7 +1823,11 @@ func (m *Menu) createLocked(x, height int32) error {
 	m.catcher, m.popup = catcher, popup
 	if m.pointer != nil {
 		m.pointer.On(catcher.Surface(), func(x, y int32, button uint32, _ uint64) {
-			if m.catcherPress(x, y, button) {
+			_, h, ok := catcher.ConfiguredLogicalSize()
+			if !ok {
+				h = m.output.Snapshot().LogicalHeight
+			}
+			if m.catcherPressOn(x, y, h, button) {
 				return
 			}
 			m.Close()
@@ -1854,19 +1854,11 @@ func (m *Menu) createLocked(x, height int32) error {
 	return nil
 }
 
-// catcherPress forwards a click inside the card and lets anything outside
+// catcherPressOn forwards a click inside the card and lets anything outside
 // close the menu. In prompt mode only the compact prompt card counts as
 // inside; right-clicks inside it are ignored, outside clicks of either button
 // use the unified module-anchored close.
-func (m *Menu) catcherPress(x, y int32, button uint32) bool {
-	var info wl.OutputInfo
-	if m.output != nil {
-		info = m.output.Snapshot()
-	}
-	return m.catcherPressOn(x, y, info.Height, button)
-}
-
-func (m *Menu) catcherPressOn(x, y, outputHeight int32, button uint32) bool {
+func (m *Menu) catcherPressOn(x, y, screenHeight int32, button uint32) bool {
 	m.mu.Lock()
 	if !m.open {
 		m.mu.Unlock()
@@ -1876,10 +1868,6 @@ func (m *Menu) catcherPressOn(x, y, outputHeight int32, button uint32) bool {
 		// A right click closes the editor card like any other card.
 		m.mu.Unlock()
 		return false
-	}
-	screenHeight := int32(0)
-	if m.scale > 0 {
-		screenHeight = outputHeight / m.scale
 	}
 	if m.prompt != nil {
 		promptHeight := m.promptCardHeight(m.prompt != nil && m.prompt.error != "")
@@ -2496,9 +2484,7 @@ func (m *Menu) storeDrawStateLocked() {
 	}
 	screenWidth := int32(0)
 	if m.output != nil {
-		if info := m.output.Snapshot(); info.Width > 0 && m.scale > 0 {
-			screenWidth = info.Width / m.scale
-		}
+		screenWidth = m.output.Snapshot().LogicalWidth
 	}
 	borderLeft, borderRight := sideBorders(m.anchor, m.popupX, m.cardWidth, screenWidth)
 	m.drawState.Store(&drawState{
@@ -6833,14 +6819,14 @@ func (m *Menu) cardHeightLimitLocked() int32 {
 	if m.output == nil {
 		return m.maxHeight
 	}
-	return cardHeightLimit(m.maxHeight, m.output.Snapshot().Height, m.scale, m.placement)
+	return cardHeightLimit(m.maxHeight, m.output.Snapshot().LogicalHeight, m.placement)
 }
 
-func cardHeightLimit(limit, outputHeight, scale int32, placement theme.BarPlacement) int32 {
-	if outputHeight <= 0 || scale <= 0 {
+func cardHeightLimit(limit, outputHeight int32, placement theme.BarPlacement) int32 {
+	if outputHeight <= 0 {
 		return limit
 	}
-	return min(limit, max(1, outputHeight/scale-placement.Offset()-theme.MenuScreenSideInset))
+	return min(limit, max(1, outputHeight-placement.Offset()-theme.MenuScreenSideInset))
 }
 
 // clampedCardHeight keeps a long list on screen and caps it at the menu's own

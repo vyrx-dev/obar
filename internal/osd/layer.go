@@ -28,8 +28,8 @@ func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placemen
 	if scale < 1 {
 		scale = 1
 	}
-	logicalWidth := info.Width / scale
-	logicalHeight := info.Height / scale
+	logicalWidth := info.LogicalWidth
+	logicalHeight := info.LogicalHeight
 	if logicalWidth <= 0 || logicalHeight <= 0 {
 		return nil, fmt.Errorf("output %q has no geometry", info.DisplayName)
 	}

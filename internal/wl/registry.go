@@ -6,12 +6,14 @@ package wl
 import (
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 
 	"github.com/rajveermalviya/go-wayland/wayland/client"
 
 	"github.com/vyrx-dev/obar/internal/wl/proto/backgroundeffect"
 	"github.com/vyrx-dev/obar/internal/wl/proto/layershell"
+	"github.com/vyrx-dev/obar/internal/wl/proto/xdgoutput"
 )
 
 type global struct {
@@ -63,55 +65,60 @@ type Output struct {
 	removed bool
 
 	mu          sync.Mutex
-	displayName string
-	description string
-	scale       int32
-	width       int32
-	height      int32
-	transform   client.OutputTransform
+	outputCore  // committed wl_output properties
+	pendingCore outputCore
 	ready       bool
+	emitted     OutputInfo
 
-	// Last values already announced to the main loop, so a repeated wl_output
-	// done does not recreate the bar unless something visible changed.
-	emittedScale     int32
-	emittedName      string
-	emittedWidth     int32
-	emittedHeight    int32
-	emittedTransform client.OutputTransform
+	xdg                     *xdgoutput.ZxdgOutputV1
+	xdgVersion              uint32
+	logical, pendingLogical outputSize
 }
 
-// OutputInfo is a consistent copy of an output's mutable properties. Width and
-// Height are the logical size after the output transform, so a rotated monitor
-// reports 1080x1920 rather than its 1920x1080 mode.
+type outputCore struct {
+	displayName, description string
+	scale, width, height     int32
+	transform                client.OutputTransform
+}
+
+type outputSize struct{ width, height int32 }
+
+// OutputInfo reports transformed mode pixels in Width and Height. LogicalWidth
+// and LogicalHeight are desktop coordinates, estimated from the integer buffer
+// scale when the compositor hasn't supplied a usable xdg-output size.
 type OutputInfo struct {
-	DisplayName string
-	Description string
-	Scale       int32
-	Width       int32
-	Height      int32
-	Transform   client.OutputTransform
-	Ready       bool
+	DisplayName                 string
+	Description                 string
+	Scale                       int32
+	Width, Height               int32
+	LogicalWidth, LogicalHeight int32
+	Transform                   client.OutputTransform
+	Ready                       bool
 }
 
 func (o *Output) Snapshot() OutputInfo {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	width, height := logicalOutputSize(o.width, o.height, o.transform)
+	return o.snapshotLocked()
+}
+
+func (o *Output) snapshotLocked() OutputInfo {
+	w, h := transformedModeSize(o.width, o.height, o.transform)
+	logical := o.logical
+	if logical.width <= 0 || logical.height <= 0 {
+		scale := max(1, o.scale)
+		logical = outputSize{w / scale, h / scale}
+	}
 	return OutputInfo{
-		DisplayName: o.displayName,
-		Description: o.description,
-		Scale:       o.scale,
-		Width:       width,
-		Height:      height,
-		Transform:   o.transform,
-		Ready:       o.ready,
+		DisplayName: o.displayName, Description: o.description, Scale: o.scale,
+		Width: w, Height: h, LogicalWidth: logical.width, LogicalHeight: logical.height,
+		Transform: o.transform, Ready: o.ready,
 	}
 }
 
-// logicalOutputSize applies the wl_output transform to the mode size. A
-// 90/270-degree rotation swaps the axes; 180 and the flipped variants keep the
-// mode dimensions.
-func logicalOutputSize(width, height int32, transform client.OutputTransform) (int32, int32) {
+// transformedModeSize swaps the mode axes for quarter turns. xdg-output
+// logical sizes already include this transform.
+func transformedModeSize(width, height int32, transform client.OutputTransform) (int32, int32) {
 	switch transform {
 	case client.OutputTransform90, client.OutputTransform270,
 		client.OutputTransformFlipped90, client.OutputTransformFlipped270:
@@ -122,6 +129,8 @@ func logicalOutputSize(width, height int32, transform client.OutputTransform) (i
 }
 
 func (c *Client) bindRegistry() error {
+	c.WlLock()
+	defer c.WlUnlock()
 	reg, err := c.display.GetRegistry()
 	if err != nil {
 		return fmt.Errorf("get_registry: %w", err)
@@ -129,28 +138,23 @@ func (c *Client) bindRegistry() error {
 	c.registry = reg
 
 	reg.SetGlobalHandler(func(e client.RegistryGlobalEvent) {
-		if e.Interface == "ext_workspace_manager_v1" {
-			g := global{name: e.Name, iface: e.Interface, version: e.Version}
-			c.WlLock()
+		g := global{name: e.Name, iface: e.Interface, version: e.Version}
+		c.WlLock()
+		defer c.WlUnlock()
+		switch {
+		case g.iface == "ext_workspace_manager_v1":
 			c.addWorkspaceGlobalLocked(g)
 			if c.workspaces != nil {
 				c.workspaces.onGlobalAdvertisedLocked(g)
 			}
-			c.WlUnlock()
-			return
-		}
-		if !c.live {
-			c.pending = append(c.pending, global{name: e.Name, iface: e.Interface, version: e.Version})
-			return
-		}
-		switch e.Interface {
-		case "wl_output":
-			c.WlLock()
-			_, err := c.bindOutputLocked(global{name: e.Name, iface: e.Interface, version: e.Version})
-			c.WlUnlock()
-			if err != nil {
+		case !c.globalsResolved:
+			c.pending = append(c.pending, g)
+		case g.iface == "wl_output":
+			if _, err := c.bindOutputLocked(g); err != nil {
 				fmt.Fprintf(os.Stderr, "obar: bind late wl_output: %v\n", err)
 			}
+		case g.iface == "zxdg_output_manager_v1":
+			c.bindXdgManagerLocked(g)
 		}
 	})
 	reg.SetGlobalRemoveHandler(func(e client.RegistryGlobalRemoveEvent) {
@@ -159,6 +163,26 @@ func (c *Client) bindRegistry() error {
 			return
 		}
 		c.WlLock()
+		if !c.globalsResolved {
+			c.pending = slices.DeleteFunc(c.pending, func(g global) bool { return g.name == e.Name })
+		}
+		if c.xdgManager != nil && c.xdgManagerName == e.Name {
+			var changed []*Output
+			for _, out := range c.OutputsSnapshot() {
+				if out.detachXdgLocked() {
+					changed = append(changed, out)
+				}
+			}
+			_ = c.xdgManager.Destroy()
+			c.xdgManager, c.xdgManagerName, c.xdgVersion = nil, 0, 0
+			c.WlUnlock()
+			if c.live {
+				for _, out := range changed {
+					c.emitOutputEvent(OutputEvent{Kind: OutputChanged, Output: out})
+				}
+			}
+			return
+		}
 		c.removeWorkspaceGlobalLocked(e.Name)
 		if c.workspaces != nil && c.workspaces.onGlobalRemoveLocked(e.Name) {
 			if len(c.workspaceGlobals) > 0 {
@@ -174,12 +198,15 @@ func (c *Client) bindRegistry() error {
 			if c.workspaces != nil {
 				c.workspaces.onOutputRemovedLocked(out)
 			}
+			out.detachXdgLocked()
 			if out.version == 0 || out.version >= 3 {
 				_ = out.WL.Release()
+			} else {
+				c.ctx.Unregister(out.WL)
 			}
 		}
 		c.WlUnlock()
-		if out != nil {
+		if out != nil && c.live {
 			c.emitOutputEvent(OutputEvent{Kind: OutputRemoved, Output: out})
 		}
 	})
@@ -187,6 +214,13 @@ func (c *Client) bindRegistry() error {
 }
 
 func (c *Client) resolveGlobals() error {
+	c.WlLock()
+	defer c.WlUnlock()
+	for _, g := range c.pending {
+		if g.iface == "zxdg_output_manager_v1" {
+			c.bindXdgManagerLocked(g)
+		}
+	}
 	for _, g := range c.pending {
 		switch g.iface {
 		case "wl_compositor":
@@ -247,6 +281,7 @@ func (c *Client) resolveGlobals() error {
 		}
 	}
 	c.pending = nil
+	c.globalsResolved = true
 
 	if c.Globals.Compositor == nil {
 		return fmt.Errorf("compositor did not advertise wl_compositor")
@@ -260,68 +295,157 @@ func (c *Client) resolveGlobals() error {
 	return nil
 }
 
+func (c *Client) xdgError(err error) {
+	c.xdgErrorOnce.Do(func() {
+		fmt.Fprintf(os.Stderr, "obar: xdg-output unavailable, estimating logical size: %v\n", err)
+	})
+}
+
+func (c *Client) bindXdgManagerLocked(g global) {
+	if c.xdgManager != nil || g.version == 0 {
+		return
+	}
+	mgr := xdgoutput.NewZxdgOutputManagerV1(c.ctx)
+	version := min(g.version, 3)
+	if err := bind(c.ctx, c.registry, g.name, g.iface, version, mgr); err != nil {
+		c.ctx.Unregister(mgr)
+		c.xdgError(err)
+		return
+	}
+	c.xdgManager, c.xdgManagerName, c.xdgVersion = mgr, g.name, version
+	for _, out := range c.OutputsSnapshot() {
+		c.attachXdgLocked(out)
+	}
+}
+
+func (c *Client) attachXdgLocked(out *Output) {
+	if c.xdgManager == nil || out.version < 2 || out.xdg != nil {
+		return
+	}
+	child, err := c.xdgManager.GetXdgOutput(out.WL)
+	if err != nil {
+		c.ctx.Unregister(child)
+		c.xdgError(err)
+		return
+	}
+	out.mu.Lock()
+	out.xdg, out.xdgVersion = child, c.xdgVersion
+	out.mu.Unlock()
+	child.SetLogicalSizeHandler(func(e xdgoutput.ZxdgOutputV1LogicalSizeEvent) {
+		out.mu.Lock()
+		if out.xdg == child {
+			out.pendingLogical = outputSize{e.Width, e.Height}
+		}
+		out.mu.Unlock()
+	})
+	// From v3 onward only wl_output.done completes the joint batch.
+	if c.xdgVersion < 3 {
+		child.SetDoneHandler(func(xdgoutput.ZxdgOutputV1DoneEvent) {
+			out.mu.Lock()
+			if out.xdg != child {
+				out.mu.Unlock()
+				return
+			}
+			out.logical = out.pendingLogical
+			changed := out.recordChangeLocked()
+			out.mu.Unlock()
+			if changed && c.live {
+				c.emitOutputEvent(OutputEvent{Kind: OutputChanged, Output: out})
+			}
+		})
+	}
+}
+
+// detachXdgLocked drops both generations of size before destroying the child.
+// The caller sends any fallback notification after releasing WlLock.
+func (o *Output) detachXdgLocked() bool {
+	o.mu.Lock()
+	child := o.xdg
+	o.xdg, o.xdgVersion = nil, 0
+	o.logical, o.pendingLogical = outputSize{}, outputSize{}
+	changed := o.recordChangeLocked()
+	o.mu.Unlock()
+	if child != nil {
+		_ = child.Destroy()
+	}
+	return changed
+}
+
 func (c *Client) bindOutputLocked(g global) (*Output, error) {
+	if out := c.findOutputByName(g.name); out != nil {
+		return out, nil
+	}
 	p := client.NewOutput(c.ctx)
 	version := min(g.version, 4)
 	if err := bind(c.ctx, c.registry, g.name, g.iface, version, p); err != nil {
+		c.ctx.Unregister(p)
 		return nil, fmt.Errorf("bind wl_output: %w", err)
 	}
-	out := &Output{WL: p, Name: g.name, version: version, scale: 1}
+	core := outputCore{scale: 1}
+	out := &Output{WL: p, Name: g.name, version: version, outputCore: core, pendingCore: core}
 	c.outputsMu.Lock()
 	c.Globals.Outputs = append(c.Globals.Outputs, out)
 	c.outputsMu.Unlock()
 
 	p.SetNameHandler(func(e client.OutputNameEvent) {
 		out.mu.Lock()
-		out.displayName = e.Name
+		out.pendingCore.displayName = e.Name
 		out.mu.Unlock()
 	})
 	p.SetDescriptionHandler(func(e client.OutputDescriptionEvent) {
 		out.mu.Lock()
-		out.description = e.Description
+		out.pendingCore.description = e.Description
 		out.mu.Unlock()
 	})
 	p.SetScaleHandler(func(e client.OutputScaleEvent) {
 		out.mu.Lock()
 		// wl_surface.set_buffer_scale is unavailable before version 3.
 		if c.Globals.CompositorVersion == 0 || c.Globals.CompositorVersion >= 3 {
-			out.scale = e.Factor
+			out.pendingCore.scale = e.Factor
 		}
 		out.mu.Unlock()
 	})
 	p.SetGeometryHandler(func(e client.OutputGeometryEvent) {
 		out.mu.Lock()
-		out.transform = client.OutputTransform(e.Transform)
+		out.pendingCore.transform = client.OutputTransform(e.Transform)
+		if version == 1 {
+			out.transform = out.pendingCore.transform
+		}
+		notify := version == 1 && out.ready
 		out.mu.Unlock()
+		if notify {
+			c.outputDone(out)
+		}
 	})
 	p.SetModeHandler(func(e client.OutputModeEvent) {
 		if e.Flags&uint32(client.OutputModeCurrent) == 0 {
 			return
 		}
 		out.mu.Lock()
-		out.width = e.Width
-		out.height = e.Height
+		out.pendingCore.width, out.pendingCore.height = e.Width, e.Height
 		out.mu.Unlock()
+		// Legacy outputs have no done event. The current mode makes one usable.
+		if version == 1 {
+			c.outputDone(out)
+		}
 	})
-	p.SetDoneHandler(func(client.OutputDoneEvent) {
-		c.outputDone(out)
-	})
+	p.SetDoneHandler(func(client.OutputDoneEvent) { c.outputDone(out) })
+	c.attachXdgLocked(out)
 	return out, nil
 }
 
-// outputDone stores a completed wl_output update and tells the main loop when
-// anything the bar lays out against changed, including a live rotation.
+// outputDone commits the core batch and, at v3, the xdg batch. Staging
+// retains the last values when a subsequent batch updates only some fields.
 func (c *Client) outputDone(out *Output) {
 	out.mu.Lock()
 	wasReady := out.ready
-	prevName := out.emittedName
+	prevName := out.emitted.DisplayName
+	out.outputCore = out.pendingCore
+	if out.xdgVersion >= 3 {
+		out.logical = out.pendingLogical
+	}
 	out.ready = true
-	visibleChange := wasReady && !out.matchesEmittedLocked()
-	out.emittedScale = out.scale
-	out.emittedName = out.displayName
-	out.emittedWidth = out.width
-	out.emittedHeight = out.height
-	out.emittedTransform = out.transform
+	visibleChange := out.recordChangeLocked()
 	newName := out.displayName
 	out.mu.Unlock()
 	if !wasReady || newName != prevName {
@@ -341,12 +465,22 @@ func (c *Client) outputDone(out *Output) {
 	}
 }
 
-func (o *Output) matchesEmittedLocked() bool {
-	return o.scale == o.emittedScale &&
-		o.displayName == o.emittedName &&
-		o.width == o.emittedWidth &&
-		o.height == o.emittedHeight &&
-		o.transform == o.emittedTransform
+func (o *Output) recordChangeLocked() bool {
+	if !o.ready {
+		return false
+	}
+	info := o.snapshotLocked()
+	changed := !o.matchesEmittedLocked(info)
+	o.emitted = info
+	return changed
+}
+
+func (o *Output) matchesEmittedLocked(info OutputInfo) bool {
+	prev := o.emitted
+	return info.Scale == prev.Scale && info.DisplayName == prev.DisplayName &&
+		info.Width == prev.Width && info.Height == prev.Height &&
+		info.LogicalWidth == prev.LogicalWidth && info.LogicalHeight == prev.LogicalHeight &&
+		info.Transform == prev.Transform
 }
 
 func (c *Client) findOutputByName(name uint32) *Output {

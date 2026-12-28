@@ -142,9 +142,7 @@ func (m *Menu) calendarCardHeightForLimit(limit int32) int32 {
 func (m *Menu) calendarCardHeightLocked() int32 {
 	screenHeight := int32(0)
 	if m.output != nil {
-		if info := m.output.Snapshot(); info.Height > 0 && m.scale > 0 {
-			screenHeight = info.Height / m.scale
-		}
+		screenHeight = m.output.Snapshot().LogicalHeight
 	}
 	return m.calendarCardHeightForLimit(m.calendarHeightLimitLocked(screenHeight))
 }

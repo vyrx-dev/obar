@@ -111,7 +111,7 @@ func TestWorkspaceWireEndToEndDispatchAndRequests(t *testing.T) {
 	sock := newTestWaylandSocket(t)
 	reg := client.NewRegistry(sock.ctx)
 	outProxy := client.NewOutput(sock.ctx)
-	out := &Output{WL: outProxy, Name: 10, displayName: "DP-1", scale: 1, ready: true}
+	out := &Output{WL: outProxy, Name: 10, outputCore: outputCore{displayName: "DP-1", scale: 1}, ready: true}
 
 	c := &Client{
 		ctx:              sock.ctx,
@@ -241,7 +241,7 @@ func TestWorkspaceDispatchPreservesCoalescedKeymapFD(t *testing.T) {
 	sock := newTestWaylandSocket(t)
 	reg := client.NewRegistry(sock.ctx)
 	outProxy := client.NewOutput(sock.ctx)
-	out := &Output{WL: outProxy, Name: 10, displayName: "DP-1", scale: 1, ready: true}
+	out := &Output{WL: outProxy, Name: 10, outputCore: outputCore{displayName: "DP-1", scale: 1}, ready: true}
 	kbd := client.NewKeyboard(sock.ctx)
 
 	c := &Client{

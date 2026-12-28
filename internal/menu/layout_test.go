@@ -412,7 +412,7 @@ func TestLayoutOutsideEscapeAndRightClickCloseThePanel(t *testing.T) {
 
 	m = layoutTestMenu(t, theme.BarBottom)
 	m.output = &wl.Output{}
-	if m.catcherPress(0, 0, wl.BtnLeft) {
+	if m.catcherPressOn(0, 0, 0, wl.BtnLeft) {
 		t.Fatal("a click outside the card was consumed")
 	}
 	m.Close()

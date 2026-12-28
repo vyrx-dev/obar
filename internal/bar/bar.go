@@ -610,8 +610,7 @@ func (b *Bar) ensureDragPreview(edge theme.BarPosition) previewSurface {
 // keeps its anchor during a drag, so the surface origin is fixed; it sits
 // Margin pixels in from its edge.
 func (b *Bar) edgeAt(surfaceY int32) theme.BarPosition {
-	info := b.output.Snapshot()
-	height := info.Height / b.scale
+	height := b.output.Snapshot().LogicalHeight
 	if height <= 0 {
 		return b.placement.Position
 	}
