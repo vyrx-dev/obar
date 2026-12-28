@@ -22,5 +22,9 @@ internal/wl/proto/extworkspace/ext_workspace.go is generated from the vendored
 ext-workspace-v1.xml (wayland-protocols 1.50), and both files retain that
 protocol's permission notice (see LICENSES/ext-workspace-v1.txt).
 
+internal/wl/proto/xdgoutput/xdg_output.go is generated from the vendored
+xdg-output-unstable-v1.xml (wayland-protocols 1.50), and both files retain
+the protocol's permission notice (see LICENSES/xdg-output-unstable-v1.txt).
+
 Third-party Go modules are listed in go.mod; their licenses apply to their
 respective packages.

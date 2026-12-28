@@ -7,7 +7,7 @@ Grouped by what OBAR needs them for. `[optional]` means the bar still starts and
 - Go 1.27+ with cgo enabled.
 - A C toolchain (`gcc` or `clang`) and `pkg-config`.
 - Development headers for `freetype2`, `fontconfig`, and `libxkbcommon` (`xkbcommon`, used by keyboard prompts to resolve Wayland keycodes into layout text plus effective modifiers and layout group).
-- For regenerating committed Wayland bindings only: `wayland-scanner`, `wlr-protocols`, and `wayland-protocols` (including stable `xdg-shell` XML). The `ext-background-effect-v1` and `ext-workspace-v1` XML files are vendored in the repository.
+- For regenerating committed Wayland bindings only: `wayland-scanner`, `wlr-protocols`, and `wayland-protocols` (including stable `xdg-shell` XML). The `ext-background-effect-v1`, `ext-workspace-v1`, and `xdg-output-unstable-v1` XML files are vendored in the repository.
 
 The repo's `flake.nix` provides both a buildable package (`nix build`) and a full development shell (`nix develop`). On other Linux distributions, install the matching development packages (`freetype`, `fontconfig`, `libxkbcommon`, `pkg-config`, `gcc`; plus `wayland`, `wayland-protocols`, and `wlr-protocols` only if regenerating protocol bindings).
 

@@ -1658,6 +1658,8 @@ obar is MIT licensed. The root `LICENSE` carries obar's own notice: `Copyright (
 
 - The generated workspace binding retains the `ext-workspace-v1` permission notice: `LICENSES/ext-workspace-v1.txt`.
 
+- The vendored `xdg-output-unstable-v1` XML and generated binding retain the permission notice in `LICENSES/xdg-output-unstable-v1.txt`.
+
 - The documentation website ships no bundled fonts; it uses the installed system sans and mono stacks.
 
 - Third-party Go modules are listed in `go.mod` and their own licenses apply to their packages.
