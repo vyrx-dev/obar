@@ -679,28 +679,38 @@ html[data-theme="light"] .theme-toggle .moon {
   font-variant-numeric: tabular-nums;
 }
 
-.planned-list {
-  padding: 0;
+.alpha-note {
+  margin-top: 16px;
+  color: var(--secondary);
+  font-size: 15px;
+}
+
+.alpha-note strong {
+  color: var(--ink);
+  margin-right: .4em;
+}
+
+.test-matrix {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  column-gap: 24px;
+}
+
+.test-matrix ul {
   list-style: none;
-  margin-top: 14px;
+  padding: 0;
 }
 
-.planned-list li {
-  position: relative;
-  margin: 8px 0;
-  padding-left: 18px;
+.test-matrix label {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
 }
 
-.planned-list li::before {
-  content: "";
-  position: absolute;
-  top: 0.72em;
-  left: 0;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--secondary);
-  opacity: 0.65;
+.test-matrix input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 .text-link {

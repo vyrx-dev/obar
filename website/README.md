@@ -24,7 +24,7 @@ pages form the pager in the same order:
 
 | File | Group | Page |
 |---|---|---|
-| `index.html` | Start | Overview, original walkthrough, What stays running?, Planned and Support obar |
+| `index.html` | Start | Overview, original walkthrough, What stays running?, Alpha testing and Support obar |
 | `installation.html` | Start | Requirements, Go and Nix builds, release packages, launching obar, first interactions and runtime tools |
 | `configuration.html` | Customize | `config.toml`, layout editor, mouse shortcuts, settings reference, overlay placement, transparency summary, reload and default file |
 | `modules.html` | Customize | Annotated bar anatomy, compact module index, all 15 modules grouped by purpose and the wallpaper picker |
@@ -161,6 +161,10 @@ Three visual languages stay distinct:
   `aria-labelledby`, plus a visible textual equivalent.
 
 ## Editing conventions
+
+- Update the alpha checklists in both the root README and `index.html`.
+  Check a setup after hands-on desktop testing. Record headless results separately.
+  Regenerate `docs.md` and run the checker to confirm the lists agree.
 
 - Keep the walkthrough media assets aligned with `tools/pages.py`:
   `assets/obar.mp4`, `assets/obar.vtt` and `assets/poster.webp` match the

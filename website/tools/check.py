@@ -624,9 +624,9 @@ def check_overview(pages: dict[str, Page]) -> None:
         "Hide CPU, memory and disk, then close their menus.",
         "24.06 MiB",
         "20 MiB",
-        "A few things I’d like to bring to obar.",
-        "Fractional display scaling.",
-        "Native screenshot and annotation tools.",
+        "Early alpha · 0.1.0",
+        "No new features are planned.",
+        "https://github.com/vyrx-dev/obar/discussions/categories/ideas",
         '<h2 id="supporters-title">Support obar</h2>',
         "If something feels confusing, slow or broken, I’d love to hear about it.",
         "Thanks for giving obar a little space on your desktop. :)",
@@ -697,7 +697,7 @@ def check_overview(pages: dict[str, Page]) -> None:
     if any(pos < 0 for pos in positions) or positions != sorted(positions):
         fail("index.html: Overview sections are not in the specified order")
     h2_texts = [text for tag, text, _ in page.headings if tag == "h2"]
-    if h2_texts != ["What stays running?", "Planned", "Support obar"]:
+    if h2_texts != ["What stays running?", "Alpha testing", "Support obar"]:
         fail(f"index.html: unexpected Overview H2 order {h2_texts}")
     for asset, expected_hash in DEMO_ASSETS.items():
         path = ROOT / asset
@@ -1808,6 +1808,12 @@ def check_root_readme() -> None:
     if not readme.exists():
         return
     source = readme.read_text(encoding="utf-8")
+    checklist = r"^- \[[ x]\] .+$"
+    export = ROOT / "docs.md"
+    overview = export.read_text(encoding="utf-8").split("## Support obar", 1)[0] if export.is_file() else ""
+    tested = re.findall(checklist, overview, re.M)
+    if not tested or tested != re.findall(checklist, source.split("## Contributing", 1)[0], re.M):
+        fail("Keep the alpha testing checklists in README.md and index.html in sync")
     for retired in ("website/anatomy.html", "website/opill.html", "website/assets/fonts"):
         if retired in source:
             fail(f"README.md still links to retired path {retired}")

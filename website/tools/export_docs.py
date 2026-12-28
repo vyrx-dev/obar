@@ -124,8 +124,9 @@ class MarkdownExtractor(HTMLParser):
             self.video_depth = 1
             self.video_src = values.get("src", "").strip()
             return
-        if tag in VOID:
-            pass
+        if tag == "input" and values.get("type") == "checkbox" and self.li_depth:
+            self.li_buffer.append("[x] " if "checked" in values else "[ ] ")
+            return
 
         if tag == "pre":
             self.pre_depth += 1

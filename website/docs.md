@@ -2,6 +2,8 @@
 
 **obar** is a standalone Wayland status bar written in Go. It draws directly to Wayland with FreeType, without GTK, Qt or a web runtime.
 
+**Early alpha · 0.1.0** Configuration, commands and IPC may change. There’s no guarantee of backward compatibility before 1.0. [See testing status](https://vyrx-dev.github.io/obar/index.html#planned).
+
 [Install obar](https://vyrx-dev.github.io/obar/installation.html)
 
 [Explore modules](https://vyrx-dev.github.io/obar/modules.html#anatomy)
@@ -18,15 +20,49 @@ In separate idle tests, obar used **24.06 MiB** of proportional memory with the 
 
 [See the measurements](https://vyrx-dev.github.io/obar/contributing.html#benchmarks)
 
-## Planned
+## Alpha testing
 
-A few things I’d like to bring to obar.
+Niri is the only compositor tested in daily use. Sway has passed limited headless tests. Other layer-shell compositors may work. Checks mark real desktop tests with the current source.
 
-- Fractional display scaling.
+### Compositors
 
-- Native screenshot and annotation tools.
+- [x] Niri
 
-[Follow progress and share ideas on GitHub](https://github.com/vyrx-dev/obar/issues).
+- [ ] Sway
+
+- [ ] Hyprland
+
+- [ ] MangoWC
+
+- [ ] labwc
+
+- [ ] COSMIC
+
+- [ ] River
+
+- [ ] Wayfire
+
+- [ ] Umbriel
+
+### Displays
+
+- [x] 1080p (1920 × 1080) at 100%
+
+- [ ] 1440p (2K / QHD, 2560 × 1440)
+
+- [ ] 4K (3840 × 2160)
+
+- [ ] Fractional scaling at 125% and 150%
+
+- [ ] Mixed scales across two displays
+
+- [ ] Rotated displays and hotplug
+
+If a menu opens in the wrong place or a workspace doesn’t update, [report the issue](https://vyrx-dev.github.io/obar/troubleshooting.html#report) with your compositor version, resolution and scale. If you’ve found a fix, please [open a pull request](https://vyrx-dev.github.io/obar/contributing.html#workflow).
+
+### Project scope
+
+No new features are planned. We’re making the existing bar more reliable and keeping memory and CPU use low. If something important is missing, start a discussion in [Ideas](https://github.com/vyrx-dev/obar/discussions/categories/ideas) or upvote an existing one. We may revisit popular ideas that fit a lightweight bar.
 
 ## Support obar
 
@@ -77,7 +113,7 @@ CGO_ENABLED=1 go build -o obar ./cmd/obar
 
 ## Release packages
 
-Tagged releases are published on the [GitHub Releases page](https://github.com/vyrx-dev/obar/releases). Each release carries a `.tar.gz` archive containing the `obar` executable, plus `.deb`, `.rpm` and Arch packages when GoReleaser publishes them. Download the package that matches your distribution from that page and install it with your package manager. An `obar-bin` AUR package is configured in the release workflow; only use it when it appears in the AUR.
+Check [GitHub Releases](https://github.com/vyrx-dev/obar/releases) for Linux packages and checksums. If your distribution has no package yet, build from source. This wiki tracks `main`.
 
 ## Launch obar
 
@@ -1236,7 +1272,7 @@ Include the compositor and version, whether the issue survives an opaque and dim
 
 Modules are compiled into obar. Add a Go renderer, register the module, wire the bar, route input and cards, then rebuild. A `weather` module appears below only as a hypothetical illustration.
 
-If you want to rearrange existing modules, use the layout editor or edit `config.toml`; you do not need to touch Go. If you want a new data source, visual state or card, the path below is the supported one. The scoped guide in `agents/skills/adding-modules/SKILL.md` is the canonical checklist; every `weather` example here is illustrative and never appears in the shipped module or command reference.
+To rearrange modules, use the [layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor). For local experiments, follow the [checklist](https://vyrx-dev.github.io/obar/extending.html#checklist) below.
 
 ## Why there is no plugin API
 
@@ -1400,11 +1436,11 @@ The verification gates, engineering invariants and testing rules live in [Contri
 
 # Contributing
 
-Help keep obar small, calm and truthful. Report bugs, improve the documentation, test fixes, or write code that respects the same demand-driven lifecycle.
+Report a bug, test obar on your desktop or help us reduce memory and CPU use.
 
 ## Ways to contribute
 
-You do not need to write Go to make a difference. A clear bug report, a small documentation fix, a reproduction on your compositor or a check that a card still respects the idle contract all help. If you want to add a module, read the dedicated [Extending obar](https://vyrx-dev.github.io/obar/extending.html) walkthrough.
+We’re focusing on fixes, compatibility and resource use. No new features are planned. Share proposals in [Ideas](https://github.com/vyrx-dev/obar/discussions/categories/ideas) before writing code.
 
 - Report a bug with the compositor, version, affected module and whether it survives an opaque and dim toggle. See [Reporting an issue](https://vyrx-dev.github.io/obar/troubleshooting.html#report).
 
@@ -1412,7 +1448,7 @@ You do not need to write Go to make a difference. A clear bug report, a small do
 
 - Review a pull request for hidden timers, unbounded work, theme drift or missing cleanup.
 
-- Fix a bug or add a compiled-in module with hermetic tests and a measured idle check.
+- Fix a bug, add a regression test or measure idle use before and after an optimization.
 
 ## Improve the documentation
 
@@ -1426,7 +1462,7 @@ node --check website/assets/site.js
 git diff --check
 ```
 
-Keep verified native captures and their manifest intact, keep prose free of em-dashes, and avoid adding unsolicited prompts or automatic media playback. See `website/README.md` and `agents/skills/website-and-docs/SKILL.md` for the maintenance rules.
+See `website/README.md` for the page structure, native screenshots and validation steps.
 
 ## When work happens
 
@@ -1445,7 +1481,7 @@ Backend demand comes from both visible layout modules and open cards. A closed m
 | `internal/wl/` | Wayland client, `wl_shm` buffers, `LayerSurface`, seat and pointer routing, `RoundedBlurRects`, blur capability gating and `ext_workspace_manager_v1` tracking. |
 | `internal/wl/proto/` | Committed generated bindings for `zwlr_layer_shell_v1`, `ext_background_effect_v1` and `ext_workspace_v1`. |
 | `internal/render/` | Canvas, FreeType and fontconfig text, supersampled rounded rects and strokes, easing, ellipsis. |
-| `internal/theme/` | Palette, radii, spacing, motion, surface opacity and the Antigravity provider mark. |
+| `internal/theme/` | Palette, radii, spacing, motion and surface opacity. |
 | `internal/bar/` | Per-output bar surface, three-section layout, atomic hit boxes, drag and double-click gestures. |
 | `internal/modules/` | One renderer file per bar module. |
 | `internal/menu/` | Popup surface, row-list cards, calendar, layout editor and wallpaper carousel. |
@@ -1565,10 +1601,10 @@ These numbers come from separate measured runs on a quiet host with isolated XDG
 | --- | --- | --- | --- | --- |
 | `v0.1.0-rc` | `obar` warm idle 60 s (full bar on Niri) | 24.16 MiB | 0.38% | 23 ticks, 21 threads, 17.24 MB binary (12 MB stripped); earlier historical row |
 | `v0.1.0` final RC | `obar` warm idle 60 s, IPC and wallpaper restore (Niri) | 24.06 MiB | not recorded | 12 MB stripped |
-| Beta Phase B3 | `obar` headless Sway 1.12, native Sway IPC (minimal default layout) | 19.72 MiB | not recorded | isolated headless smoke with active workspace switching |
-| Beta Phase B3 | `obar` headless Sway 1.12, `ext_workspace_manager_v1` (minimal default layout) | 19.63 MiB | not recorded | isolated headless smoke with `SWAYSOCK` unset |
+| Workspace tests | `obar` headless Sway 1.12, native Sway IPC (minimal default layout) | 19.72 MiB | not recorded | isolated headless smoke with active workspace switching |
+| Workspace tests | `obar` headless Sway 1.12, `ext_workspace_manager_v1` (minimal default layout) | 19.63 MiB | not recorded | isolated headless smoke with `SWAYSOCK` unset |
 
-The target is under 25 MiB idle PSS for `obar`. Minimal default modules and demand-driven backend startup keep the headless beta runs under 20 MiB.
+The target is under 25 MiB idle PSS for `obar`. The headless Sway tests used the minimal default layout. Your desktop may use more memory.
 
 ## Testing rules
 
@@ -1600,8 +1636,6 @@ obar is MIT licensed. The root `LICENSE` carries obar's own notice: `Copyright (
 
 - The generated workspace binding retains the `ext-workspace-v1` permission notice: `LICENSES/ext-workspace-v1.txt`.
 
-- `internal/theme/antigravity_mark.svg` is the official Antigravity IDE flat mark, Copyright Google LLC. It identifies that provider only and is explicitly excluded from obar's MIT license.
-
 - The documentation website ships no bundled fonts; it uses the installed system sans and mono stacks.
 
 - Third-party Go modules are listed in `go.mod` and their own licenses apply to their packages.
@@ -1611,6 +1645,8 @@ obar is MIT licensed. The root `LICENSE` carries obar's own notice: `Copyright (
 If a change adds a runtime tool or Go module, update `DEPENDENCIES.md` as well. If it adapts code, add the license text and a `NOTICE` entry in the same change.
 
 ## Pull request workflow
+
+AI assistance is welcome. If you used it, name the tool and model when known, explain what it helped with and say how you tested the result. Otherwise, write “None” in the disclosure. Review every change and be ready to explain it.
 
 1. **Work on a feature or fix branch.** Keep the change focused and use plain imperative commit messages without generated-by or co-author trailers.
 

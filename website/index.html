@@ -92,6 +92,8 @@
         It draws directly to Wayland with FreeType, without GTK, Qt or a web runtime.
       </p>
 
+      <p class="alpha-note"><strong>Early alpha · 0.1.0</strong> Configuration, commands and IPC may change. There’s no guarantee of backward compatibility before 1.0. <a href="#planned">See testing status</a>.</p>
+
       <div class="btn-row">
         <a class="btn primary" href="installation.html">
           Install obar
@@ -135,13 +137,38 @@
     </section>
 
     <section id="planned" class="overview-section">
-      <h2>Planned</h2>
-      <p>A few things I’d like to bring to obar.</p>
-      <ul class="planned-list">
-        <li>Fractional display scaling.</li>
-        <li>Native screenshot and annotation tools.</li>
-      </ul>
-      <p><a href="https://github.com/vyrx-dev/obar/issues">Follow progress and share ideas on GitHub <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>.</p>
+      <h2>Alpha testing</h2>
+      <p>Niri is the only compositor tested in daily use. Sway has passed limited headless tests. Other layer-shell compositors may work. Checks mark real desktop tests with the current source.</p>
+      <div class="test-matrix">
+        <div>
+          <h3>Compositors</h3>
+          <ul>
+            <li><label><input type="checkbox" disabled checked> Niri</label></li>
+            <li><label><input type="checkbox" disabled> Sway</label></li>
+            <li><label><input type="checkbox" disabled> Hyprland</label></li>
+            <li><label><input type="checkbox" disabled> MangoWC</label></li>
+            <li><label><input type="checkbox" disabled> labwc</label></li>
+            <li><label><input type="checkbox" disabled> COSMIC</label></li>
+            <li><label><input type="checkbox" disabled> River</label></li>
+            <li><label><input type="checkbox" disabled> Wayfire</label></li>
+            <li><label><input type="checkbox" disabled> Umbriel</label></li>
+          </ul>
+        </div>
+        <div>
+          <h3>Displays</h3>
+          <ul>
+            <li><label><input type="checkbox" disabled checked> 1080p (1920 × 1080) at 100%</label></li>
+            <li><label><input type="checkbox" disabled> 1440p (2K / QHD, 2560 × 1440)</label></li>
+            <li><label><input type="checkbox" disabled> 4K (3840 × 2160)</label></li>
+            <li><label><input type="checkbox" disabled> Fractional scaling at 125% and 150%</label></li>
+            <li><label><input type="checkbox" disabled> Mixed scales across two displays</label></li>
+            <li><label><input type="checkbox" disabled> Rotated displays and hotplug</label></li>
+          </ul>
+        </div>
+      </div>
+      <p>If a menu opens in the wrong place or a workspace doesn’t update, <a href="troubleshooting.html#report">report the issue</a> with your compositor version, resolution and scale. If you’ve found a fix, please <a href="contributing.html#workflow">open a pull request</a>.</p>
+      <h3>Project scope</h3>
+      <p>No new features are planned. We’re making the existing bar more reliable and keeping memory and CPU use low. If something important is missing, start a discussion in <a href="https://github.com/vyrx-dev/obar/discussions/categories/ideas">Ideas <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> or upvote an existing one. We may revisit popular ideas that fit a lightweight bar.</p>
     </section>
 
     <section id="supporters" class="overview-section" aria-labelledby="supporters-title">

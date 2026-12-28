@@ -1,0 +1,25 @@
+name: PR disclosure
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions: {}
+
+jobs:
+  disclosure:
+    if: github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the AI assistance section
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+
+          with open(os.environ["GITHUB_EVENT_PATH"]) as event:
+              body = json.load(event)["pull_request"]["body"] or ""
+          body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+          section = re.search(r"^## AI assistance[ \t]*\r?\n(.*?)(?=^#|\Z)", body, re.M | re.S | re.I)
+          if not section or not re.search(r"\w", section[1]):
+              raise SystemExit('Under "## AI assistance", write "None" or list the tool, model if known and how it helped.')
+          PY

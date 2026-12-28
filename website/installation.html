@@ -108,7 +108,7 @@ CGO_ENABLED=1 go build -o obar ./cmd/obar</code></pre>
     </div>
 
     <h2 id="releases">Release packages</h2>
-    <p>Tagged releases are published on the <a href="https://github.com/vyrx-dev/obar/releases">GitHub Releases page <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>. Each release carries a <code>.tar.gz</code> archive containing the <code>obar</code> executable, plus <code>.deb</code>, <code>.rpm</code> and Arch packages when GoReleaser publishes them. Download the package that matches your distribution from that page and install it with your package manager. An <code>obar-bin</code> AUR package is configured in the release workflow; only use it when it appears in the AUR.</p>
+    <p>Check <a href="https://github.com/vyrx-dev/obar/releases">GitHub Releases <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> for Linux packages and checksums. If your distribution has no package yet, build from source. This wiki tracks <code>main</code>.</p>
 
     <h2 id="launching">Launch obar</h2>
     <p>Start <code>obar</code> from your compositor's autostart path so it inherits <code>WAYLAND_DISPLAY</code>, <code>XDG_RUNTIME_DIR</code> and <code>DBUS_SESSION_BUS_ADDRESS</code> (and <code>NIRI_SOCKET</code> or <code>SWAYSOCK</code> when applicable).</p>

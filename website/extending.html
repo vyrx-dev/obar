@@ -78,7 +78,7 @@
       <p class="md-link"><a href="docs.md">View as Markdown</a></p>
     </header>
 
-    <p>If you want to rearrange existing modules, use the layout editor or edit <code>config.toml</code>; you do not need to touch Go. If you want a new data source, visual state or card, the path below is the supported one. The scoped guide in <code>agents/skills/adding-modules/SKILL.md</code> is the canonical checklist; every <code>weather</code> example here is illustrative and never appears in the shipped module or command reference.</p>
+    <p>To rearrange modules, use the <a href="configuration.html#layout-editor">layout editor</a>. For local experiments, follow the <a href="#checklist">checklist</a> below.</p>
 
     <h2 id="why">Why there is no plugin API</h2>
     <p>A scripting host would add a parser, a sandbox, a language runtime and a second failure surface to a process that is supposed to idle quietly. It would also make it easy to add a per-module polling loop that quietly wakes the bar every second. obar's modules share one event loop, one render pass and one set of lifecycle rules. Compiling a module makes those rules explicit.</p>
