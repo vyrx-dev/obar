@@ -247,7 +247,7 @@ CGO_ENABLED=1 go build -o obar ./cmd/obar
 ./obar -version
 CGO_ENABLED=1 go test -race -count=1 ./...</code></pre>
     </div>
-    <p>If your environment uses a deep <code>TMPDIR</code> path, prefix <code>TMPDIR=/tmp</code> so Unix socket fixtures stay within Linux's 108-byte socket path limit. On NixOS or Linux with Nix flakes, enter <code>nix develop</code> instead to get the pinned Go toolchain, headers, <code>dbus-daemon</code> and <code>golangci-lint</code> automatically.</p>
+    <p>If your environment uses a deep <code>TMPDIR</code> path, prefix <code>TMPDIR=/tmp</code> so Unix socket fixtures stay within Linux's 108-byte socket path limit. On NixOS or Linux with Nix flakes, enter <code>nix develop</code> instead to get the pinned Go 1.27 toolchain, C headers, Wayland protocol tools and fonts (<code>dbus-daemon</code> and <code>golangci-lint</code> still come from your environment).</p>
 
     <h2 id="skills">Development guides</h2>
     <p>Keep changes small, match the surrounding code and follow the package map and invariants above. Run the verification gates below before opening a pull request.</p>

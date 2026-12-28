@@ -20,7 +20,7 @@ If an idea solves a common problem, search [Ideas](https://github.com/vyrx-dev/o
 
 ## Alpha testing
 
-Niri is the only compositor tested in daily use. Sway 1.12 has passed limited headless tests. Other `zwlr_layer_shell_v1` compositors may work, though workspace support depends on native IPC (`$NIRI_SOCKET`, `$SWAYSOCK`) or `ext_workspace_manager_v1`. A checked box marks a setup tested hands-on on a real desktop with the current source.
+Niri is the only compositor tested in daily use. Sway 1.12 has passed limited headless tests. All other compositors are untested on real desktops; workspace support requires native IPC (`$NIRI_SOCKET`, `$SWAYSOCK`) or `ext_workspace_manager_v1`. A checked box marks a setup tested hands-on on a real desktop with the current source.
 
 ### Compositors
 
@@ -60,7 +60,7 @@ On NixOS or systems with Nix flakes:
 
 ```bash
 nix build          # packaged binary at ./result/bin/obar
-nix develop        # pinned Go toolchain, headers, dbus-daemon and golangci-lint
+nix develop        # pinned Go 1.27 toolchain, C headers, Wayland protocol tools and fonts
 ```
 
 For full verification gates, idle benchmarks and engineering invariants, see [`DEPENDENCIES.md`](DEPENDENCIES.md) and the [Contributing guide](https://vyrx-dev.github.io/obar/contributing.html).

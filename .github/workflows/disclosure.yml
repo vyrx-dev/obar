@@ -21,7 +21,9 @@ jobs:
           body = re.sub(r"```.*?```|~~~.*?~~~", "", body, flags=re.S)
           body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
           section = re.search(r"^## AI assistance[ \t]*\r?\n(.*?)(?=^#{1,2}[ \t]|\Z)", body, re.M | re.S | re.I)
-          text = re.sub(r"<[^>]+>", "", section[1]) if section else ""
+          text = section[1] if section else ""
+          text = re.sub(r"^#{1,6}[ \t].*$", "", text, flags=re.M)
+          text = re.sub(r"<[^>]+>", "", text)
           if not re.search(r"[A-Za-z0-9]", text):
               raise SystemExit('Under "## AI assistance", write "None" or list the tool, model if known and how it helped.')
           PY

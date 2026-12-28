@@ -20,7 +20,7 @@ In separate idle tests, obar used **24.06 MiB** of proportional memory with the 
 
 ## Alpha testing
 
-Niri is the only compositor tested in daily use. Sway has passed limited headless tests. Other layer-shell compositors may work. Checks mark real desktop tests with the current source.
+Niri is the only compositor tested in daily use. Sway 1.12 has passed limited headless tests. All other compositors are untested on real desktops. Checks mark hands-on desktop tests with the current source.
 
 ### Compositors
 
@@ -1579,7 +1579,7 @@ CGO_ENABLED=1 go build -o obar ./cmd/obar
 CGO_ENABLED=1 go test -race -count=1 ./...
 ```
 
-If your environment uses a deep `TMPDIR` path, prefix `TMPDIR=/tmp` so Unix socket fixtures stay within Linux's 108-byte socket path limit. On NixOS or Linux with Nix flakes, enter `nix develop` instead to get the pinned Go toolchain, headers, `dbus-daemon` and `golangci-lint` automatically.
+If your environment uses a deep `TMPDIR` path, prefix `TMPDIR=/tmp` so Unix socket fixtures stay within Linux's 108-byte socket path limit. On NixOS or Linux with Nix flakes, enter `nix develop` instead to get the pinned Go 1.27 toolchain, C headers, Wayland protocol tools and fonts (`dbus-daemon` and `golangci-lint` still come from your environment).
 
 ## Development guides
 
