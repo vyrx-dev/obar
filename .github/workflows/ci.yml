@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install native dependencies
         run: |
@@ -34,7 +34,7 @@ jobs:
 
       - name: Cache CaskaydiaCove Nerd Font
         id: nerd-font-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.local/share/fonts/CascadiaCode
           key: nerd-fonts-caskaydia-cove-v3.5.1
@@ -51,7 +51,7 @@ jobs:
           fc-match "CaskaydiaCove Nerd Font:weight=semibold"
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
@@ -77,7 +77,7 @@ jobs:
         run: env -u WEBSITE_CAPTURE_OUT go test -tags websitecapture -count=1 ./...
 
       - name: Lint
-        uses: golangci/golangci-lint-action@v7
+        uses: golangci/golangci-lint-action@v9
         with:
           version: v2.16
 
@@ -85,7 +85,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Validate website
         run: |
