@@ -1322,7 +1322,7 @@ func TestWallpaperCatcherRespectsConfiguredBoundsAcrossScales(t *testing.T) {
 			if m.popupX != theme.WallpaperScreenMargin {
 				t.Fatalf("popupX = %d, want 12", m.popupX)
 			}
-			m.maxHeight = cardHeightLimit(theme.MenuMaxCardHeight, tc.screenH*tc.scale, tc.scale, m.placement)
+			m.maxHeight = cardHeightLimit(theme.MenuMaxCardHeight, tc.screenH, m.placement)
 			m.height = m.clampedCardHeightLocked(Header{}, nil)
 			m.surfaceW, m.surfaceH = m.cardWidth, m.height
 			m.publishDrawStateLocked()
@@ -1355,7 +1355,7 @@ func TestWallpaperCatcherRespectsConfiguredBoundsAcrossScales(t *testing.T) {
 			addOutside(midX, int32(math.Floor(plateTop))-1)
 			addOutside(midX, int32(math.Ceil(plateBottom)))
 			for _, pt := range outside {
-				if m.catcherPressOn(pt[0], pt[1], tc.screenH*tc.scale, wl.BtnLeft) {
+				if m.catcherPressOn(pt[0], pt[1], tc.screenH, wl.BtnLeft) {
 					t.Fatalf("outside click %v was consumed (plate %.1f,%.1f..%.1f,%.1f)", pt, plateLeft, plateTop, plateRight, plateBottom)
 				}
 				if state.applied != "" {
@@ -1366,7 +1366,7 @@ func TestWallpaperCatcherRespectsConfiguredBoundsAcrossScales(t *testing.T) {
 			// and is consumed.
 			insideX := int32(math.Round(plateLeft + 2*float64(tc.scale)))
 			insideY := int32(math.Round(plateTop + 2*float64(tc.scale)))
-			if !m.catcherPressOn(insideX, insideY, tc.screenH*tc.scale, wl.BtnLeft) {
+			if !m.catcherPressOn(insideX, insideY, tc.screenH, wl.BtnLeft) {
 				t.Fatalf("inside plate click %v was rejected (plate %.1f,%.1f..%.1f,%.1f)", [2]int32{insideX, insideY}, plateLeft, plateTop, plateRight, plateBottom)
 			}
 			if state.applied != "" || m.wallpaper.index != 0 {
@@ -1375,7 +1375,7 @@ func TestWallpaperCatcherRespectsConfiguredBoundsAcrossScales(t *testing.T) {
 			// The focal preview centre in screen logical coordinates applies.
 			focalX := int32(math.Round(float64(m.popupX) + (float64(card.x)+layout.centerX)/s))
 			focalY := int32(math.Round(float64(surfaceTop) + (float64(card.y)+layout.centerY)/s))
-			if !m.catcherPressOn(focalX, focalY, tc.screenH*tc.scale, wl.BtnLeft) {
+			if !m.catcherPressOn(focalX, focalY, tc.screenH, wl.BtnLeft) {
 				t.Fatalf("focal click %v was rejected (plate %.1f,%.1f..%.1f,%.1f)", [2]int32{focalX, focalY}, plateLeft, plateTop, plateRight, plateBottom)
 			}
 			if state.applied != cards[0].Path {

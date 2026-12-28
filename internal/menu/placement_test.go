@@ -483,3 +483,52 @@ func TestSameItems(t *testing.T) {
 		t.Fatal("different lengths compared equal")
 	}
 }
+
+func TestCatcherPlacementOnFractionalOutput(t *testing.T) {
+	const catcherH, estimatedH = 960, 720
+	for _, edge := range []theme.BarPosition{theme.BarTop, theme.BarBottom} {
+		m := &Menu{open: true, scale: 2, popupX: 100, cardWidth: 300, height: 180,
+			placement: theme.BarPlacement{Position: edge, Height: 28, Margin: 30}}
+		opts := m.catcherOptions()
+		if opts.Anchor != 15 || opts.Width != 0 || opts.Height != 0 || opts.Scale != 1 || !opts.SingleBuffer ||
+			opts.Layer != wl.LayerTop || opts.Keyboard != wl.KeyboardNone || opts.ExclusiveZone != -1 ||
+			opts.MarginTop != 0 || opts.MarginLeft != 0 || opts.MarginRight != 0 || opts.MarginBottom != 0 {
+			t.Fatalf("catcher options = %+v", opts)
+		}
+		top, bottom := m.barOffsets()
+		if opts.InputExcludeTop != top || opts.InputExcludeBottom != bottom || top+bottom != 58 {
+			t.Fatalf("catcher exclusions = %+v", opts)
+		}
+		for _, isPrompt := range []bool{false, true} {
+			button := uint32(wl.BtnLeft)
+			h := m.height
+			if isPrompt {
+				m.prompt = &prompt{}
+				button = wl.BtnRight
+				h = m.promptCardHeight(false)
+			}
+			y := int32(58)
+			if edge == theme.BarBottom {
+				y = catcherH - 58 - h
+			}
+			if m.catcherPressOn(110, y-1, catcherH, button) || !m.catcherPressOn(110, y, catcherH, button) ||
+				!m.catcherPressOn(110, y+h-1, catcherH, button) || m.catcherPressOn(110, y+h, catcherH, button) {
+				t.Fatalf("edge %v prompt %t: wrong logical hit band [%d,%d)", edge, isPrompt, y, y+h)
+			}
+			if edge == theme.BarBottom && m.catcherPressOn(110, y+h-1, estimatedH, button) {
+				t.Fatal("bottom hit did not follow configured height")
+			}
+		}
+	}
+}
+
+func TestLogicalCardHeightCap(t *testing.T) {
+	for _, edge := range []theme.BarPosition{theme.BarTop, theme.BarBottom} {
+		placement := theme.BarPlacement{Position: edge, Height: 28, Margin: 30}
+		for _, tc := range []struct{ height, want int32 }{{0, 900}, {50, 1}, {864, 864 - 58 - theme.MenuScreenSideInset}, {1536, 900}} {
+			if got := cardHeightLimit(900, tc.height, placement); got != tc.want {
+				t.Fatalf("height %d: got %d, want %d", tc.height, got, tc.want)
+			}
+		}
+	}
+}

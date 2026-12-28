@@ -153,12 +153,12 @@ func TestLayerGeometryCoversEveryOverlayChoice(t *testing.T) {
 		marginTop, marginBottom int32
 		y                       int32
 	}{
-		{"top bar auto", theme.BarTop, theme.OverlayAuto, uint32(wl.AnchorLeft | wl.AnchorBottom), 0, theme.OSDEdgeInset, oppositeBottomY},
-		{"top bar top", theme.BarTop, theme.OverlayTop, uint32(wl.AnchorLeft | wl.AnchorTop), sameTopInset, 0, sameTopInset},
-		{"top bar bottom", theme.BarTop, theme.OverlayBottom, uint32(wl.AnchorLeft | wl.AnchorBottom), 0, theme.OSDEdgeInset, oppositeBottomY},
-		{"bottom bar auto", theme.BarBottom, theme.OverlayAuto, uint32(wl.AnchorLeft | wl.AnchorTop), theme.OSDEdgeInset, 0, theme.OSDEdgeInset},
-		{"bottom bar top", theme.BarBottom, theme.OverlayTop, uint32(wl.AnchorLeft | wl.AnchorTop), theme.OSDEdgeInset, 0, theme.OSDEdgeInset},
-		{"bottom bar bottom", theme.BarBottom, theme.OverlayBottom, uint32(wl.AnchorLeft | wl.AnchorBottom), 0, sameTopInset, sameBottomY},
+		{"top bar auto", theme.BarTop, theme.OverlayAuto, wl.AnchorBottom, 0, theme.OSDEdgeInset, oppositeBottomY},
+		{"top bar top", theme.BarTop, theme.OverlayTop, wl.AnchorTop, sameTopInset, 0, sameTopInset},
+		{"top bar bottom", theme.BarTop, theme.OverlayBottom, wl.AnchorBottom, 0, theme.OSDEdgeInset, oppositeBottomY},
+		{"bottom bar auto", theme.BarBottom, theme.OverlayAuto, wl.AnchorTop, theme.OSDEdgeInset, 0, theme.OSDEdgeInset},
+		{"bottom bar top", theme.BarBottom, theme.OverlayTop, wl.AnchorTop, theme.OSDEdgeInset, 0, theme.OSDEdgeInset},
+		{"bottom bar bottom", theme.BarBottom, theme.OverlayBottom, wl.AnchorBottom, 0, sameTopInset, sameBottomY},
 	}
 
 	for _, test := range tests {
@@ -168,8 +168,8 @@ func TestLayerGeometryCoversEveryOverlayChoice(t *testing.T) {
 				Position: test.position,
 			}
 			anchor, marginLeft, marginTop, marginBottom := layerGeometry(width, height, placement)
-			if anchor != test.anchor || marginLeft != centred {
-				t.Fatalf("geometry = anchor %d left %d, want anchor %d left %d", anchor, marginLeft, test.anchor, centred)
+			if anchor != test.anchor || marginLeft != 0 {
+				t.Fatalf("geometry = anchor %d left %d, want anchor %d left 0", anchor, marginLeft, test.anchor)
 			}
 			if marginTop != test.marginTop || marginBottom != test.marginBottom {
 				t.Fatalf("margins = top %d bottom %d, want top %d bottom %d",
@@ -199,10 +199,10 @@ func TestSameEdgeOverlayClearsTheBarMargin(t *testing.T) {
 		want := theme.BarHeight + 30 + theme.OSDBarGap
 		anchor, _, marginTop, marginBottom := layerGeometry(1920, 1080, placement)
 		if edge == theme.BarTop {
-			if anchor != uint32(wl.AnchorLeft|wl.AnchorTop) || marginTop != want {
+			if anchor != wl.AnchorTop || marginTop != want {
 				t.Fatalf("top same-edge anchor/margin = %d/%d, want top/%d", anchor, marginTop, want)
 			}
-		} else if anchor != uint32(wl.AnchorLeft|wl.AnchorBottom) || marginBottom != want {
+		} else if anchor != wl.AnchorBottom || marginBottom != want {
 			t.Fatalf("bottom same-edge anchor/margin = %d/%d, want bottom/%d", anchor, marginBottom, want)
 		}
 	}

@@ -302,10 +302,8 @@ func (m *Menu) SetWallpaperApplied(path string) {
 // on each side of a narrower output.
 func (m *Menu) wallpaperCardWidthLocked() int32 {
 	screenWidth := int32(0)
-	if m.output != nil && m.scale > 0 {
-		if info := m.output.Snapshot(); info.Width > 0 {
-			screenWidth = info.Width / m.scale
-		}
+	if m.output != nil {
+		screenWidth = m.output.Snapshot().LogicalWidth
 	}
 	return wallpaperCardWidthFor(screenWidth)
 }

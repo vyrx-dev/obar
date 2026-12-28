@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/wl"
 )
 
 func TestEdgeForPicksNearestScreenEdge(t *testing.T) {
@@ -95,4 +96,23 @@ func TestStalePressIDSessionIsIgnored(t *testing.T) {
 		t.Fatal("stale events ended the gesture")
 	}
 	drag.Release(10, 10, 3)
+}
+
+func TestFractionalDragSplit(t *testing.T) {
+	for _, height := range []int32{960, 864, 1536, 1080} {
+		for _, edge := range []theme.BarPosition{theme.BarTop, theme.BarBottom} {
+			placement := theme.BarPlacement{Position: edge, Height: 28, Margin: 30}
+			split := height/2 - 30
+			if edge == theme.BarBottom {
+				split = height/2 - (height - 58)
+			}
+			if edgeFor(split-1, placement, height) != theme.BarTop || edgeFor(split, placement, height) != theme.BarBottom {
+				t.Fatalf("height %d, edge %v: expected split at local y=%d", height, edge, split)
+			}
+			b := &Bar{output: &wl.Output{}, placement: placement, scale: 2}
+			if got := b.edgeAt(split); got != edge {
+				t.Fatalf("unknown output height moved %v to %v", edge, got)
+			}
+		}
+	}
 }

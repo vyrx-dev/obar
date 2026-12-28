@@ -298,8 +298,8 @@ func (m *Menu) layoutHeightLimitLocked() int32 {
 		limit = theme.MenuMaxCardHeight
 	}
 	if m.output != nil {
-		if info := m.output.Snapshot(); info.Height > 0 && m.scale > 0 {
-			if available := info.Height/m.scale - m.placement.Offset() - 8; available > 0 && available < limit {
+		if info := m.output.Snapshot(); info.LogicalHeight > 0 {
+			if available := info.LogicalHeight - m.placement.Offset() - 8; available > 0 && available < limit {
 				limit = available
 			}
 		}
