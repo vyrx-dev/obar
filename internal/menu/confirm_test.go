@@ -164,7 +164,7 @@ func TestInsetRowSecondActionHitBoxKeepsTheCardOpen(t *testing.T) {
 	m := slideTestMenu(t, theme.BarBottom, 440, 120)
 	m.header = Header{}
 	m.items = []Item{{
-		ID: "current", Label: "Airtel", Height: 54, Inset: true,
+		ID: "current", Label: "Maple5", Height: 54, Inset: true,
 		ActionID: "power", ActionIcon: '\uf011',
 		ActionID2: "forget", ActionIcon2: '\uf1f8',
 	}}

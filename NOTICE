@@ -13,10 +13,6 @@ internal/wl/proto/layershell/layer_shell.go is generated from
 wlr-layer-shell-unstable-v1.xml and retains the protocol's permission notice
 (see LICENSES/wlr-layer-shell-unstable-v1.txt).
 
-internal/theme/antigravity_mark.svg is the official Antigravity IDE flat mark
-(jetski-logo-black.svg), Copyright Google LLC, used only to identify the
-provider; it is not covered by Obar's MIT licence.
-
 internal/wl/proto/backgroundeffect/background_effect.go is generated from the
 vendored ext-background-effect-v1.xml (wayland-protocols 1.50), and both files
 retain that protocol's permission notice (see
