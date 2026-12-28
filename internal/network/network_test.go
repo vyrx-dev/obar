@@ -12,8 +12,8 @@ func TestTrimSSID(t *testing.T) {
 		raw  []byte
 		want string
 	}{
-		{"plain bytes", []byte("Airtel_vish_0449"), "Airtel_vish_0449"},
-		{"nul padded", []byte("Airtel_vish_0449\x00\x00\x00"), "Airtel_vish_0449"},
+		{"plain bytes", []byte("Maple_Guest_5G"), "Maple_Guest_5G"},
+		{"nul padded", []byte("Maple_Guest_5G\x00\x00\x00"), "Maple_Guest_5G"},
 		{"all nul", []byte("\x00\x00"), ""},
 		{"empty", nil, ""},
 		{"nul cuts the tail", []byte("a\x00b"), "a"},
@@ -50,7 +50,7 @@ func TestStateLabel(t *testing.T) {
 		state State
 		want  string
 	}{
-		{"wifi", State{Kind: KindWiFi, Name: "Airtel_vish_0449"}, "wifi Airtel_vish_0449"},
+		{"wifi", State{Kind: KindWiFi, Name: "Maple_Guest_5G"}, "wifi Maple_Guest_5G"},
 		{"wifi empty ssid", State{Kind: KindWiFi}, "wifi --"},
 		{"ethernet", State{Kind: KindEthernet, Name: "enp5s0"}, "eth enp5s0"},
 		{"ethernet without interface", State{Kind: KindEthernet}, "eth"},
@@ -70,7 +70,7 @@ func TestStateDisconnected(t *testing.T) {
 		state State
 		want  bool
 	}{
-		{"wifi", State{Kind: KindWiFi, Name: "Airtel_vish_0449"}, false},
+		{"wifi", State{Kind: KindWiFi, Name: "Maple_Guest_5G"}, false},
 		{"wifi empty ssid", State{Kind: KindWiFi}, true},
 		{"ethernet", State{Kind: KindEthernet, Name: "enp5s0"}, false},
 		{"ethernet without interface", State{Kind: KindEthernet}, false},

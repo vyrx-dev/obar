@@ -1,47 +1,80 @@
 # obar
 
-> **Under Development:** obar is under active development. APIs, configuration and IPC may change between releases. Contributions and feedback are welcome.
+A standalone Wayland status bar written in Go. obar draws directly to shared memory (`wl_shm`) with FreeType and uses `zwlr_layer_shell_v1` for the bar, interactive cards, notifications and OSD, with no GTK, Qt or web runtime.
 
-obar is a standalone native Wayland status bar written in Go. It renders directly to `wl_shm` surfaces with FreeType and `wlr-layer-shell`, with no widget toolkit or web runtime.
+> **Early alpha (0.1.0):** Configuration, CLI flags and IPC may change between releases. Backward compatibility is not guaranteed before 1.0.
 
-## Dependencies
+[Documentation](https://vyrx-dev.github.io/obar/) · [Installation](https://vyrx-dev.github.io/obar/installation.html) · [Configuration](https://vyrx-dev.github.io/obar/configuration.html) · [Modules](https://vyrx-dev.github.io/obar/modules.html) · [Contributing](https://vyrx-dev.github.io/obar/contributing.html) · [Discussions](https://github.com/vyrx-dev/obar/discussions)
 
-Build time:
+## Overview
 
-- Go matching `go.mod`, with cgo enabled
-- A C compiler, `pkg-config`, FreeType, Fontconfig and `libxkbcommon` development packages
-- Or the Nix flake development shell (`nix develop`)
+- **Native & lightweight:** Single compiled Go binary using event-driven D-Bus, `inotify`, `poll(2)` and compositor events. Hidden modules and closed cards stop their background work and release buffers.
+- **Built-in interactive cards:** Calendar, countdown timer, Notification Center, audio/volume mixer, media player, Wi-Fi, Bluetooth, battery and power profiles, system stats, GitHub notifications, AI usage, wallpaper picker and a native layout editor.
+- **Documentation & configuration:** Full installation steps, `config.toml` reference, compositor rules, CLI/IPC commands and troubleshooting live in the [obar documentation](https://vyrx-dev.github.io/obar/).
 
-Runtime:
+## Project scope
 
-- A Wayland compositor with layer-shell support, such as Niri or Sway
-- Inter and CaskaydiaCove Nerd Font
-- Session D-Bus
-- Optional feature backends: `wpctl` or `pactl` for audio, `swaybg` for wallpapers, `magick` or `convert` for wallpaper thumbnails, NetworkManager for networking, BlueZ for Bluetooth and UPower for battery
+No new features are planned. The priority is making the existing bar reliable across Wayland desktops and keeping memory and CPU use low.
 
-## Build & Test Locally
+If an idea solves a common problem, search [Ideas](https://github.com/vyrx-dev/obar/discussions/categories/ideas) and upvote an existing discussion or open one before writing code. Proposals with strong support that fit a lightweight status bar may be revisited.
+
+## Alpha testing
+
+Niri is the only compositor tested in daily use. Sway 1.12 has passed limited headless tests. All other compositors are untested on real desktops; workspace support requires native IPC (`$NIRI_SOCKET`, `$SWAYSOCK`) or `ext_workspace_manager_v1`. A checked box marks a setup tested hands-on on a real desktop with the current source.
+
+### Compositors
+
+- [x] Niri
+- [ ] Sway
+- [ ] Hyprland
+- [ ] MangoWC
+- [ ] labwc
+- [ ] COSMIC
+- [ ] River
+- [ ] Wayfire
+- [ ] Umbriel
+
+### Displays
+
+- [x] 1080p (1920 × 1080) at 100%
+- [ ] 1440p (2K / QHD, 2560 × 1440)
+- [ ] 4K (3840 × 2160)
+- [ ] Fractional scaling at 125% and 150%
+- [ ] Mixed scales across two displays
+- [ ] Rotated displays and hotplug
+
+Try opening menus, switching workspaces, dragging the bar between edges and adjusting volume. [Report a bug](https://github.com/vyrx-dev/obar/issues/new?template=bug.yml) with the commit, compositor version, resolution and scale.
+
+## Building & testing locally
+
+Build requirements: **Go 1.27+** (matching `go.mod`) with cgo enabled, a C compiler (`gcc` or `clang`), `pkg-config`, and development headers for **FreeType**, **Fontconfig** and **libxkbcommon**. For per-distro package commands (Arch, Debian/Ubuntu, Fedora, openSUSE, NixOS) and optional runtime tools, see the [Installation guide](https://vyrx-dev.github.io/obar/installation.html).
 
 ```bash
-nix develop
+git clone https://github.com/vyrx-dev/obar
+cd obar
+CGO_ENABLED=1 go build -o obar ./cmd/obar
+TMPDIR=/tmp CGO_ENABLED=1 go test -race -count=1 ./...
 ```
 
-Inside the development shell:
+On NixOS or systems with Nix flakes:
 
 ```bash
-go build ./cmd/obar
-go test -race -count=1 ./...
+nix build          # packaged binary at ./result/bin/obar
+nix develop        # pinned Go 1.27 toolchain, C headers, Wayland protocol tools and fonts
 ```
 
-Build the packaged binary with Nix:
+For full verification gates, idle benchmarks and engineering invariants, see [`DEPENDENCIES.md`](DEPENDENCIES.md) and the [Contributing guide](https://vyrx-dev.github.io/obar/contributing.html).
 
-```bash
-nix build
-```
+## Contributing
 
-## Companion Project
+Bug reports, real-desktop compositor testing, documentation fixes and focused pull requests are welcome. Read the [contribution guide](https://vyrx-dev.github.io/obar/contributing.html) before opening a PR.
+
+AI assistance is welcome: name the tool and model if known, describe what it helped with and explain how you verified the result in the PR's `## AI assistance` section. Review every change and be ready to explain it.
+
+## Companion project
 
 `opill` is an independent standalone Wayland floating pill: [https://github.com/vyrx-dev/opill](https://github.com/vyrx-dev/opill).
 
-## License & Attribution
+## License & attribution
 
-obar is licensed under the MIT License. See [`LICENSE`](LICENSE) for the license text, [`NOTICE`](NOTICE) for third-party attributions and [`LICENSES/`](LICENSES/) for the full third-party license texts.
+obar is licensed under the MIT License. See [`LICENSE`](LICENSE), [`NOTICE`](NOTICE) and [`LICENSES/`](LICENSES/) for full license texts and third-party attributions.

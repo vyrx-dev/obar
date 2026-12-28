@@ -1,6 +1,5 @@
 // Package svgicon rasterises untrusted SVG and bitmap marks into square NRGBA
-// sprites. The tray loads foreign application icons through it, and the AI card
-// uses it for the embedded Antigravity provider mark.
+// sprites.
 package svgicon
 
 import (

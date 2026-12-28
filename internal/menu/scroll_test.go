@@ -30,7 +30,7 @@ func shortBatteryItems() []Item {
 // block and a section label before the scrollable list.
 func wifiItems(rows int) []Item {
 	items := []Item{
-		{ID: "current", Label: "Airtel_vish_0449", Height: 54, Inset: true, Pinned: true},
+		{ID: "current", Label: "Maple_Guest_5G", Height: 54, Inset: true, Pinned: true},
 		{ID: "networks", Label: "networks", Section: true},
 	}
 	for index := 0; index < rows; index++ {

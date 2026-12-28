@@ -3800,7 +3800,6 @@ func main() {
 			return
 		}
 		view := ai.view(time.Now(), aiPanelOrder, aiUsageInFlight)
-		view.scale = aiMenuBar.Scale()
 		header, items := aiMenuItems(view)
 		aiMenu.SetItems(header, items)
 	}
@@ -3869,7 +3868,6 @@ func main() {
 		// then the remaining ready accounts in report order.
 		aiPanelOrder = aiInitialOrder(ai.report)
 		view := ai.view(time.Now(), aiPanelOrder, aiUsageInFlight)
-		view.scale = b.Scale()
 		header, items := aiMenuItems(view)
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleAI))
 		if err := m.Open(header, items); err != nil {

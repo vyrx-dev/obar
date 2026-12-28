@@ -21,9 +21,15 @@ body:
     attributes:
       label: OBAR version or commit
       description: Output of `obar --version`, or the commit SHA if built from source.
-      placeholder: obar 0.8.4 / abc1234
+      placeholder: obar 0.1.0 / abc1234
     validations:
       required: true
+  - type: input
+    id: displays
+    attributes:
+      label: Display resolution and scale
+      description: For layout and rendering issues, include each affected display.
+      placeholder: 2560 × 1440 at 125%
   - type: textarea
     id: steps
     attributes:

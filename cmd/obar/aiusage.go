@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"image"
 	"log"
 	"sort"
 	"strings"
@@ -84,40 +83,6 @@ var aiProviderGlyphs = map[string]rune{
 	"opencode-go": aiProviderCodeGlyph,
 }
 
-// aiMarkLoader returns the cached Antigravity mark at a physical pixel size.
-// It is a variable so a test can force the rasterisation fallback.
-var aiMarkLoader = theme.AntigravityMark
-
-var aiMarkFailure sync.Once
-
-// aiProviderHeader picks the account header's leading mark. Antigravity gets
-// the official IDE image at the 13 px icon size per output scale; every other
-// brand, and the fallback when rasterisation fails, keeps the rune glyph.
-func aiProviderHeader(entry aiusage.Entry, scale int32) (rune, *image.NRGBA) {
-	if aiAntigravityEntry(entry) {
-		if scale <= 0 {
-			scale = 1
-		}
-		if mark := aiMarkLoader(int(theme.ModuleIconSize * scale)); mark != nil {
-			return 0, mark
-		}
-		aiMarkFailure.Do(func() {
-			log.Printf("obar: ai usage: Antigravity mark unavailable, using the robot glyph")
-		})
-	}
-	return aiProviderGlyph(entry), nil
-}
-
-// aiAntigravityEntry matches the brand the provider glyph table reads: the
-// report's brand, or the id before `@` when the brand is absent.
-func aiAntigravityEntry(entry aiusage.Entry) bool {
-	brand := strings.TrimSpace(entry.Brand)
-	if brand == "" {
-		brand, _, _ = strings.Cut(entry.ID, "@")
-	}
-	return strings.EqualFold(strings.TrimSpace(brand), "antigravity")
-}
-
 // aiProviderGlyph picks the account header's leading glyph from the report's
 // brand, falling back to the id before `@` when the brand is absent. Unknown
 // brands keep the robot; this is a lookup table, not a provider-specific path.
@@ -160,7 +125,6 @@ type aiCardView struct {
 	unavailable bool
 	spinning    bool
 	order       []string
-	scale       int32
 }
 
 func (c *aiCard) view(now time.Time, order []string, spinning bool) aiCardView {
@@ -339,13 +303,11 @@ func aiAccountRows(entry aiusage.Entry, index int, selected bool, view aiCardVie
 		Box:      true,
 		BoxStart: true,
 	}
-	icon, mark := aiProviderHeader(entry, view.scale)
 	header := menu.Item{
 		ID:             sectionID + ":header",
 		Label:          aiEntryName(entry),
 		QuietSecondary: aiPlanLabel(entry),
-		Icon:           icon,
-		Image:          mark,
+		Icon:           aiProviderGlyph(entry),
 		TightIcon:      true,
 		TitleFace:      true,
 		Height:         aiHeaderHeight,

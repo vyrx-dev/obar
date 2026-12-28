@@ -617,16 +617,14 @@ def check_overview(pages: dict[str, Page]) -> None:
         '<span class="thin">for minimalists.</span>',
         "<strong>obar</strong> is a standalone Wayland status bar written in Go.",
         "It draws directly to Wayland with FreeType, without GTK, Qt or a web runtime.",
-        'class="btn primary" href="installation.html"',
-        "Install obar",
         'class="hero-link" href="modules.html#anatomy"',
         "Explore modules",
         "Hide CPU, memory and disk, then close their menus.",
         "24.06 MiB",
         "20 MiB",
-        "A few things I’d like to bring to obar.",
-        "Fractional display scaling.",
-        "Native screenshot and annotation tools.",
+        "Early alpha · 0.1.0",
+        "No new features are planned.",
+        "https://github.com/vyrx-dev/obar/discussions/categories/ideas",
         '<h2 id="supporters-title">Support obar</h2>',
         "If something feels confusing, slow or broken, I’d love to hear about it.",
         "Thanks for giving obar a little space on your desktop. :)",
@@ -635,13 +633,13 @@ def check_overview(pages: dict[str, Page]) -> None:
     for needle in required:
         if needle not in source:
             fail(f"index.html: missing overview content: {needle}")
-    if source.count('class="btn primary"') != 1:
-        fail("index.html: overview must have exactly one primary Install action")
+    if 'class="btn primary"' in source or "Install obar" in source:
+        fail("index.html: overview must not include a distracting Install button")
     if source.count('class="hero-link"') != 1:
-        fail("index.html: overview must have exactly one Explore modules secondary action")
+        fail("index.html: overview must have exactly one Explore modules link")
     main = source.split('<main class="content" id="main">', 1)[-1].split("</main>", 1)[0]
-    if len(re.findall(r'class="btn(?:\s|")', main)) != 1:
-        fail("index.html: overview main must not add extra button actions")
+    if re.search(r'class="btn(?:\s|")', main):
+        fail("index.html: overview main must not include button CTAs")
     if "assets/screenshots/" in source:
         fail("index.html: Overview must not show PNG screenshots or a screenshot showcase")
     if 'class="diagram"' in source or "<svg viewBox" in source:
@@ -678,11 +676,13 @@ def check_overview(pages: dict[str, Page]) -> None:
                 fail(f"index.html: caption track {key}={track.get(key)!r}, want {wanted!r}")
     if '<a href="assets/obar.mp4">Watch the walkthrough</a>' not in source:
         fail("index.html: video needs its fallback link")
+    if "59 second" in source or "59-second" in source:
+        fail("index.html: remove runtime-duration fluff from walkthrough caption")
     for needle in (
         'id="demo" class="walkthrough"',
-        "A 59 second tour of obar, including the",
+        "One native Wayland binary with a",
         'href="configuration.html#layout-editor"',
-        "native layout editor",
+        "built-in layout editor",
     ):
         if needle not in source:
             fail(f"index.html: missing walkthrough markup or caption: {needle}")
@@ -697,7 +697,7 @@ def check_overview(pages: dict[str, Page]) -> None:
     if any(pos < 0 for pos in positions) or positions != sorted(positions):
         fail("index.html: Overview sections are not in the specified order")
     h2_texts = [text for tag, text, _ in page.headings if tag == "h2"]
-    if h2_texts != ["What stays running?", "Planned", "Support obar"]:
+    if h2_texts != ["What stays running?", "Alpha testing", "Support obar"]:
         fail(f"index.html: unexpected Overview H2 order {h2_texts}")
     for asset, expected_hash in DEMO_ASSETS.items():
         path = ROOT / asset
@@ -1750,8 +1750,8 @@ def check_docs_export() -> None:
     if "[Watch the walkthrough]" in current or "assets/obar.mp4" in current.replace(walkthrough, ""):
         fail("docs.md: video fallback link must not be emitted twice")
     for needle in (
-        "A 59 second tour of obar, including the",
-        "[native layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor)",
+        "One native Wayland binary with a",
+        "[built-in layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor)",
         "The compositor blurs the wallpaper inside a rounded region behind the bar and cards.",
         "Left, or top in the narrow diagram",
         "A visible module or open card creates backend demand on one shared backend.",
@@ -1808,6 +1808,12 @@ def check_root_readme() -> None:
     if not readme.exists():
         return
     source = readme.read_text(encoding="utf-8")
+    checklist = r"^- \[[ x]\] .+$"
+    export = ROOT / "docs.md"
+    overview = export.read_text(encoding="utf-8").split("## Support obar", 1)[0] if export.is_file() else ""
+    tested = re.findall(checklist, overview, re.M)
+    if not tested or tested != re.findall(checklist, source.split("## Contributing", 1)[0], re.M):
+        fail("Keep the alpha testing checklists in README.md and index.html in sync")
     for retired in ("website/anatomy.html", "website/opill.html", "website/assets/fonts"):
         if retired in source:
             fail(f"README.md still links to retired path {retired}")

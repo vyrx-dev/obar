@@ -38,7 +38,7 @@ func TestCriticalRowsUseTheReadableDangerTone(t *testing.T) {
 
 	row := meterTestMenu(t, []Item{{
 		ID:             "failed",
-		Label:          "airtel",
+		Label:          "Maple5",
 		Detail:         "wrong password",
 		DetailCritical: true,
 		Height:         theme.MenuDetailRowHeight,
@@ -52,7 +52,7 @@ func TestCriticalRowsUseTheReadableDangerTone(t *testing.T) {
 	}
 
 	promptMenu := slideTestMenu(t, theme.BarBottom, 240, 320)
-	promptMenu.ShowPrompt("wifi", "airtel", nil)
+	promptMenu.ShowPrompt("wifi", "Maple5", nil)
 	promptMenu.PromptError("wrong password")
 	promptMenu.promptProgress.Store(1000)
 	promptMenu.publishDrawStateLocked()

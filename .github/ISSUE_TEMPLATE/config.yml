@@ -1,1 +1,8 @@
 blank_issues_enabled: true
+contact_links:
+  - name: Questions and setup help
+    url: https://github.com/vyrx-dev/obar/discussions/categories/q-a
+    about: Ask the community about configuration or your desktop.
+  - name: Feature ideas
+    url: https://github.com/vyrx-dev/obar/discussions/categories/ideas
+    about: Search and upvote existing ideas before starting a discussion.

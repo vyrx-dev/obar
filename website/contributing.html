@@ -74,17 +74,17 @@
   <main class="content" id="main">
     <header class="page-head">
       <h1>Contributing</h1>
-      <p class="lead">Help keep obar small, calm and truthful. Report bugs, improve the documentation, test fixes, or write code that respects the same demand-driven lifecycle.</p>
+      <p class="lead">Report a bug, test obar on your desktop or help us reduce memory and CPU use.</p>
       <p class="md-link"><a href="docs.md">View as Markdown</a></p>
     </header>
 
     <h2 id="help">Ways to contribute</h2>
-    <p>You do not need to write Go to make a difference. A clear bug report, a small documentation fix, a reproduction on your compositor or a check that a card still respects the idle contract all help. If you want to add a module, read the dedicated <a href="extending.html">Extending obar</a> walkthrough.</p>
+    <p>We’re focusing on fixes, compatibility and resource use. No new features are planned. Share proposals in <a href="https://github.com/vyrx-dev/obar/discussions/categories/ideas">Ideas <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> before writing code.</p>
     <ul>
       <li>Report a bug with the compositor, version, affected module and whether it survives an opaque and dim toggle. See <a href="troubleshooting.html#report">Reporting an issue</a>.</li>
       <li>Improve this documentation or the wiki so the next reader has an easier time.</li>
       <li>Review a pull request for hidden timers, unbounded work, theme drift or missing cleanup.</li>
-      <li>Fix a bug or add a compiled-in module with hermetic tests and a measured idle check.</li>
+      <li>Fix a bug, add a regression test or measure idle use before and after an optimization.</li>
     </ul>
 
     <h2 id="documentation">Improve the documentation</h2>
@@ -97,7 +97,7 @@ python3 website/tools/check.py
 node --check website/assets/site.js
 git diff --check</code></pre>
     </div>
-    <p>Keep verified native captures and their manifest intact, keep prose free of em-dashes, and avoid adding unsolicited prompts or automatic media playback. See <code>website/README.md</code> and <code>agents/skills/website-and-docs/SKILL.md</code> for the maintenance rules.</p>
+    <p>See <code>website/README.md</code> for the page structure, native screenshots and validation steps.</p>
 
     <h2 id="architecture">When work happens</h2>
     <figure class="diagram" id="lifecycle-diagram">
@@ -178,7 +178,7 @@ git diff --check</code></pre>
           <tr><td><code>internal/wl/</code></td><td>Wayland client, <code>wl_shm</code> buffers, <code>LayerSurface</code>, seat and pointer routing, <code>RoundedBlurRects</code>, blur capability gating and <code>ext_workspace_manager_v1</code> tracking.</td></tr>
           <tr><td><code>internal/wl/proto/</code></td><td>Committed generated bindings for <code>zwlr_layer_shell_v1</code>, <code>ext_background_effect_v1</code> and <code>ext_workspace_v1</code>.</td></tr>
           <tr><td><code>internal/render/</code></td><td>Canvas, FreeType and fontconfig text, supersampled rounded rects and strokes, easing, ellipsis.</td></tr>
-          <tr><td><code>internal/theme/</code></td><td>Palette, radii, spacing, motion, surface opacity and the Antigravity provider mark.</td></tr>
+          <tr><td><code>internal/theme/</code></td><td>Palette, radii, spacing, motion and surface opacity.</td></tr>
           <tr><td><code>internal/bar/</code></td><td>Per-output bar surface, three-section layout, atomic hit boxes, drag and double-click gestures.</td></tr>
           <tr><td><code>internal/modules/</code></td><td>One renderer file per bar module.</td></tr>
           <tr><td><code>internal/menu/</code></td><td>Popup surface, row-list cards, calendar, layout editor and wallpaper carousel.</td></tr>
@@ -237,29 +237,31 @@ git diff --check</code></pre>
       </table>
     </div>
 
-    <h2 id="build">Build from source</h2>
-    <p>For a regular installation use <a href="installation.html">Installation</a>. To work on obar, clone the repository and use the Go toolchain or enter <code>nix develop</code> from the checkout on x86-64 Linux.</p>
+    <h2 id="build">Build and test locally</h2>
+    <p>Install the native build packages for your distribution (Go 1.27+ with cgo, a C compiler, <code>pkg-config</code>, FreeType, fontconfig and <code>libxkbcommon</code> headers) listed on the <a href="installation.html#go">Installation</a> page. Running the full test suite also uses <code>dbus-daemon</code> for private session-bus tests, optional <code>golangci-lint</code> v2 for linting, and <code>python3</code> plus <code>node</code> for the website checks.</p>
     <div class="code">
-      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <div class="code-head"><span>bash · standard Linux</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">git clone https://github.com/vyrx-dev/obar
 cd obar
 CGO_ENABLED=1 go build -o obar ./cmd/obar
-./obar -version</code></pre>
+./obar -version
+CGO_ENABLED=1 go test -race -count=1 ./...</code></pre>
     </div>
+    <p>If your environment uses a deep <code>TMPDIR</code> path, prefix <code>TMPDIR=/tmp</code> so Unix socket fixtures stay within Linux's 108-byte socket path limit. On NixOS or Linux with Nix flakes, enter <code>nix develop</code> instead to get the pinned Go 1.27 toolchain, C headers, Wayland protocol tools and fonts (<code>dbus-daemon</code> and <code>golangci-lint</code> still come from your environment).</p>
 
     <h2 id="skills">Development guides</h2>
     <p>Keep changes small, match the surrounding code and follow the package map and invariants above. Run the verification gates below before opening a pull request.</p>
 
     <h2 id="verification">Verification gates</h2>
-    <p>Run these before finishing a code change. On Nix, enter <code>nix develop</code> or prefix each command with <code>nix develop --command</code>.</p>
+    <p>Run these before opening a pull request. On standard Linux, run them directly once the dependencies above are installed; on Nix, enter <code>nix develop</code> or prefix each command with <code>nix develop --command</code>.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">gofmt -l cmd internal
-go vet ./...
-go vet -tags websitecapture ./...
-go build ./...
-go build -tags websitecapture ./...
-go test -race -count=1 ./...
+CGO_ENABLED=1 go vet ./...
+CGO_ENABLED=1 go vet -tags websitecapture ./...
+CGO_ENABLED=1 go build ./...
+CGO_ENABLED=1 go build -tags websitecapture ./...
+TMPDIR=/tmp CGO_ENABLED=1 go test -race -count=1 ./...
 golangci-lint run ./...
 golangci-lint run --build-tags websitecapture ./...
 
@@ -285,12 +287,12 @@ XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
         <tbody>
           <tr><td><code>v0.1.0-rc</code></td><td><code>obar</code> warm idle 60 s (full bar on Niri)</td><td>24.16 MiB</td><td>0.38%</td><td>23 ticks, 21 threads, 17.24 MB binary (12 MB stripped); earlier historical row</td></tr>
           <tr><td><code>v0.1.0</code> final RC</td><td><code>obar</code> warm idle 60 s, IPC and wallpaper restore (Niri)</td><td>24.06 MiB</td><td>not recorded</td><td>12 MB stripped</td></tr>
-          <tr><td>Beta Phase B3</td><td><code>obar</code> headless Sway 1.12, native Sway IPC (minimal default layout)</td><td>19.72 MiB</td><td>not recorded</td><td>isolated headless smoke with active workspace switching</td></tr>
-          <tr><td>Beta Phase B3</td><td><code>obar</code> headless Sway 1.12, <code>ext_workspace_manager_v1</code> (minimal default layout)</td><td>19.63 MiB</td><td>not recorded</td><td>isolated headless smoke with <code>SWAYSOCK</code> unset</td></tr>
+          <tr><td>Workspace tests</td><td><code>obar</code> headless Sway 1.12, native Sway IPC (minimal default layout)</td><td>19.72 MiB</td><td>not recorded</td><td>isolated headless smoke with active workspace switching</td></tr>
+          <tr><td>Workspace tests</td><td><code>obar</code> headless Sway 1.12, <code>ext_workspace_manager_v1</code> (minimal default layout)</td><td>19.63 MiB</td><td>not recorded</td><td>isolated headless smoke with <code>SWAYSOCK</code> unset</td></tr>
         </tbody>
       </table>
     </div>
-    <p>The target is under 25 MiB idle PSS for <code>obar</code>. Minimal default modules and demand-driven backend startup keep the headless beta runs under 20 MiB.</p>
+    <p>The target is under 25 MiB idle PSS for <code>obar</code>. The headless Sway tests used the minimal default layout. Your desktop may use more memory.</p>
 
     <h2 id="testing">Testing rules</h2>
     <ul>
@@ -311,7 +313,6 @@ XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
       <li>The generated layer-shell binding retains the <code>wlr-layer-shell-unstable-v1</code> permission notice: <code>LICENSES/wlr-layer-shell-unstable-v1.txt</code>.</li>
       <li>The generated background-effect binding retains the <code>ext-background-effect-v1</code> MIT notice: <code>LICENSES/ext-background-effect-v1-MIT.txt</code>.</li>
       <li>The generated workspace binding retains the <code>ext-workspace-v1</code> permission notice: <code>LICENSES/ext-workspace-v1.txt</code>.</li>
-      <li><code>internal/theme/antigravity_mark.svg</code> is the official Antigravity IDE flat mark, Copyright Google LLC. It identifies that provider only and is explicitly excluded from obar's MIT license.</li>
       <li>The documentation website ships no bundled fonts; it uses the installed system sans and mono stacks.</li>
       <li>Third-party Go modules are listed in <code>go.mod</code> and their own licenses apply to their packages.</li>
       <li>Never copy GPL-3.0 code into the repository. GPL-3.0 projects may be read as architectural references only.</li>
@@ -319,13 +320,14 @@ XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
     <p>If a change adds a runtime tool or Go module, update <code>DEPENDENCIES.md</code> as well. If it adapts code, add the license text and a <code>NOTICE</code> entry in the same change.</p>
 
     <h2 id="workflow">Pull request workflow</h2>
+    <p>AI assistance is welcome. If you used it, name the tool and model when known, explain what it helped with and say how you tested the result. Otherwise, write “None” in the disclosure. Review every change and be ready to explain it.</p>
     <ol>
       <li><strong>Work on a feature or fix branch.</strong> Keep the change focused and use plain imperative commit messages without generated-by or co-author trailers.</li>
       <li><strong>Update the record.</strong> Keep <code>DEPENDENCIES.md</code> current, add or update tests next to the code, and update the README or documentation when user-visible behavior changes.</li>
       <li><strong>Run the gates.</strong> Run formatting, vet, build, race tests and lint, plus the website checks for documentation edits, and measure idle if the change can wake the process.</li>
       <li><strong>Open a pull request.</strong> Describe the user-visible behavior and the invariant it respects, and link the issue if there is one. Reviewers look for hidden timers, unbounded work and theme drift before style.</li>
     </ol>
-    <p>Documentation corrections, hermetic tests for existing backends, missing-glyph fallbacks and small card accessibility fixes are welcome. New modules are welcome too after reading the <a href="extending.html">Extending obar</a> walkthrough; the four-package wiring is the review surface.</p>
+    <p>Documentation corrections, real-desktop compositor reports, hermetic tests for existing backends, missing-glyph fallbacks and small card accessibility fixes are welcome. New feature proposals belong in <a href="https://github.com/vyrx-dev/obar/discussions/categories/ideas">Ideas <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> before opening a pull request.</p>
 
     <nav class="pager" aria-label="Previous page">
       <a class="prev" href="extending.html">
@@ -344,7 +346,7 @@ XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
       <a href="#packages">Package map</a>
       <a href="#extending">Extending obar</a>
       <a href="#invariants">Engineering invariants</a>
-      <a href="#build">Build from source</a>
+      <a href="#build">Build and test locally</a>
       <a href="#skills">Development guides</a>
       <a href="#verification">Verification gates</a>
       <a href="#benchmarks">Measured resource evidence</a>
