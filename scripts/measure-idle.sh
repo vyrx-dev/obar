@@ -99,6 +99,34 @@ cleanup() {
 }
 trap cleanup EXIT
 
+has_c_compiler() {
+  if [ -n "${CC:-}" ]; then
+    command -v "$CC" >/dev/null 2>&1
+    return
+  fi
+  command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1 || command -v clang >/dev/null 2>&1
+}
+
+has_build_toolchain() {
+  command -v go >/dev/null 2>&1 \
+    && has_c_compiler \
+    && command -v pkg-config >/dev/null 2>&1 \
+    && pkg-config --exists freetype2 xkbcommon
+}
+
+missing_build_deps() {
+  local missing=()
+  command -v go >/dev/null 2>&1 || missing+=("go")
+  has_c_compiler || missing+=("${CC:-cc}")
+  if ! command -v pkg-config >/dev/null 2>&1; then
+    missing+=("pkg-config")
+  else
+    pkg-config --exists freetype2 || missing+=("freetype2")
+    pkg-config --exists xkbcommon || missing+=("xkbcommon")
+  fi
+  printf '%s' "${missing[*]}"
+}
+
 if [ -n "$bin_override" ]; then
   if [ ! -x "$bin_override" ]; then
     echo "measure-idle: binary is not executable: $bin_override" >&2
@@ -106,25 +134,34 @@ if [ -n "$bin_override" ]; then
   fi
   obar_bin=$bin_override
 else
-  if ! command -v go >/dev/null 2>&1; then
-    echo "measure-idle: go not found in PATH (install Go 1.27+, enter 'nix develop', or pass --bin /path/to/obar)" >&2
+  obar_bin="$tmp_dir/obar"
+  if has_build_toolchain; then
+    echo "Building isolated obar binary..." >&2
+    (
+      cd "$repo_root"
+      CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o "$obar_bin" ./cmd/obar
+    )
+  elif [ -f "$repo_root/flake.nix" ] && command -v nix >/dev/null 2>&1 && [ -z "${IN_NIX_SHELL:-}" ]; then
+    echo "Building isolated obar binary via nix develop..." >&2
+    (
+      cd "$repo_root"
+      nix develop "$repo_root" --command env CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o "$obar_bin" ./cmd/obar
+    )
+  else
+    missing=$(missing_build_deps)
+    echo "measure-idle: missing build dependencies: ${missing:-unknown} (install dev headers, enter 'nix develop', or pass --bin /path/to/obar)" >&2
     exit 1
   fi
-  obar_bin="$tmp_dir/obar"
-  echo "Building isolated obar binary..." >&2
-  (
-    cd "$repo_root"
-    CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o "$obar_bin" ./cmd/obar
-  )
 fi
 
-mkdir -p "$tmp_dir/config" "$tmp_dir/cache" "$tmp_dir/data"
+mkdir -p "$tmp_dir/config" "$tmp_dir/cache" "$tmp_dir/data" "$tmp_dir/state"
 
-# Launch with completely isolated XDG state so user config/cache are never touched.
+# Launch with completely isolated XDG state so user config/cache/state are never touched.
 read -r -a extra_args <<< "${OBAR_BENCH_ARGS:-}"
 XDG_CONFIG_HOME="$tmp_dir/config" \
 XDG_CACHE_HOME="$tmp_dir/cache" \
 XDG_DATA_HOME="$tmp_dir/data" \
+XDG_STATE_HOME="$tmp_dir/state" \
   "$obar_bin" "${extra_args[@]}" >"$log" 2>&1 &
 pid=$!
 
