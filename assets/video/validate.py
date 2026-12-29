@@ -2,16 +2,14 @@
 
 import argparse
 import hashlib
-import io
 import json
 import re
 import subprocess as sp
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
-
 from cues import DURATION, FPS, captions, remap
 from native import ROOT
+from PIL import Image, ImageDraw, ImageFont
 
 SITE = ROOT / "website"
 OUT = SITE / "assets"
@@ -53,6 +51,7 @@ def check(out):
         2,
         "48000",
     )
+    assert audio["profile"] == "LC"
     assert all(
         abs(float(stream["duration"]) - DURATION) < 0.025 for stream in (audio, video)
     )
@@ -90,86 +89,138 @@ def check(out):
 
 def sheet(out, target):
     shots = [
-        (1.7, "Opening"),
-        (3.9, "Workspaces"),
-        (5.6, "Workspace four"),
-        (6.65, "Icon"),
-        (7.55, "Icon + label"),
-        (8.95, "Text only"),
-        (12.14, "Move Clock"),
-        (13.8, "Center Media"),
-        (14.82, "Layout saved"),
-        (17.2, "Now playing"),
-        (20.6, "CPU"),
-        (23.35, "Memory"),
-        (26.5, "AI usage"),
-        (30, "Storage"),
-        (34, "Quick timer"),
-        (36.8, "Countdown"),
-        (41.36, "Alerts"),
-        (43.25, "Notification Center"),
-        (45.95, "Aurora"),
-        (47.5, "Solstice"),
-        (49.3, "Meadow"),
-        (50.9, "Drag"),
-        (53.1, "Volume"),
-        (54.28, "Clear desktop"),
-        (56, "Connectivity"),
-        (59.6, "Daily essentials"),
-        (62.3, "Fold"),
-        (64.2, "Dedication"),
-        (67.5, "Release"),
-        (68.95, "End hold"),
+        (1.5, "Opening"),
+        (3.48, "Workspace pills"),
+        (4.57, "Workspace four"),
+        (5.6, "Icon"),
+        (6.25, "Icon + label"),
+        (7.25, "Text only"),
+        (8.25, "Return to value"),
+        (10.25, "Move Clock"),
+        (11.85, "Center Media"),
+        (12.75, "Layout saved"),
+        (14.82, "Now Playing"),
+        (16.73, "CPU"),
+        (18.38, "Memory"),
+        (20.8, "AI usage"),
+        (22.65, "Two folders"),
+        (23.18, "Open config.toml"),
+        (24.65, "Typing paths"),
+        (25.7, "Before save"),
+        (25.75, "Saved • five folders"),
+        (27.85, "Lazy loaded"),
+        (29.88, "Idle memory"),
+        (31.45, "Middle-click Clock"),
+        (32.6, "Quick timer"),
+        (33.52, "Countdown"),
+        (34.37, "Follow the line"),
+        (35.5, "Track left"),
+        (36.72, "Approach zero"),
+        (37.9, "Back at 1×"),
+        (38.4, "Timer finished"),
+        (39.75, "Notifications"),
+        (40.7, "First timeout"),
+        (41.18, "Last timeout"),
+        (42.54, "Notification Center"),
+        (44.36, "Aurora"),
+        (45.83, "Solstice"),
+        (47.25, "Curtain wipe"),
+        (48, "Bottom bar"),
+        (49, "Volume"),
+        (50.1, "Audio Mixer"),
+        (50.65, "Glide right"),
+        (51.1, "Wi-Fi"),
+        (52.1, "Bluetooth"),
+        (52.65, "Glide down"),
+        (53.1, "CPU"),
+        (54.1, "Calendar"),
+        (55.1, "Battery"),
+        (56.4, "Pull back"),
+        (57.46, "Six menus"),
+        (59, "Typing"),
+        (60, "Closing line"),
+        (60.68, "Fold"),
+        (61.35, "Dedication"),
+        (62.33, "Letter rise"),
+        (63.85, "End hold"),
     ]
-    w, h = 560, 315
+    # One source pixel per output pixel. Stack full-width strips and pairs of details.
+    rows = [
+        [(6.25, (460, 0, 1420, 458)), (7.25, (460, 0, 1420, 458))],
+        [(23.18, (0, 0, 1920, 590))],
+        [(25.75, (0, 0, 1920, 590))],
+        [(29.88, (0, 190, 1920, 880))],
+        [(35.5, (0, 0, 1920, 168))],
+        [
+            (39.75, (1200, 620, 1820, 1080)),
+            (40.7, (1200, 620, 1820, 1080)),
+            (41.18, (1200, 620, 1820, 1080)),
+        ],
+        [(47.25, (0, 348, 1920, 742))],
+        [(49, (0, 842, 1920, 1080))],
+        [(57.46, (0, 0, 1920, 1080))],
+        [(60, (0, 400, 1920, 678))],
+        [(62.33, (0, 310, 1920, 757))],
+        [(63.85, (0, 310, 1920, 757))],
+    ]
+    w, h = 512, 288
     font = ImageFont.truetype(
         sp.check_output(["fc-match", "Inter", "-f", "%{file}"]).decode(), 18
     )
-    proof = Image.new("RGB", (w * 3, (h + 38) * 10), "#101211")
-    detail = Image.new("RGB", (1920, 2800), "#101211")
-    # One source pixel per output pixel. The two gallery rows span the entire screen.
-    crops = {
-        3.9: ((0, 0, 1920, 132), (0, 42)),
-        17.2: ((540, 0, 1380, 340), (32, 240)),
-        26.5: ((966, 0, 1834, 1040), (1024, 240)),
-        43.25: ((1080, 0, 1920, 510), (32, 686)),
-        56: ((0, 296, 1920, 720), (0, 1330)),
-        59.6: ((0, 292, 1920, 732), (0, 1802)),
-        67.5: ((0, 300, 1920, 804), (0, 2290)),
-    }
-    for i, (at, name) in enumerate(shots):
-        second = remap(at)
-        buf = sp.check_output(
-            [
-                "ffmpeg",
-                "-v",
-                "error",
-                "-ss",
-                f"{second:.6f}",
-                "-i",
-                out / "obar.mp4",
-                "-frames:v",
-                "1",
-                "-f",
-                "image2pipe",
-                "-c:v",
-                "png",
-                "-",
-            ]
-        )
-        frame = Image.open(io.BytesIO(buf))
-        x, y = i % 3 * w, i // 3 * (h + 38)
-        proof.paste(frame.resize((w, h), Image.Resampling.LANCZOS), (x, y))
-        label = f"{second:05.2f}s    {name}"
-        ImageDraw.Draw(proof).text(
-            (x + 12, y + h + 7), label, font=font, fill="#f9f3e7"
-        )
-        if at in crops:
-            box, (x, y) = crops[at]
-            detail.paste(frame.crop(box), (x, y))
-            ImageDraw.Draw(detail).text(
-                (x + 12, y - 33), label, font=font, fill="#f9f3e7"
+    proof = Image.new("RGB", (w * 3, (h + 38) * ((len(shots) + 2) // 3)), "#111211")
+    crops = {}
+    y = 0
+    for row in rows:
+        x = 0
+        for at, box in row:
+            crops[at] = (box, (x, y + 38))
+            x += box[2] - box[0]
+        assert x <= 1920
+        y += 38 + max(box[3] - box[1] for _, box in row)
+    detail = Image.new("RGB", (1920, y), "#111211")
+    # Decode once. Select by frame number so that the save frame is exact.
+    indices = [round(remap(at) * FPS) for at, _ in shots]
+    assert indices == sorted(set(indices))
+    select = "+".join(f"eq(n,{i})" for i in indices)
+    with sp.Popen(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-xerror",
+            "-i",
+            out / "obar.mp4",
+            "-vf",
+            f"select='{select}'",
+            "-fps_mode",
+            "passthrough",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+            "-",
+        ],
+        stdout=sp.PIPE,
+    ) as decoder:
+        for i, (at, name) in enumerate(shots):
+            frame = Image.frombytes(
+                "RGB", (1920, 1080), decoder.stdout.read(1920 * 1080 * 3)
             )
+            x, y = i % 3 * w, i // 3 * (h + 38)
+            proof.paste(frame.resize((w, h), Image.Resampling.LANCZOS), (x, y))
+            label = f"{indices[i] / FPS:05.2f}s    {name}"
+            ImageDraw.Draw(proof).text(
+                (x + 12, y + h + 7), label, font=font, fill="#f2f2ee"
+            )
+            if at in crops:
+                box, (x, y) = crops.pop(at)
+                detail.paste(frame.crop(box), (x, y))
+                ImageDraw.Draw(detail).text(
+                    (x + 12, y - 32), label, font=font, fill="#f2f2ee"
+                )
+        if decoder.wait():
+            raise RuntimeError("Proof extraction failed")
+    assert not crops
     target.mkdir(exist_ok=True, parents=True)
     proof.save(target / "qa-sheet.png")
     detail.save(target / "closeup-proof.png")

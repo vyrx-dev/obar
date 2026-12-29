@@ -8,7 +8,7 @@
 
 [Watch the obar walkthrough](https://vyrx-dev.github.io/obar/assets/obar.mp4)
 
-One native Wayland binary with a [built-in layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor), live system readings and AI usage cards. In Alpha 0.1.0, right-click the clock to revisit notifications.
+One native Wayland binary with a [built-in layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor), live system readings and AI usage cards. Save new folder paths in `config.toml` to update the open Disk card. Right-click the clock to revisit notifications.
 
 ## What stays running?
 

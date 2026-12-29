@@ -65,7 +65,7 @@ func FilmLayout(target int, scale int32, faces *render.FaceSet, entries []Layout
 	m.layout = &layoutState{}
 	m.layout.setEntries(entries)
 	if target >= 0 {
-		m.layout.drag = &layoutDrag{active: true, valid: true, id: "clock", fromSection: 1, fromIndex: 0, targetSection: target, targetIndex: 9}
+		m.layout.drag = &layoutDrag{active: true, valid: true, id: "clock", fromSection: 1, fromIndex: 0, targetSection: target, targetIndex: 7}
 		if target == 1 {
 			m.layout.drag = &layoutDrag{active: true, valid: true, id: "media", fromSection: 2, fromIndex: 1, targetSection: 1, targetIndex: 0}
 		}

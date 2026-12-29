@@ -1,7 +1,7 @@
 """Sharp wallpaper plates and matched compositor samples."""
 
-from PIL import Image, ImageOps, ImageFilter, ImageEnhance
 from native import BASE, WORK
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
 W, H = 1920, 1080
 PHOTOS = {
@@ -34,5 +34,10 @@ def plates(folder):
     for name, im in walls.items():
         sharp = ImageOps.fit(im, (W, H), Image.Resampling.LANCZOS)
         sharp.resize((640, 360), Image.Resampling.LANCZOS).save(folder / f"{name}.png")
-        result[name] = sharp, sharp.filter(ImageFilter.GaussianBlur(26))
+        detail = (
+            ImageOps.fit(im, (W * 2, H * 2), Image.Resampling.LANCZOS)
+            if im.width >= W * 2
+            else sharp
+        )
+        result[name] = sharp, sharp.filter(ImageFilter.GaussianBlur(26)), detail
     return result

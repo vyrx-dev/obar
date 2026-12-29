@@ -66,7 +66,7 @@ func TestFilm(t *testing.T) {
 		imgs = append(imgs, thumb)
 		cards = append(cards, menu.WallpaperCard{Path: n + ".png", Name: n})
 	}
-	for i := 0; i <= 72; i++ {
+	for i := 0; i <= 36; i++ {
 		v := float64(i%36) / 36 * 7
 		offset := float64(i/36) + (1-(1+v)*math.Exp(-v))/(1-8*math.Exp(-7))
 		s := menu.FilmPicker(f, cards, imgs, offset)
@@ -75,14 +75,21 @@ func TestFilm(t *testing.T) {
 	const z int32 = 2
 	setup := func(m *menu.Menu) { m.SetBarInset(theme.MenuBarSideInset); m.SetBoxFill(theme.MenuBoxFill) }
 	a := bar.LaunchBarOptions{WorkspaceStyle: modules.WorkspacePills, Focus: 3, CPU: 14, Disk: 61, LabelModules: []string{"memory", "disk", "ai"}}
+	closeFaces, err := websitecapture.LoadFaces(4)
+	if err != nil {
+		t.Fatal(err)
+	}
 	boxes := make(map[string]map[string][2]int32)
 	emit := func(name string, opt bar.LaunchBarOptions) {
 		b := bar.RenderLaunchBar(1280, z, f, now, opt)
 		boxes[name] = b.Boxes
 		save(name, b.Surface)
+		if name == "icons" || name == "edit0" || name == "text" {
+			save(name+"Close", bar.RenderLaunchBar(1280, 4, closeFaces, now, opt).Surface)
+		}
 	}
 	for j := 0; j < 3; j++ {
-		ids := [][]string{{"workspaces"}, {"clock"}, {"cpu", "media", "memory", "ai", "disk", "bluetooth", "wifi", "volume", "battery"}}
+		ids := [][]string{{"workspaces"}, {"clock"}, {"cpu", "media", "memory", "ai", "disk", "volume", "battery"}}
 		if j >= 1 {
 			ids[1] = nil
 			ids[2] = append(ids[2], "clock")
@@ -165,10 +172,18 @@ func TestFilm(t *testing.T) {
 		a.AI = 34 + i
 		emit(fmt.Sprint("agent", i), a)
 	}
+	var diskPaths []string
+	if err := json.Unmarshal([]byte(os.Getenv("FILM_PATHS")), &diskPaths); err != nil {
+		t.Fatal(err)
+	}
+	var initial int
+	if err := json.Unmarshal([]byte(os.Getenv("FILM_INITIAL")), &initial); err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 2; i++ {
 		root := system.DiskMount{Source: "/dev/nvme0n1p2", Mount: "/", FSType: "btrfs", TotalBytes: 459 * gib, UsedBytes: 279 * gib, AvailBytes: 176 * gib, Percent: 61}
 		var folders []system.DiskFolder
-		for k, n := range []string{"Downloads", "Desktop", "Music", "Pictures", "Videos"}[:2+3*i] {
+		for k, n := range diskPaths[:[]int{initial, len(diskPaths)}[i]] {
 			folders = append(folders, system.DiskFolder{Name: n, Path: "~/" + n, Source: root.Source, Bytes: []uint64{63 * gib, 29 * gib, 13 * gib, 2 * gib, 617 * mib}[k]})
 		}
 		h, items := diskMenuItems([]system.DiskMount{root}, nil, folders, false)

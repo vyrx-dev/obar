@@ -6,9 +6,8 @@ import os
 import subprocess as sp
 from pathlib import Path
 
-import numpy as np
-
 import film
+import numpy as np
 from backdrop import H, W, plates
 from cues import DURATION, FPS, captions
 from native import ROOT, WORK, capture
@@ -28,12 +27,13 @@ def encode(path, workers, crf):
     slots = workers * 2
     mem = ctx.RawArray("B", slots * W * H * 4)
     frames = np.frombuffer(mem, np.uint8).reshape(slots, H, W, 4)
+    # Retain the converted frames for both rate-control passes.
+    source = WORK / "frames.yuv"
     cmd = f"""ffmpeg -loglevel error -y -f rawvideo -pix_fmt bgra -s {W}x{H} -framerate {FPS} -i -
- -an -c:v libx264 -threads 6 -profile:v high -crf {crf} -preset medium -g 600 -keyint_min 60
  -vf scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p
- -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv""".split()
+ -threads 4 -f rawvideo""".split()
     count = round(DURATION * FPS)
-    with ctx.Pool(workers) as pool, sp.Popen([*cmd, path], stdin=sp.PIPE) as p:
+    with ctx.Pool(workers) as pool, sp.Popen([*cmd, source], stdin=sp.PIPE) as p:
         pending = {}
         for i in range(count + slots):
             if i >= slots:
@@ -46,7 +46,56 @@ def encode(path, workers, crf):
                 pending[i] = pool.apply_async(frame, (i,))
         p.stdin.close()
         if p.wait():
-            raise RuntimeError("x264 encoding failed")
+            raise RuntimeError("Frame conversion failed")
+    encode_picture(source, path, crf)
+    source.unlink()
+
+
+def encode_picture(source, path, crf):
+    cmd = f"""ffmpeg -loglevel error -y -f rawvideo -pix_fmt yuv420p -s {W}x{H} -framerate {FPS} -i""".split()
+    opts = [
+        "-c:v",
+        "libx264",
+        "-threads",
+        "9",
+        "-profile:v",
+        "high",
+        "-preset",
+        "medium",
+        "-g",
+        "600",
+        "-keyint_min",
+        "60",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-color_range",
+        "tv",
+    ]
+    if crf is not None:
+        sp.run([*cmd, source, *opts, "-crf", str(crf), path], check=True)
+        return
+    for n in ("1", "2"):
+        print("x264 pass", n, flush=True)
+        output = ["-f", "null", "-"] if n == "1" else [path]
+        sp.run(
+            [
+                *cmd,
+                source,
+                *opts,
+                "-b:v",
+                "1620k",
+                "-pass",
+                n,
+                "-passlogfile",
+                WORK / "pass",
+                *output,
+            ],
+            check=True,
+        )
 
 
 def main():
@@ -63,7 +112,9 @@ def main():
         help="render only these edit seconds into scratch",
     )
     ap.add_argument("--workers", type=int, default=min(5, os.cpu_count() or 1))
-    ap.add_argument("--crf", type=float, default=21.5)
+    ap.add_argument(
+        "--crf", type=float, help="single-pass review instead of release bitrate"
+    )
     ap.add_argument("--output", type=Path, default=ROOT / "website/assets")
     args = ap.parse_args()
     layers = plates(args.wallpapers)

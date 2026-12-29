@@ -1,23 +1,23 @@
-# Direction for Alpha 0.1.0
+# obar launch film · v10
 
-Keep the camera locked to the desktop. Use the pointer, changes in light and the rhythm of the controls to guide the eye. Let each menu open from the bar. Keep its attached corners square and sample the same blurred wallpaper through both surfaces. Keep every exposed leaf sharp. Leave the dark glass free of strokes, gradients and specular highlights. Preserve the native interior boxes.
+Use the native dark glass bar with no perimeter stroke. Keep the wallpaper sharp outside the glass. Sample the same Gaussian blur through the bar and each attached menu, with square corners at the shared edge and no gap. Workspaces stays alone on the left.
 
-## Forest to clearing
+## From forest to meadow
 
-Lift the lowercase wordmark through a soft pool of shade in the forest. Follow it with “A Wayland bar for minimalists.” Open into the sunlit grove. Switch workspace numbers to pills and activate the fourth workspace. Demonstrate CPU as icon, icon with value, then text. Keep Workspaces alone on the left throughout.
+Raise the letters of “obar” in sequence over the forest. Follow with “A Wayland bar for minimalists.” Move into the sunlit grove. Switch workspace numbers to pills and select the fourth workspace. Push in on CPU. Keep its neighbors still through Icon, Icon + label and Text only. Show the amber mouse wheel and sound a crisp mechanical click with every toggle.
 
-Move Clock to the far right and Media to the center in the layout editor. Let the pointer settle on the Night Drive playback controls while the track advances.
+In Layout Editor, drag Clock to the far right and Media to the center. Open Now Playing and move closer to the artwork and controls. Follow the build through CPU and memory. Dissolve into the warm meadow and hold “Track your AI usage” beside the native card with the Antigravity robot.
 
-## Afternoon
+Open Disk with Downloads and Desktop. Slide in the frosted terminal. Type Music, Pictures and Videos into the paths array. On save, show all five rows and sound a short confirmation.
 
-Dissolve into the meadow. Follow the build through CPU and memory. Hold on “Track your AI usage” with the native Antigravity robot, then check storage. Keep the bright landscape visible around the menus.
+## Performance and notifications
 
-## Mountains
+Set warm white (#f2f2ee) type against charcoal (#111211). Give “Lazy loaded.” and “~24 MiB” separate beats with the supporting lines from the edit list. Dissolve to Aurora. Middle-click Clock, enter 5s and press Start. Track the amber edge toward zero and return to the whole desktop before the chime.
 
-Move to Aurora. Middle-click Clock, enter 5s and start. Count down in real time with an amber line. Let the chime introduce the toast stack. Right-click Clock to reveal the same messages in history. Open the picker and follow Solstice back into the meadow.
+Frame the desktop beneath “Notifications”. Stack three alerts at the bottom right, pause to read them, then slide them out to the right in sequence. Right-click Clock to revisit the same messages. Choose Solstice in the picker. Drag the bar down, revealing meadow directly above it. Let the volume indicator rise just above the bottom bar and sink back.
 
-## Return
+## Finale
 
-Drag the bar to the bottom. Raise the volume and allow the desktop to clear. Present the mixer, Wi-Fi and Bluetooth in one evenly spaced row. Follow with power, calendar and CPU. Keep the two rows separate in time.
+Fly across Audio Mixer, Wi-Fi and Bluetooth, descend to CPU, then sweep left through Calendar and Battery. Keep the six menus in one continuous scene. Build the score and widen the stereo rush as the camera pulls back to reveal the entire grid.
 
-Fold into a compact bar as the forest returns. Hold “From one developer to another.” Resolve to “Alpha 0.1.0 is out now” and github.com/vyrx-dev/obar. Let the sound decay while the release stays legible.
+Type “less config. more control.” with a vertical caret on charcoal. Fold the bar above “From one developer to another.” Return to the forest and repeat the opening letter rise. End on the wordmark and optional Alpha announcement alone.

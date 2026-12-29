@@ -96,11 +96,11 @@ REQUIRED_FRAGMENTS = {
 # checker verifies these hashes directly.
 DEMO_ASSETS = {
     "assets/obar.mp4":
-        "0527f87f7da87e9144c725e2c9ad087a199acee98ebe87afc0f56e4eca76aea9",
+        "dddafb72e240912d7a3c9c327be8dc31f6fcd8cf0747dfb52553139295c67517",
     "assets/obar.vtt":
-        "a0f653dec0add6a614697978e3ab7d742d89e661e9a1f6e0e6d2ec2a7f06c959",
+        "d6ae0e05cdbe6b8d7cf460627c03e3571f4b3d8a620b3927e80e7b1952b188a1",
     "assets/poster.webp":
-        "8cee795e130d768e2875e9ad6819053d767d5cb2e83f810c8d56138eed00566e",
+        "d91f6cc5ad62e795c4193fa718525ed5673d570c7228a260b0255f6c8f43c02c",
 }
 
 # Sorted expected screenshots in website/assets/screenshots.

@@ -1689,9 +1689,9 @@ def check_required_files() -> None:
         if (ROOT / name).exists():
             fail(f"obsolete file must be removed: {name}")
     demo_sizes = {
-        "assets/obar.mp4": 14765631,
-        "assets/obar.vtt": 1740,
-        "assets/poster.webp": 289938,
+        "assets/obar.mp4": 14769651,
+        "assets/obar.vtt": 2123,
+        "assets/poster.webp": 289214,
     }
     for asset, expected_hash in DEMO_ASSETS.items():
         path = ROOT / asset

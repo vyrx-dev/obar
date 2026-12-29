@@ -1,11 +1,10 @@
-"""48 kHz stereo audio inputs and transient placement for the v6 source clips."""
+"""48 kHz stereo audio inputs and transient placement for the supplied Opus stems."""
 
 import subprocess as sp
 
 import numpy as np
-from scipy import signal
-
 from cues import BASE, PROJECT, remap
+from scipy import signal
 
 SR = 48000
 

@@ -5,6 +5,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from cues import DISK
+
 BASE = Path(__file__).resolve().parent
 ROOT = BASE.parents[1]
 WORK = Path(os.environ.get("TMPDIR", "/tmp")).resolve() / "obar-film"
@@ -34,6 +36,7 @@ def capture(nix=False):
     overlay = WORK / "overlay.json"
     overlay.write_text(json.dumps({"Replace": replacements}))
     env = dict(os.environ, OUT=str(WORK), TZ="UTC", TMPDIR=str(WORK))
+    env.update(FILM_PATHS=json.dumps(DISK["paths"]), FILM_INITIAL=str(DISK["initial"]))
     for key in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"):
         folder = WORK / key
         folder.mkdir(mode=0o700, exist_ok=True)

@@ -1,8 +1,7 @@
 """Full-resolution matching cover with a quiet center for the player controls."""
 
-from PIL import Image
-
 import film as f
+from PIL import Image
 
 
 def rgb(frame):
@@ -12,4 +11,6 @@ def rgb(frame):
 
 
 def poster(path):
-    rgb(f.seek(round(1.7 * f.FPS))).save(path, quality=94, method=6)
+    rgb(f.seek(round(f.remap(f.PROJECT["poster"]) * f.FPS))).save(
+        path, quality=94, method=6
+    )

@@ -162,10 +162,13 @@ Three visual languages stay distinct:
 
 ## Alpha launch film
 
-The Overview plays a 69-second, 1080p60 H.264 film with a WebP cover and
+The Overview plays a 64-second, 1080p60 H.264 film with a WebP cover and
 English WebVTT captions. The player uses the same dark background as the
 native bar while loading. The [source package](../assets/video/README.md)
 contains the edit list, native fixtures, audio stems and release checks.
+The film follows a live Disk configuration edit, a five-second timer and
+a six-menu panorama. Set `alpha_announcement` to `false` in the edit list
+to export a wordmark-only ending with matching captions.
 Render into a review directory first. Review the storyboard and native-size
 crops from the encoded video before updating the asset pins.
 
