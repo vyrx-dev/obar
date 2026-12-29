@@ -1,0 +1,27 @@
+{
+  "duration": 69,
+  "audio": {"score":"score.opus","mouse":"mouse.opus","keys":"keys.opus","chime":"chime.opus","air":"air.opus"},
+  "walls": [[0,0,"forest"],[2.45,3.5,"grove"],[18.25,19.5,"meadow"],[31.1,32.4,"aurora"],[46.35,47.25,"solstice"],[48.1,49.15,"meadow"],[61.45,63.1,"forest"]],
+  "scenes": [
+    {"id":"intro","start":0,"copy":["obar","A Wayland bar for minimalists."],"caption":"[Music begins] {0}. {1}"},
+    {"id":"workspaces","start":3,"clicks":[[4,"mid"],[5.25,"tap"]],"caption":"Middle-click for workspace pills.\nSelect workspace four."},
+    {"id":"labels","position":"line:14%","start":6,"copy":["Icon","Icon + label","Text only"],"clicks":[[7,"right"],[8.25,"mid"],[9.5,"right"]],"caption":"Right-click CPU to add its value.\nMiddle-click for text alone."},
+    {"id":"layout","start":10,"clicks":[[10.5,"right"],[11.5,"grab"],[12.5,"dock"],[13.25,"grab"],[14.25,"dock"],[15,"right"]],"caption":"Drag Clock to the right corner\nand Media to the center."},
+    {"id":"media","start":15.5,"clicks":[[15.75,"tap"],[18.5,"tap"]],"caption":"Click Media for artwork, track position\nand playback controls."},
+    {"id":"cpu","start":19,"clicks":[[19.5,"tap"]],"caption":"Watch CPU load across individual cores."},
+    {"id":"memory","start":22,"clicks":[[22,"tap"]],"caption":"See which processes use the most memory."},
+    {"id":"ai","position":"position:27% size:49%","start":24.5,"copy":["Track your AI usage"],"clicks":[[24.5,"tap"]],"caption":"{0}.\nCheck rolling and weekly limits."},
+    {"id":"disk","start":29,"clicks":[[29,"tap"],[31.25,"tap"]],"caption":"Check free space and folder sizes."},
+    {"id":"timer","start":32,"clicks":[[32.5,"mid"],[34.5,"tap"]],"keys":[33.25,33.5],"caption":"Middle-click Clock, type 5s and start the timer."},
+    {"id":"countdown","start":34.5,"caption":"The line along the bar counts down five seconds."},
+    {"id":"notices","start":39.5,"caption":"[Chime] Timer, download and review alerts arrive."},
+    {"id":"center","start":42,"clicks":[[42,"right"],[44.5,"right"]],"caption":"Right-click Clock to see all three\nin Notification Center."},
+    {"id":"picker","start":45,"clicks":[[45.25,"mid"],[46.25,"apply"],[48,"apply"],[49.5,"mid"]],"caption":"Middle-click empty bar space.\nSwitch from Aurora to Solstice to the meadow."},
+    {"id":"drag","start":50,"clicks":[[50.25,"grab"],[51.5,"dock"]],"caption":"Drag the bar to the bottom edge.","position":"line:14%"},
+    {"id":"volume","start":52,"caption":"[Volume keys] Raise the volume to 74%.","position":"line:14%"},
+    {"id":"audio","start":54.5,"cards":["volume","wifi","bluetooth"],"caption":"Mix app audio, choose a Wi-Fi network\nand connect Bluetooth devices.","position":"line:14%"},
+    {"id":"daily","start":58,"cards":["battery","calendar","cpu4"],"caption":"Pick a power profile, check the calendar\nand inspect CPU activity.","position":"line:14%"},
+    {"id":"fold","delay":1.5,"start":61.5,"copy":["From one developer to another."],"caption":"{0}"},
+    {"id":"release","start":65.5,"copy":["Alpha 0.1.0 is out now","github.com/vyrx-dev/obar"],"caption":"{0}.\n{1} [Music fades]"}
+  ]
+}

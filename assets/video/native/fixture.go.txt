@@ -1,0 +1,180 @@
+//go:build websitecapture
+
+package main
+
+import (
+	"image"
+	"testing"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+
+	"github.com/vyrx-dev/obar/internal/bar"
+	"github.com/vyrx-dev/obar/internal/bluetooth"
+	"github.com/vyrx-dev/obar/internal/menu"
+	"github.com/vyrx-dev/obar/internal/mpris"
+	"github.com/vyrx-dev/obar/internal/notify"
+	"github.com/vyrx-dev/obar/internal/render"
+	"github.com/vyrx-dev/obar/internal/settings"
+	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/timer"
+	"github.com/vyrx-dev/obar/internal/websitecapture"
+)
+
+const launchScale int32 = 2
+
+func launchTimerCard(faces *render.FaceSet, seconds int) *menu.WebsiteCard {
+	total := 5 * time.Second
+	remaining := total - time.Duration(seconds)*time.Second
+	snapshot := timer.Snapshot{
+		State:           timer.StateRunning,
+		Mode:            timer.ModeStandard,
+		Phase:           timer.PhaseFocus,
+		Total:           total,
+		Remaining:       remaining,
+		ProgressPercent: float64(total-remaining) / float64(total) * 100,
+		ClockText:       timer.FormatClock(remaining),
+	}
+	items := timerMenuItems(snapshot, "")
+	return menu.RenderWebsiteCard(theme.TimerMenuWidth, theme.TimerMenuMaxHeight, 2,
+		faces, menu.AnchorCenter, menu.Header{}, items, func(m *menu.Menu) {
+			m.SetBarInset(theme.MenuBarSideInset)
+		})
+}
+
+func filmTrack(faces *render.FaceSet, seconds int) *menu.WebsiteCard {
+	track := mpris.NowPlaying{
+		Title:   bar.WebsiteMediaTitle,
+		Artists: []string{bar.WebsiteMediaArtist},
+		Album:   "After Hours",
+		ArtURL:  "file:///nonexistent/night-drive.png",
+		TrackID: "/org/mpris/MediaPlayer2/Track/7",
+		Length:  3*time.Minute + 42*time.Second,
+		Playing: true,
+	}
+	now := websitecapture.SessionTime()
+	position := mediaPosition{
+		position:  1*time.Minute + time.Duration(47+seconds)*time.Second,
+		length:    track.Length,
+		sampledAt: now,
+		playing:   true,
+		known:     true,
+	}
+	art := websiteNightDriveArt(int(theme.MediaArtSize * websiteCaptureScale))
+	header, items := mediaCard{media: websiteMediaControl{track: track}}.build(position, theme.BarTop, art, now)
+	return menu.RenderWebsiteCard(theme.MediaMenuWidth, theme.MenuMaxCardHeight, websiteCaptureScale,
+		faces, cardAnchor(settings.SectionCenter), header, items, func(m *menu.Menu) {
+			m.SetBackground(theme.BarBackground)
+		})
+}
+
+func launchBluetoothCard(faces *render.FaceSet) *menu.WebsiteCard {
+	snapshot := bluetooth.Snapshot{
+		Present:     true,
+		Powered:     true,
+		Name:        "hci0",
+		AdapterPath: "/org/bluez/hci0",
+		Devices: []bluetooth.Device{
+			{
+				Path: dbus.ObjectPath("/org/bluez/hci0/dev_AA_BB_CC_DD_EE_01"), Name: "Aerie Earbuds",
+				Named: true, Icon: "audio-headphones", Paired: true, Bonded: true, Connected: true,
+				Battery: 90, HasBattery: true,
+			},
+			{
+				Path: dbus.ObjectPath("/org/bluez/hci0/dev_AA_BB_CC_DD_EE_02"), Name: "Harbor Speaker",
+				Named: true, Icon: "audio-card", Paired: true, Bonded: true, Connected: true,
+			},
+			{
+				Path: dbus.ObjectPath("/org/bluez/hci0/dev_AA_BB_CC_DD_EE_03"), Name: "MX Keys",
+				Named: true, Icon: "input-keyboard", Paired: true, Bonded: true,
+			},
+			{
+				Path: dbus.ObjectPath("/org/bluez/hci0/dev_AA_BB_CC_DD_EE_04"), Name: "Pixel 9",
+				Named: true, Icon: "phone", RSSI: -56, HasRSSI: true,
+			},
+		},
+	}
+	header, items := bluetoothMenuItems(snapshot, nil, "", false, true)
+	return menu.RenderWebsiteCard(theme.BluetoothMenuWidth, theme.BluetoothMenuMaxHeight, launchScale,
+		faces, cardAnchor(settings.SectionRight), header, items, func(m *menu.Menu) {
+			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxFill(theme.MenuBoxFill)
+		})
+}
+
+func launchNotifyCenterCard(faces *render.FaceSet, now time.Time) *menu.WebsiteCard {
+	entries := []notify.CenterEntry{
+		{
+			HistoryID: 3, Content: notify.Content{AppName: "Aster", Summary: "Design review", Body: []string{"Mira left a comment"}}, Time: now.Add(-time.Second)},
+		{HistoryID: 2, Content: notify.Content{AppName: "Files", Summary: "Download complete", Body: []string{"Trail map.pdf"}}, Time: now.Add(-2 * time.Second)},
+		{HistoryID: 1, Content: notify.Content{AppName: "obar", Summary: "Timer finished", Body: []string{"5s timer finished"}, Urgency: notify.UrgencyCritical}, Time: now.Add(-3 * time.Second)},
+	}
+	header, items := notifyCenterItems(entries, false, now)
+	return menu.RenderWebsiteCard(theme.NotifyHistoryWidth, theme.NotifyHistoryMaxHeight, launchScale,
+		faces, cardAnchor(settings.SectionRight), header, items, func(m *menu.Menu) {
+			m.SetBarInset(theme.MenuBarSideInset)
+		})
+}
+
+func launchCropSurface(src *websitecapture.Surface, x, y, width, height int32) *websitecapture.Surface {
+	dst := websitecapture.NewSurface(width, height, src.Scale)
+	scale := src.Scale
+	srcStride := int(src.Stride())
+	dstStride := int(dst.Stride())
+	for row := int32(0); row < height*scale; row++ {
+		srcStart := int(y*scale+row)*srcStride + int(x*scale)*4
+		dstStart := int(row) * dstStride
+		copy(dst.Pix[dstStart:dstStart+int(width*scale)*4], src.Pix[srcStart:srcStart+int(width*scale)*4])
+	}
+	return dst
+}
+
+// launchSaveSurface writes a premultiplied BGRA canvas surface as a straight
+// alpha NRGBA PNG so external compositors read clean alpha and colour.
+func launchSaveSurface(t *testing.T, path string, surface *websitecapture.Surface) {
+	t.Helper()
+	img := launchSurfaceNRGBA(surface)
+	if err := websitecapture.WritePNG(path, img); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+func launchSurfaceNRGBA(s *websitecapture.Surface) *image.NRGBA {
+	w, h := int(s.Width), int(s.Height)
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	unpremul := func(c, a uint8) uint8 {
+		if a == 0 {
+			return 0
+		}
+		v := (uint32(c)*255 + uint32(a)/2) / uint32(a)
+		if v > 255 {
+			return 255
+		}
+		return uint8(v)
+	}
+	srcStride := int(s.Stride())
+	for y := 0; y < h; y++ {
+		srcRow := y * srcStride
+		dstRow := y * img.Stride
+		for x := 0; x < w; x++ {
+			so := srcRow + x*4
+			a := s.Pix[so+3]
+			if a == 0 {
+				continue
+			}
+			do := dstRow + x*4
+			if a == 255 {
+				img.Pix[do+0] = s.Pix[so+2]
+				img.Pix[do+1] = s.Pix[so+1]
+				img.Pix[do+2] = s.Pix[so+0]
+				img.Pix[do+3] = 255
+				continue
+			}
+			img.Pix[do+0] = unpremul(s.Pix[so+2], a)
+			img.Pix[do+1] = unpremul(s.Pix[so+1], a)
+			img.Pix[do+2] = unpremul(s.Pix[so+0], a)
+			img.Pix[do+3] = a
+		}
+	}
+	return img
+}

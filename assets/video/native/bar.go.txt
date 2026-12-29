@@ -1,0 +1,128 @@
+//go:build websitecapture
+
+package bar
+
+import (
+	"time"
+
+	"github.com/vyrx-dev/obar/internal/modules"
+	"github.com/vyrx-dev/obar/internal/render"
+	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/websitecapture"
+)
+
+// LaunchBarOptions customizes a deterministic offscreen bar for launch assets.
+type LaunchBarOptions struct {
+	CPU            int
+	RAM            float64
+	AI             int
+	Frame          int
+	Disk           int
+	Focus          int
+	Layout         Layout
+	LabelModules   []string
+	TextModules    []string
+	WorkspaceStyle modules.WorkspaceStyle
+}
+
+// RenderLaunchBar renders one deterministic bar surface through the production
+// section draw path with explicit layout, display modes, workspace style,
+// and active workspace.
+func RenderLaunchBar(width, scale int32, faces *render.FaceSet, now time.Time, opts LaunchBarOptions) *WebsiteBarCapture {
+	if scale < 1 {
+		scale = 1
+	}
+	if width < 1 {
+		width = 1920
+	}
+	surface := websitecapture.NewSurface(width, theme.BarHeight, scale)
+	b := &Bar{
+		scale:   scale,
+		faces:   faces,
+		drawNow: func() time.Time { return now },
+	}
+	b.barAtTop.Store(true)
+	b.SetLayout(opts.Layout)
+	b.SetModuleModes(opts.TextModules, opts.LabelModules)
+	if opts.WorkspaceStyle == modules.WorkspacePills {
+		b.workspaceStyle.Store(uint32(modules.WorkspacePills))
+	}
+
+	canvas := &render.Canvas{Pix: surface.Pix, W: surface.Width, H: surface.Height, Stride: surface.Stride()}
+	canvas.Fill(theme.WithSurfaceOpacity(theme.BarBackground))
+	for id := ModuleID(0); id < NumModules; id++ {
+		b.box(id).Store(0)
+	}
+	b.moduleBox.Store(0)
+	b.trayGroupBox.Store(0)
+	b.trayHits.Store(nil)
+	b.workspaceRow.Store(nil)
+
+	layout := b.currentLayout()
+	state := WebsiteBarSnapshot()
+	state.workspaces[0].IsActive = false
+	state.workspaces[0].IsFocused = false
+	state.workspaces[opts.Focus].IsActive = true
+	state.workspaces[opts.Focus].IsFocused = true
+	state.bluetoothState.Devices = nil
+
+	state.system.CPUPercent = opts.CPU
+	state.system.CPUOK = true
+	state.system.MemoryGiB = 6.2
+	if opts.RAM > 0 {
+		state.system.MemoryGiB = opts.RAM
+	}
+	state.system.MemoryOK = true
+	state.system.DiskPercent = opts.Disk
+	state.system.DiskOK = true
+	state.aiOK = true
+	state.aiPercent = 34
+	if opts.AI > 0 {
+		state.aiPercent = opts.AI
+	}
+	state.aiLongPercent = 58
+	if modes := b.moduleModes.Load(); modes != nil {
+		state.modes = *modes
+	}
+
+	d := &moduleDraw{
+		bar:           b,
+		canvas:        canvas,
+		scale:         scale,
+		state:         state,
+		measureCanvas: render.Canvas{H: surface.Height},
+	}
+	d.workspaceStyle = b.WorkspaceStyle()
+	if opts.Frame > 0 {
+		prev := WebsiteBarSnapshot().workspaces
+		prev[0].IsActive = false
+		prev[0].IsFocused = false
+		prev[1].IsActive = true
+		prev[1].IsFocused = true
+		start := now.Add(-time.Duration(opts.Frame) * time.Second / 60)
+		b.workspaceTransition.Advance(prev, d.workspaceStyle, start)
+		b.workspaceTransition.Advance(state.workspaces, d.workspaceStyle, start)
+	}
+	d.workspaceCells, _ = b.workspaceTransition.Advance(state.workspaces, d.workspaceStyle, now)
+	rightLeft := b.drawRightSection(d, layout.Right)
+	leftRight := b.drawLeftSection(d, layout.Left, rightLeft)
+	b.drawCenterSection(d, layout.Center, leftRight, rightLeft)
+
+	capture := &WebsiteBarCapture{
+		Surface: surface,
+		Width:   width,
+		Height:  theme.BarHeight,
+		Boxes:   make(map[string][2]int32),
+	}
+	for id := ModuleID(0); id < NumModules; id++ {
+		left, right := unpackBox(b.box(id).Load())
+		if right > left {
+			capture.Boxes[id.String()] = [2]int32{left / scale, right / scale}
+		}
+	}
+	capture.WorkspacesSpan = capture.Boxes["workspaces"]
+	capture.MediaSpan = capture.Boxes["media"]
+	left, right := unpackBox(b.moduleBox.Load())
+	capture.RightSpan = [2]int32{left / scale, right / scale}
+	return capture
+}

@@ -1,111 +1,71 @@
 WEBVTT
 
 00:00:00.000 --> 00:00:03.000
-[Music begins with a steady beat]
-obar. A Wayland bar for minimalists.
+[Music begins] obar. A Wayland bar for minimalists.
 
-00:00:03.000 --> 00:00:05.800
-Dots or digits?
-Middle-click the workspaces.
+00:00:03.000 --> 00:00:06.000
+Middle-click for workspace pills.
+Select workspace four.
 
-00:00:05.800 --> 00:00:07.500
-[Click]
-The fourth workspace becomes active.
+00:00:06.000 --> 00:00:10.000 line:14%
+Right-click CPU to add its value.
+Middle-click for text alone.
 
-00:00:07.500 --> 00:00:10.300
-Prefer text over icons?
-Middle-click a module.
+00:00:10.000 --> 00:00:15.500
+Drag Clock to the right corner
+and Media to the center.
 
-00:00:10.400 --> 00:00:12.000
-Right-click empty bar space
-to open the Layout Editor.
+00:00:15.500 --> 00:00:19.000
+Click Media for artwork, track position
+and playback controls.
 
-00:00:12.000 --> 00:00:14.500
-[Quick clicks]
-Add CPU, RAM, disk, AI and GitHub.
+00:00:19.000 --> 00:00:22.000
+Watch CPU load across individual cores.
 
-00:00:14.500 --> 00:00:16.000
-Drag GitHub to the left.
+00:00:22.000 --> 00:00:24.500
+See which processes use the most memory.
 
-00:00:16.000 --> 00:00:17.500
-Hide Bluetooth with a click.
+00:00:24.500 --> 00:00:29.000 position:27% size:49%
+Track your AI usage.
+Check rolling and weekly limits.
 
-00:00:17.500 --> 00:00:19.500
-[Keys tapping]
-go build ./... && go test ./...
+00:00:29.000 --> 00:00:32.000
+Check free space and folder sizes.
 
-00:00:19.500 --> 00:00:21.000
-CPU usage climbs across the cores.
+00:00:32.000 --> 00:00:34.500
+Middle-click Clock, type 5s and start the timer.
 
-00:00:21.000 --> 00:00:23.500
-Memory use rises as compile,
-go and link run.
+00:00:34.500 --> 00:00:39.500
+The line along the bar counts down five seconds.
 
-00:00:23.500 --> 00:00:25.500
-AI usage. Four plans. One glance.
-Claude Max and Codex ChatGPT Plus.
+00:00:39.500 --> 00:00:42.000
+[Chime] Timer, download and review alerts arrive.
 
-00:00:25.500 --> 00:00:27.900
-Antigravity Pro and OpenCode Go.
-Rolling and weekly meters update.
+00:00:42.000 --> 00:00:45.000
+Right-click Clock to see all three
+in Notification Center.
 
-00:00:27.900 --> 00:00:29.500
-Choose the folders you track.
-Disk shows Downloads and Desktop.
+00:00:45.000 --> 00:00:50.000
+Middle-click empty bar space.
+Switch from Aurora to Solstice to the meadow.
 
-00:00:29.500 --> 00:00:31.800
-[Typing] Add Music, Pictures and Videos
-to the disk paths in config.toml.
+00:00:50.000 --> 00:00:52.000 line:14%
+Drag the bar to the bottom edge.
 
-00:00:31.800 --> 00:00:33.450
-Save to update the menu.
-All five folders appear.
+00:00:52.000 --> 00:00:54.500 line:14%
+[Volume keys] Raise the volume to 74%.
 
-00:00:33.450 --> 00:00:35.180
-Lazy loaded. No polling or buffers
-for inactive modules.
+00:00:54.500 --> 00:00:58.000 line:14%
+Mix app audio, choose a Wi-Fi network
+and connect Bluetooth devices.
 
-00:00:35.180 --> 00:00:37.500
-About 24 MiB idle. Written in Go.
-No GTK, no Qt, no web runtime.
+00:00:58.000 --> 00:01:01.500 line:14%
+Pick a power profile, check the calendar
+and inspect CPU activity.
 
-00:00:37.500 --> 00:00:39.570 line:7%
-Middle-click the clock.
-Type 5s and click Start.
+00:01:03.000 --> 00:01:05.500
+From one developer to another.
 
-00:00:39.570 --> 00:00:42.000
-The timer closes.
-An amber line counts down on the bar.
-
-00:00:42.000 --> 00:00:44.500
-Stay in flow.
-The line shrinks to zero.
-
-00:00:44.500 --> 00:00:46.650 line:5%
-[Chime] Timer finished.
-Download and design alerts stack below.
-
-00:00:46.650 --> 00:00:49.000
-Middle-click the bar to browse wallpapers.
-[Two clicks] Step left through the previews.
-
-00:00:49.000 --> 00:00:50.100
-Click to apply.
-
-00:00:50.100 --> 00:00:51.650 line:10%
-Drag the bar to the bottom.
-
-00:00:51.650 --> 00:00:52.550
-[Volume ticks up]
-
-00:00:52.550 --> 00:00:54.930 position:15% size:26%
-All 23 menus
-at a glance.
-
-00:00:54.930 --> 00:00:56.950
-[Typing]
-less config. more control.
-
-00:00:56.950 --> 00:00:59.000
-obar. A Wayland bar for minimalists.
-github.com/vyrx-dev/obar
+00:01:05.500 --> 00:01:09.000
+Alpha 0.1.0 is out now.
+github.com/vyrx-dev/obar [Music fades]
