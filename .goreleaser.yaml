@@ -12,14 +12,28 @@ builds:
     binary: obar
     env:
       - CGO_ENABLED=1
+      - CGO_CFLAGS=-O2 -march=x86-64 -mtune=generic
     goos:
       - linux
     goarch:
       - amd64
+    goamd64:
+      - v1
     flags:
       - -trimpath
     ldflags:
       - -s -w -X main.version={{.Version}}
+    hooks:
+      post:
+        - cmd: >
+            sh -eu -c '
+              [ "$2" = "amd64" ] || exit 0
+              notes=$(LC_ALL=C readelf -n "$1")
+              if ! printf "%s\n" "$notes" | grep -Eq "x86 ISA needed:[[:space:]]+x86-64-baseline[[:space:]]*$"; then
+                printf "error: release binary %s must require only x86-64-baseline:\n%s\n" "$1" "$notes" >&2
+                exit 1
+              fi
+            ' _ "{{ .Path }}" "{{ .Arch }}"
 
 archives:
   - id: obar
