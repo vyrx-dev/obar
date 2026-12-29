@@ -20,7 +20,7 @@ A standalone Wayland status bar written in Go. obar draws directly to shared mem
 - [x] Nix flake (`github:vyrx-dev/obar`)
 - [x] Go (`go install`)
 - [x] Build from source (Linux)
-- [ ] Arch AUR (`obar-bin`)
+- [x] Arch AUR (`obar-bin`)
 - [ ] Nixpkgs
 - [ ] Fedora COPR
 - [ ] Debian / Ubuntu APT repository
@@ -28,7 +28,7 @@ A standalone Wayland status bar written in Go. obar draws directly to shared mem
 ### Quick install
 
 - **Prebuilt packages:** Download `.tar.gz`, `.deb`, `.rpm` or `.pkg.tar.zst` from [GitHub Releases](https://github.com/vyrx-dev/obar/releases).
-- **Arch Linux (AUR, once published):**
+- **Arch Linux (AUR, available):**
   ```bash
   yay -S obar-bin
   ```

@@ -92,12 +92,12 @@
           <li><label><input type="checkbox" disabled checked> Nix flake (<code>github:vyrx-dev/obar</code>)</label></li>
           <li><label><input type="checkbox" disabled checked> Go (<code>go install</code>)</label></li>
           <li><label><input type="checkbox" disabled checked> Build from source (Linux)</label></li>
+          <li><label><input type="checkbox" disabled checked> Arch AUR (<code>obar-bin</code>)</label></li>
         </ul>
       </div>
       <div>
         <h3>Planned repositories</h3>
         <ul>
-          <li><label><input type="checkbox" disabled> Arch AUR (<code>obar-bin</code>)</label></li>
           <li><label><input type="checkbox" disabled> Nixpkgs</label></li>
           <li><label><input type="checkbox" disabled> Fedora COPR</label></li>
           <li><label><input type="checkbox" disabled> Debian / Ubuntu APT repository</label></li>
@@ -107,10 +107,14 @@
 
     <h2 id="releases">Prebuilt packages &amp; AUR</h2>
     <p>Download prebuilt Linux binaries and packages (<code>.tar.gz</code>, <code>.deb</code>, <code>.rpm</code>, <code>.pkg.tar.zst</code>) with SHA-256 checksums from <a href="https://github.com/vyrx-dev/obar/releases">GitHub Releases <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>.</p>
-    <p>On Arch Linux, once <code>obar-bin</code> is published to the AUR, install it with your AUR helper:</p>
     <div class="code">
       <div class="code-head"><span>bash · Arch Linux (AUR)</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">yay -S obar-bin</code></pre>
+    </div>
+
+    <div class="code">
+      <div class="code-head"><span>bash · go install</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">CGO_ENABLED=1 go install github.com/vyrx-dev/obar/cmd/obar@latest</code></pre>
     </div>
 
     <h2 id="go">Install with Go or build from source</h2>

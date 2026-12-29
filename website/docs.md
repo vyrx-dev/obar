@@ -94,9 +94,9 @@ Checked items are ready today; unchecked packaging channels are planned and trac
 
 - [x] Build from source (Linux)
 
-### Planned repositories
+- [x] Arch AUR (`obar-bin`)
 
-- [ ] Arch AUR (`obar-bin`)
+### Planned repositories
 
 - [ ] Nixpkgs
 
@@ -108,10 +108,12 @@ Checked items are ready today; unchecked packaging channels are planned and trac
 
 Download prebuilt Linux binaries and packages (`.tar.gz`, `.deb`, `.rpm`, `.pkg.tar.zst`) with SHA-256 checksums from [GitHub Releases](https://github.com/vyrx-dev/obar/releases).
 
-On Arch Linux, once `obar-bin` is published to the AUR, install it with your AUR helper:
-
 ```bash
 yay -S obar-bin
+```
+
+```bash
+CGO_ENABLED=1 go install github.com/vyrx-dev/obar/cmd/obar@latest
 ```
 
 ## Install with Go or build from source
