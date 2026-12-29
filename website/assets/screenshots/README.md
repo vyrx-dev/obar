@@ -8,7 +8,7 @@ Regenerate them from a clean checkout with the pinned Nix development shell:
 nix develop --command ./scripts/render-website.sh
 ```
 
-The script writes every PNG, `manifest.json` and `../obar-og.png` using isolated
+The script writes every PNG, `manifest.json` and `../poster-og.jpg` using isolated
 XDG paths, UTC, a fixed `10:24` session, dim native surfaces and the same
 procedural alpine dusk wallpaper. It uses real production renderers for the bar,
 menus, OSD and notification strip, then composites at 2x physical resolution.

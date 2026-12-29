@@ -119,8 +119,9 @@ nix develop --command ./scripts/render-website.sh
 
 The script isolates `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` and
 `XDG_RUNTIME_DIR`, uses UTC and writes `assets/screenshots/*.png`,
-`assets/screenshots/manifest.json` and `assets/obar-og.png`. Pass an output
-directory to render elsewhere:
+`assets/screenshots/manifest.json` and `assets/poster-og.jpg` (a 1200x630
+center-cropped JPEG derived from `assets/poster.webp` for social previews).
+Pass an output directory to render elsewhere:
 
 ```bash
 nix develop --command ./scripts/render-website.sh /tmp/obar-captures

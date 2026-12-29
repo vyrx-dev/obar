@@ -1051,6 +1051,35 @@ def png_size(path: Path) -> tuple[int, int] | None:
     return int(width), int(height)
 
 
+def jpeg_size(path: Path) -> tuple[int, int] | None:
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if len(data) < 4 or data[:2] != b"\xff\xd8":
+        return None
+    offset = 2
+    while offset + 4 <= len(data):
+        if data[offset] != 0xFF:
+            offset += 1
+            continue
+        marker = data[offset + 1]
+        if marker in (0xD8, 0xD9, 0x01) or 0xD0 <= marker <= 0xD7:
+            offset += 2
+            continue
+        length = int.from_bytes(data[offset + 2:offset + 4], "big")
+        if length < 2:
+            return None
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+            if offset + 9 > len(data):
+                return None
+            height = int.from_bytes(data[offset + 5:offset + 7], "big")
+            width = int.from_bytes(data[offset + 7:offset + 9], "big")
+            return int(width), int(height)
+        offset += 2 + length
+    return None
+
+
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -1662,9 +1691,9 @@ def check_required_files() -> None:
         "assets/site.js",
         "assets/icons.svg",
         "assets/favicon.svg",
-        "assets/obar-og.png",
         "assets/obar.mp4",
         "assets/obar.vtt",
+        "assets/poster-og.jpg",
         "assets/poster.webp",
         "assets/screenshots/README.md",
         "assets/screenshots/manifest.json",
@@ -1701,9 +1730,9 @@ def check_required_files() -> None:
             fail(f"{asset}: SHA-256 does not match the checked-in walkthrough asset")
         if path.stat().st_size != demo_sizes[asset]:
             fail(f"{asset}: size {path.stat().st_size} does not match expected {demo_sizes[asset]}")
-    og = ROOT / "assets" / "obar-og.png"
-    if og.exists() and png_size(og) != (1200, 630):
-        fail(f"assets/obar-og.png must be 1200x630, found {png_size(og)}")
+    og = ROOT / "assets" / "poster-og.jpg"
+    if og.exists() and jpeg_size(og) != (1200, 630):
+        fail(f"assets/poster-og.jpg must be 1200x630, found {jpeg_size(og)}")
 
 
 def check_docs_export() -> None:

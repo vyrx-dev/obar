@@ -4,13 +4,17 @@ package main
 
 import (
 	"image"
-	"image/color"
+	stddraw "image/draw"
+	"image/jpeg"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	xdraw "golang.org/x/image/draw"
+	"golang.org/x/image/webp"
 
 	"github.com/vyrx-dev/obar/internal/audio"
 	"github.com/vyrx-dev/obar/internal/bar"
@@ -613,9 +617,9 @@ func TestWebsiteCaptures(t *testing.T) {
 		t.Fatalf("write manifest: %v", err)
 	}
 
-	// Regenerate the 1200x630 social preview from the same hero composition.
-	if err := writeWebsiteOG(filepath.Join(outDir, "obar-og.png"), heroBase); err != nil {
-		t.Fatalf("write og image: %v", err)
+	// Regenerate the 1200x630 social preview from the launch poster.
+	if err := writeWebsiteSocialPoster(filepath.Join(outDir, "poster-og.jpg")); err != nil {
+		t.Fatalf("write social preview: %v", err)
 	}
 	t.Logf("rendered %d screenshots into %s", len(writer.manifest.Images), outDir)
 }
@@ -643,76 +647,34 @@ func clampInt32(v, lo, hi int32) int32 {
 	return v
 }
 
-func downsample2x(img *image.NRGBA) *image.NRGBA {
-	w := img.Bounds().Dx() / 2
-	h := img.Bounds().Dy() / 2
-	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			var r, g, b, a uint32
-			for dy := 0; dy < 2; dy++ {
-				for dx := 0; dx < 2; dx++ {
-					off := (y*2+dy)*img.Stride + (x*2+dx)*4
-					r += uint32(img.Pix[off])
-					g += uint32(img.Pix[off+1])
-					b += uint32(img.Pix[off+2])
-					a += uint32(img.Pix[off+3])
-				}
-			}
-			off := y*dst.Stride + x*4
-			dst.Pix[off+0] = uint8(r / 4)
-			dst.Pix[off+1] = uint8(g / 4)
-			dst.Pix[off+2] = uint8(b / 4)
-			dst.Pix[off+3] = uint8(a / 4)
-		}
-	}
-	return dst
-}
-
-func writeWebsiteOG(path string, hero2x *image.NRGBA) error {
+func writeWebsiteSocialPoster(path string) error {
 	const width, height = 1200, 630
-	paper := color.RGBA{0xF6, 0xF4, 0xEE, 0xff}
-	ink := color.RGBA{0x20, 0x20, 0x1E, 0xff}
-	secondary := color.RGBA{0x60, 0x5F, 0x59, 0xff}
-	surface := websitecapture.NewSurface(width, height, 1)
-	canvas := &render.Canvas{Pix: surface.Pix, W: width, H: height, Stride: width * 4}
-	canvas.Fill(paper)
-	brandFace, err := render.LoadFace(theme.ModuleFontPattern, 22)
+	poster, err := os.Open(filepath.Join("..", "..", "website", "assets", "poster.webp"))
 	if err != nil {
 		return err
 	}
-	titleFace, err := render.LoadFace(theme.ModuleFontPattern, 52)
+	defer poster.Close()
+	src, err := webp.Decode(poster)
 	if err != nil {
 		return err
 	}
-	subFace, err := render.LoadFace(theme.WorkspaceFontPattern, 20)
-	if err != nil {
-		return err
-	}
-	canvas.DrawStringBold(&render.FaceSet{Primary: brandFace, Bold: brandFace}, 64, 82, "obar", secondary)
-	canvas.DrawStringBold(&render.FaceSet{Primary: titleFace, Bold: titleFace}, 64, 160, "A Wayland bar for minimalists.", ink)
-	canvas.DrawString(&render.FaceSet{Primary: subFace}, 64, 208,
-		"A native Wayland status bar written in Go, drawn directly with FreeType.", secondary)
-
-	img := image.NewNRGBA(image.Rect(0, 0, width, height))
-	for i := 0; i+3 < len(surface.Pix); i += 4 {
-		img.Pix[i+0] = surface.Pix[i+2]
-		img.Pix[i+1] = surface.Pix[i+1]
-		img.Pix[i+2] = surface.Pix[i+0]
-		img.Pix[i+3] = 0xff
-	}
-	hero := downsample2x(hero2x)
-	heroX := (width - hero.Bounds().Dx()) / 2
-	heroY := 310
-	for y := 0; y < hero.Bounds().Dy(); y++ {
-		for x := 0; x < hero.Bounds().Dx(); x++ {
-			src := y*hero.Stride + x*4
-			dst := (heroY+y)*img.Stride + (heroX+x)*4
-			copy(img.Pix[dst:dst+4], hero.Pix[src:src+4])
-		}
-	}
+	bounds := src.Bounds()
+	scaledHeight := (bounds.Dy()*width + bounds.Dx()/2) / bounds.Dx()
+	scaled := image.NewRGBA(image.Rect(0, 0, width, scaledHeight))
+	xdraw.CatmullRom.Scale(scaled, scaled.Bounds(), src, bounds, xdraw.Src, nil)
+	top := (scaledHeight - height) / 2
+	cropped := image.NewRGBA(image.Rect(0, 0, width, height))
+	stddraw.Draw(cropped, cropped.Bounds(), scaled, image.Point{Y: top}, stddraw.Src)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return websitecapture.WritePNG(path, img)
+	out, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if err := jpeg.Encode(out, cropped, &jpeg.Options{Quality: 90}); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }

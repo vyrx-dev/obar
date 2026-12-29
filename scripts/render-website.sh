@@ -4,7 +4,7 @@
 # Usage: scripts/render-website.sh [OUTPUT_DIR]
 # OUTPUT_DIR defaults to website/assets. The script writes
 # OUTPUT_DIR/screenshots/*.png, OUTPUT_DIR/screenshots/manifest.json and
-# OUTPUT_DIR/obar-og.png using isolated XDG paths, UTC and the pinned fonts
+# OUTPUT_DIR/poster-og.jpg using isolated XDG paths, UTC and the pinned fonts
 # provided by the Nix development shell.
 set -euo pipefail
 
