@@ -1,26 +1,93 @@
 #!/usr/bin/env bash
-# Measures obar while idle: RSS, process-wide CPU ticks, reaped child CPU
-# ticks, context switches, threads and time to first frame. Run inside the dev
-# shell:
-#   nix develop --command scripts/measure-idle.sh
+# Self-contained idle benchmark for obar.
+#
+# Runs with one command from the repository root on any Linux Wayland session:
+#   ./scripts/measure-idle.sh
+#
+# What it handles automatically:
+#   1. Builds ./cmd/obar into a temporary directory (or uses OBAR_BIN if set).
+#   2. Isolates XDG_CONFIG_HOME, XDG_CACHE_HOME and XDG_DATA_HOME in a temp
+#      directory so your real ~/.config/obar and ~/.cache/obar are untouched.
+#   3. Refuses to run if another obar process is already live so your running
+#      session is never disturbed.
+#   4. Waits for first-frame-us + settle period, then measures a 60-second
+#      idle window: PSS, RSS, process-wide CPU %, child CPU ticks, context
+#      switches, thread count, FDs, and binary size.
+#   5. Cleans up the temporary binary and XDG directories on exit.
+#
+# Optional environment overrides:
+#   OBAR_BIN=/path/to/obar    Measure an existing binary instead of building.
+#   OBAR_BENCH_SETTLE=12      Seconds to wait after first frame (default: 12).
+#   OBAR_BENCH_INTERVAL=60    Idle measurement window in seconds (default: 60).
+#   OBAR_BENCH_ARGS=""        Extra flags passed to obar (e.g. "-position top").
 set -euo pipefail
 
-if [ -z "${OBAR_WLR_PROTOCOLS:-}" ]; then
-  echo "measure-idle: run inside nix develop (OBAR_WLR_PROTOCOLS is unset)" >&2
-  exit 1
-fi
-if [ ! -x ./obar ]; then
-  echo "measure-idle: ./obar not found; build it first" >&2
-  exit 1
-fi
-if pgrep -x obar >/dev/null 2>&1; then
-  echo "measure-idle: another obar is already running" >&2
+usage() {
+  cat <<'EOF'
+Usage: ./scripts/measure-idle.sh [--bin PATH] [--settle SEC] [--interval SEC] [--help]
+
+Self-contained idle memory and CPU benchmark for obar.
+Automatically builds obar into a temporary directory (unless --bin or OBAR_BIN
+is provided), isolates XDG config/cache/data so ~/.config/obar is untouched,
+measures a 60-second idle window, prints a readable summary plus key=value
+metrics, and cleans up on exit.
+
+Options:
+  --bin PATH       Measure an already-built obar binary instead of compiling
+  --settle SEC     Settle time after first frame in seconds (default: 12)
+  --interval SEC   Idle measurement window in seconds (default: 60)
+  -h, --help       Show this help text
+EOF
+}
+
+bin_override=${OBAR_BIN:-}
+interval_seconds=${OBAR_BENCH_INTERVAL:-60}
+settle_seconds=${OBAR_BENCH_SETTLE:-12}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin)
+      [ "$#" -ge 2 ] || { echo "measure-idle: --bin requires a path" >&2; exit 2; }
+      bin_override=$2
+      shift 2
+      ;;
+    --settle)
+      [ "$#" -ge 2 ] || { echo "measure-idle: --settle requires seconds" >&2; exit 2; }
+      settle_seconds=$2
+      shift 2
+      ;;
+    --interval)
+      [ "$#" -ge 2 ] || { echo "measure-idle: --interval requires seconds" >&2; exit 2; }
+      interval_seconds=$2
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "measure-idle: unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+repo_root=$(cd "$script_dir/.." && pwd)
+
+if [ -z "${WAYLAND_DISPLAY:-}" ]; then
+  echo "measure-idle: WAYLAND_DISPLAY is unset; run inside an active Wayland session" >&2
   exit 1
 fi
 
-interval_seconds=${OBAR_BENCH_INTERVAL:-60}
-settle_seconds=${OBAR_BENCH_SETTLE:-12}
-log=$(mktemp /tmp/obar-measure.XXXXXX)
+if pgrep -x obar >/dev/null 2>&1; then
+  echo "measure-idle: another obar is already running; stop it first so idle measurements are clean" >&2
+  exit 1
+fi
+
+tmp_dir=$(mktemp -d /tmp/obar-measure.XXXXXX)
+log="$tmp_dir/obar.log"
 pid=""
 
 cleanup() {
@@ -28,11 +95,37 @@ cleanup() {
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   fi
-  rm -f "$log"
+  rm -rf "$tmp_dir"
 }
 trap cleanup EXIT
 
-./obar >"$log" 2>&1 &
+if [ -n "$bin_override" ]; then
+  if [ ! -x "$bin_override" ]; then
+    echo "measure-idle: binary is not executable: $bin_override" >&2
+    exit 1
+  fi
+  obar_bin=$bin_override
+else
+  if ! command -v go >/dev/null 2>&1; then
+    echo "measure-idle: go not found in PATH (install Go 1.27+, enter 'nix develop', or pass --bin /path/to/obar)" >&2
+    exit 1
+  fi
+  obar_bin="$tmp_dir/obar"
+  echo "Building isolated obar binary..." >&2
+  (
+    cd "$repo_root"
+    CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o "$obar_bin" ./cmd/obar
+  )
+fi
+
+mkdir -p "$tmp_dir/config" "$tmp_dir/cache" "$tmp_dir/data"
+
+# Launch with completely isolated XDG state so user config/cache are never touched.
+read -r -a extra_args <<< "${OBAR_BENCH_ARGS:-}"
+XDG_CONFIG_HOME="$tmp_dir/config" \
+XDG_CACHE_HOME="$tmp_dir/cache" \
+XDG_DATA_HOME="$tmp_dir/data" \
+  "$obar_bin" "${extra_args[@]}" >"$log" 2>&1 &
 pid=$!
 
 first_frame_us=""
@@ -42,7 +135,7 @@ for _ in $(seq 1 200); do
     cat "$log" >&2
     exit 1
   fi
-  first_frame_us=$(awk -F= '/^first-frame-us=/{print $2; exit}' "$log")
+  first_frame_us=$(awk -F= '/^first-frame-us=/{print $2; exit}' "$log" 2>/dev/null || true)
   [ -n "$first_frame_us" ] && break
   sleep 0.05
 done
@@ -52,6 +145,7 @@ if [ -z "$first_frame_us" ]; then
   exit 1
 fi
 
+echo "First frame in ${first_frame_us} us; settling for ${settle_seconds}s then measuring ${interval_seconds}s idle..." >&2
 sleep "$settle_seconds"
 
 read_rss_kb() {
@@ -89,6 +183,10 @@ read_child_cpu_ticks() {
 
 read_threads() {
   find "/proc/$pid/task" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l
+}
+
+read_fds() {
+  find "/proc/$pid/fd" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l
 }
 
 read_context_switches() {
@@ -133,7 +231,8 @@ cpu_percent=$(awk -v ticks="$cpu_delta" -v hz="$clock_ticks" -v seconds="$interv
 rss_mb=$(awk -v kb="$rss_kb_end" 'BEGIN { printf "%.2f", kb / 1024 }')
 pss_mb=$(awk -v kb="$pss_kb" 'BEGIN { printf "%.2f", kb / 1024 }')
 threads=$(read_threads)
-binary_bytes=$(stat -c %s ./obar)
+fds=$(read_fds)
+binary_bytes=$(stat -c %s "$obar_bin")
 wallpaper_warm_logged=0
 if grep -q "wallpaper: preview cache warm:" "$log" 2>/dev/null; then
   wallpaper_warm_logged=1
@@ -154,6 +253,7 @@ echo "child_cpu_ticks_60s=$child_cpu_delta"
 echo "context_switches_60s=$ctxt_delta"
 echo "threads_start=$threads_start"
 echo "threads=$threads"
+echo "fds=$fds"
 echo "binary_bytes=$binary_bytes"
 echo "settle_seconds=$settle_seconds"
 echo "interval_seconds=$interval_seconds"

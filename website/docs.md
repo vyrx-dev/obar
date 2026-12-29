@@ -80,9 +80,43 @@ Use a Linux Wayland compositor with `zwlr_layer_shell_v1`. obar renders text wit
 
 Workspaces auto-detect Niri through `$NIRI_SOCKET`, Sway through `$SWAYSOCK`, and compositors that expose Wayland's `ext_workspace_manager_v1` protocol with activation enabled. On compositors without a workspace backend, the workspace row stays hidden while the rest of the bar runs; on multi-display setups, OSD placement then follows the last hovered bar. Only Niri has been tested in daily desktop use so far, and Sway 1.12 has passed limited headless tests; see the [alpha testing matrix](https://vyrx-dev.github.io/obar/index.html#planned).
 
-## Build from source
+## Package availability
 
-Install the native development packages for your distribution, along with Go matching `go.mod` (1.27+):
+Checked items are ready today; unchecked packaging channels are planned and tracked as releases roll out.
+
+### Available
+
+- [x] GitHub Releases (`.tar.gz`, `.deb`, `.rpm`, `.pkg.tar.zst`)
+
+- [x] Nix flake (`github:vyrx-dev/obar`)
+
+- [x] Go (`go install`)
+
+- [x] Build from source (Linux)
+
+### Planned repositories
+
+- [ ] Arch AUR (`obar-bin`)
+
+- [ ] Nixpkgs
+
+- [ ] Fedora COPR
+
+- [ ] Debian / Ubuntu APT repository
+
+## Prebuilt packages & AUR
+
+Download prebuilt Linux binaries and packages (`.tar.gz`, `.deb`, `.rpm`, `.pkg.tar.zst`) with SHA-256 checksums from [GitHub Releases](https://github.com/vyrx-dev/obar/releases).
+
+On Arch Linux, once `obar-bin` is published to the AUR, install it with your AUR helper:
+
+```bash
+yay -S obar-bin
+```
+
+## Install with Go or build from source
+
+Install the native C development headers for your distribution first, along with Go matching `go.mod` (1.27+):
 
 ```bash
 sudo pacman -S --needed go base-devel pkgconf freetype2 fontconfig libxkbcommon inter-font ttf-cascadia-code-nerd
@@ -102,7 +136,13 @@ sudo dnf install golang gcc pkgconf-pkg-config freetype-devel fontconfig-devel f
 sudo zypper install go gcc pkg-config freetype2-devel fontconfig-devel fontconfig libxkbcommon-devel inter-fonts
 ```
 
-Clone the repository, compile with cgo enabled and install the binary onto your `PATH`:
+Install directly onto your `GOBIN` / `~/go/bin` with `go install`:
+
+```bash
+CGO_ENABLED=1 go install github.com/vyrx-dev/obar/cmd/obar@latest
+```
+
+Or clone the repository, compile with cgo enabled and install the binary onto your `PATH`:
 
 ```bash
 git clone https://github.com/vyrx-dev/obar
@@ -113,26 +153,22 @@ install -Dm755 obar ~/.local/bin/obar
 
 Verify the binary with `obar -version`, then wire compositor autostart under [Launch obar](https://vyrx-dev.github.io/obar/installation.html#launching).
 
-## Build with Nix
+## Install or build with Nix
 
 On NixOS or any x86-64 Linux with Nix flakes enabled, the repository flake packages `obar` with the pinned Go toolchain and native libraries.
 
 ```bash
-git clone https://github.com/vyrx-dev/obar
-cd obar
+nix profile install github:vyrx-dev/obar
+# or build from a local checkout:
 nix build
 ```
 
-The build writes `./result/bin/obar`. To work on the code with the pinned development tools instead, enter the development shell:
+A local `nix build` writes `./result/bin/obar`. To work on the code with the pinned development tools instead, enter the development shell:
 
 ```bash
 nix develop
 CGO_ENABLED=1 go build -o obar ./cmd/obar
 ```
-
-## Release packages
-
-Check [GitHub Releases](https://github.com/vyrx-dev/obar/releases) for Linux packages and checksums. If your distribution has no package yet, build from source. This wiki tracks `main`.
 
 ## Launch obar
 
@@ -1604,16 +1640,13 @@ python3 website/tools/check.py
 node --check website/assets/site.js
 ```
 
-When a change touches rendering, ticks, buffers, surfaces or background goroutines, also measure idle behavior with obar stopped on a quiet machine and isolated config and cache directories:
+To verify real idle memory and CPU usage on your own desktop, stop any running `obar` and run the single self-contained benchmark script. It compiles into a temporary directory, isolates `XDG_CONFIG_HOME`/`XDG_CACHE_HOME`/`XDG_DATA_HOME` so your config is untouched, runs the settle and 60-second idle window, and cleans up automatically:
 
 ```bash
-tmp=$(mktemp -d)
-go build -o "$tmp/obar" ./cmd/obar
-XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
-  env -C "$tmp" "$PWD/scripts/measure-idle.sh"
+./scripts/measure-idle.sh
 ```
 
-The script waits for startup to settle, then measures a sixty-second idle window: first-frame latency, PSS and RSS, process-wide CPU ticks and percent, context switches, thread count and binary size. It launches `./obar`. It refuses to run if another `obar` is live. Idle ticks must not repaint when displayed state is unchanged, including disabled system modules; opening and closing a card ten times must leave RSS flat after the one-time buffer floor with no leaked descriptors or lingering layer surfaces; a hidden OSD and an empty notification strip must hold zero buffers and zero timers.
+Pass `--bin /path/to/obar` to measure an already-installed binary without compiling (or run inside `nix develop` on NixOS). The script reports first-frame latency, PSS and RSS, process-wide CPU ticks and percent, context switches, thread count, file descriptors and binary size. Idle ticks must not repaint when displayed state is unchanged, including disabled system modules; opening and closing a card ten times must leave RSS flat after the one-time buffer floor with no leaked descriptors or lingering layer surfaces; a hidden OSD and an empty notification strip must hold zero buffers and zero timers.
 
 ## Measured resource evidence
 
