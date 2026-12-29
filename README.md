@@ -12,6 +12,59 @@ A standalone Wayland status bar written in Go. obar draws directly to shared mem
 - **Built-in interactive cards:** Calendar, countdown timer, Notification Center, audio/volume mixer, media player, Wi-Fi, Bluetooth, battery and power profiles, system stats, GitHub notifications, AI usage, wallpaper picker and a native layout editor.
 - **Documentation & configuration:** Full installation steps, `config.toml` reference, compositor rules, CLI/IPC commands and troubleshooting live in the [obar documentation](https://vyrx-dev.github.io/obar/).
 
+## Installation
+
+### Package availability
+
+- [x] GitHub Releases (`.tar.gz`, `.deb`, `.rpm`, `.pkg.tar.zst`)
+- [x] Nix flake (`github:vyrx-dev/obar`)
+- [x] Go (`go install`)
+- [x] Build from source (Linux)
+- [ ] Arch AUR (`obar-bin`)
+- [ ] Nixpkgs
+- [ ] Fedora COPR
+- [ ] Debian / Ubuntu APT repository
+
+### Quick install
+
+- **Prebuilt packages:** Download `.tar.gz`, `.deb`, `.rpm` or `.pkg.tar.zst` from [GitHub Releases](https://github.com/vyrx-dev/obar/releases).
+- **Arch Linux (AUR, once published):**
+  ```bash
+  yay -S obar-bin
+  ```
+- **Go install** (requires Go 1.27+ with cgo and FreeType, Fontconfig and `libxkbcommon` development headers — see per-distro commands in the [Installation guide](https://vyrx-dev.github.io/obar/installation.html#go)):
+  ```bash
+  CGO_ENABLED=1 go install github.com/vyrx-dev/obar/cmd/obar@latest
+  ```
+- **Nix flake:**
+  ```bash
+  nix profile install github:vyrx-dev/obar
+  ```
+
+### Build, test & measure idle usage locally
+
+```bash
+git clone https://github.com/vyrx-dev/obar
+cd obar
+CGO_ENABLED=1 go build -o obar ./cmd/obar
+TMPDIR=/tmp CGO_ENABLED=1 go test -race -count=1 ./...
+```
+
+On NixOS or systems with Nix flakes:
+
+```bash
+nix build          # packaged binary at ./result/bin/obar
+nix develop        # pinned Go 1.27 toolchain, C headers, Wayland protocol tools and fonts
+```
+
+To verify actual idle memory (PSS/RSS) and CPU usage on your desktop without touching your `~/.config/obar`, stop any running `obar` and run one command:
+
+```bash
+./scripts/measure-idle.sh
+```
+
+It builds into a temporary directory (or pass `--bin /path/to/obar`), isolates XDG config/cache/data, runs a 60-second idle window and cleans up on exit.
+
 ## Project scope
 
 No new features are planned. The priority is making the existing bar reliable across Wayland desktops and keeping memory and CPU use low.
@@ -45,29 +98,9 @@ Niri is the only compositor tested in daily use. Sway 1.12 has passed limited he
 
 Try opening menus, switching workspaces, dragging the bar between edges and adjusting volume. [Report a bug](https://github.com/vyrx-dev/obar/issues/new?template=bug.yml) with the commit, compositor version, resolution and scale.
 
-## Building & testing locally
-
-Build requirements: **Go 1.27+** (matching `go.mod`) with cgo enabled, a C compiler (`gcc` or `clang`), `pkg-config`, and development headers for **FreeType**, **Fontconfig** and **libxkbcommon**. For per-distro package commands (Arch, Debian/Ubuntu, Fedora, openSUSE, NixOS) and optional runtime tools, see the [Installation guide](https://vyrx-dev.github.io/obar/installation.html).
-
-```bash
-git clone https://github.com/vyrx-dev/obar
-cd obar
-CGO_ENABLED=1 go build -o obar ./cmd/obar
-TMPDIR=/tmp CGO_ENABLED=1 go test -race -count=1 ./...
-```
-
-On NixOS or systems with Nix flakes:
-
-```bash
-nix build          # packaged binary at ./result/bin/obar
-nix develop        # pinned Go 1.27 toolchain, C headers, Wayland protocol tools and fonts
-```
-
-For full verification gates, idle benchmarks and engineering invariants, see [`DEPENDENCIES.md`](DEPENDENCIES.md) and the [Contributing guide](https://vyrx-dev.github.io/obar/contributing.html).
-
 ## Contributing
 
-Bug reports, real-desktop compositor testing, documentation fixes and focused pull requests are welcome. Read the [contribution guide](https://vyrx-dev.github.io/obar/contributing.html) before opening a PR.
+Bug reports, real-desktop compositor testing, documentation fixes and focused pull requests are welcome. Read [`DEPENDENCIES.md`](DEPENDENCIES.md) and the [Contributing guide](https://vyrx-dev.github.io/obar/contributing.html) before opening a PR.
 
 AI assistance is welcome: name the tool and model if known, describe what it helped with and explain how you verified the result in the PR's `## AI assistance` section. Review every change and be ready to explain it.
 

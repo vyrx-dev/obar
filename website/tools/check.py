@@ -1810,10 +1810,21 @@ def check_root_readme() -> None:
     source = readme.read_text(encoding="utf-8")
     checklist = r"^- \[[ x]\] .+$"
     export = ROOT / "docs.md"
-    overview = export.read_text(encoding="utf-8").split("## Support obar", 1)[0] if export.is_file() else ""
+    exported = export.read_text(encoding="utf-8") if export.is_file() else ""
+    overview = exported.split("## Support obar", 1)[0]
     tested = re.findall(checklist, overview, re.M)
-    if not tested or tested != re.findall(checklist, source.split("## Contributing", 1)[0], re.M):
+    alpha_section = source.split("## Alpha testing", 1)[-1].split("## Contributing", 1)[0]
+    if not tested or tested != re.findall(checklist, alpha_section, re.M):
         fail("Keep the alpha testing checklists in README.md and index.html in sync")
+    install_doc = exported.split("## Package availability", 1)[-1].split("## Prebuilt packages", 1)[0]
+    pkg_doc = re.findall(checklist, install_doc, re.M)
+    pkg_readme = re.findall(
+        checklist,
+        source.split("### Package availability", 1)[-1].split("### Quick install", 1)[0],
+        re.M,
+    )
+    if not pkg_doc or pkg_doc != pkg_readme:
+        fail("Keep the package availability checklists in README.md and installation.html in sync")
     for retired in ("website/anatomy.html", "website/opill.html", "website/assets/fonts"):
         if retired in source:
             fail(f"README.md still links to retired path {retired}")

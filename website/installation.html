@@ -82,8 +82,39 @@
     <p>Use a Linux Wayland compositor with <code>zwlr_layer_shell_v1</code>. obar renders text with Inter (regular 400 and semibold 600) and module glyphs with CaskaydiaCove Nerd Font (optional; supported icon modules fall back to text labels when absent). Building from source needs Go 1.27+ with cgo enabled, a C compiler, <code>pkg-config</code>, and development headers for FreeType, fontconfig and libxkbcommon.</p>
     <p>Workspaces auto-detect Niri through <code>$NIRI_SOCKET</code>, Sway through <code>$SWAYSOCK</code>, and compositors that expose Wayland's <code>ext_workspace_manager_v1</code> protocol with activation enabled. On compositors without a workspace backend, the workspace row stays hidden while the rest of the bar runs; on multi-display setups, OSD placement then follows the last hovered bar. Only Niri has been tested in daily desktop use so far, and Sway 1.12 has passed limited headless tests; see the <a href="index.html#planned">alpha testing matrix</a>.</p>
 
-    <h2 id="go">Build from source</h2>
-    <p>Install the native development packages for your distribution, along with Go matching <code>go.mod</code> (1.27+):</p>
+    <h2 id="packages">Package availability</h2>
+    <p>Checked items are ready today; unchecked packaging channels are planned and tracked as releases roll out.</p>
+    <div class="test-matrix">
+      <div>
+        <h3>Available</h3>
+        <ul>
+          <li><label><input type="checkbox" disabled checked> GitHub Releases (<code>.tar.gz</code>, <code>.deb</code>, <code>.rpm</code>, <code>.pkg.tar.zst</code>)</label></li>
+          <li><label><input type="checkbox" disabled checked> Nix flake (<code>github:vyrx-dev/obar</code>)</label></li>
+          <li><label><input type="checkbox" disabled checked> Go (<code>go install</code>)</label></li>
+          <li><label><input type="checkbox" disabled checked> Build from source (Linux)</label></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Planned repositories</h3>
+        <ul>
+          <li><label><input type="checkbox" disabled> Arch AUR (<code>obar-bin</code>)</label></li>
+          <li><label><input type="checkbox" disabled> Nixpkgs</label></li>
+          <li><label><input type="checkbox" disabled> Fedora COPR</label></li>
+          <li><label><input type="checkbox" disabled> Debian / Ubuntu APT repository</label></li>
+        </ul>
+      </div>
+    </div>
+
+    <h2 id="releases">Prebuilt packages &amp; AUR</h2>
+    <p>Download prebuilt Linux binaries and packages (<code>.tar.gz</code>, <code>.deb</code>, <code>.rpm</code>, <code>.pkg.tar.zst</code>) with SHA-256 checksums from <a href="https://github.com/vyrx-dev/obar/releases">GitHub Releases <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>.</p>
+    <p>On Arch Linux, once <code>obar-bin</code> is published to the AUR, install it with your AUR helper:</p>
+    <div class="code">
+      <div class="code-head"><span>bash · Arch Linux (AUR)</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">yay -S obar-bin</code></pre>
+    </div>
+
+    <h2 id="go">Install with Go or build from source</h2>
+    <p>Install the native C development headers for your distribution first, along with Go matching <code>go.mod</code> (1.27+):</p>
 
     <div class="code">
       <div class="code-head"><span>bash · Arch Linux</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
@@ -106,9 +137,15 @@
       <pre><code class="language-bash">sudo zypper install go gcc pkg-config freetype2-devel fontconfig-devel fontconfig libxkbcommon-devel inter-fonts</code></pre>
     </div>
 
-    <p>Clone the repository, compile with cgo enabled and install the binary onto your <code>PATH</code>:</p>
+    <p>Install directly onto your <code>GOBIN</code> / <code>~/go/bin</code> with <code>go install</code>:</p>
     <div class="code">
-      <div class="code-head"><span>bash · build and install</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <div class="code-head"><span>bash · go install</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">CGO_ENABLED=1 go install github.com/vyrx-dev/obar/cmd/obar@latest</code></pre>
+    </div>
+
+    <p>Or clone the repository, compile with cgo enabled and install the binary onto your <code>PATH</code>:</p>
+    <div class="code">
+      <div class="code-head"><span>bash · build from clone</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">git clone https://github.com/vyrx-dev/obar
 cd obar
 CGO_ENABLED=1 go build -o obar ./cmd/obar
@@ -116,23 +153,20 @@ install -Dm755 obar ~/.local/bin/obar</code></pre>
     </div>
     <p>Verify the binary with <code>obar -version</code>, then wire compositor autostart under <a href="#launching">Launch obar</a>.</p>
 
-    <h2 id="nix">Build with Nix</h2>
+    <h2 id="nix">Install or build with Nix</h2>
     <p>On NixOS or any x86-64 Linux with Nix flakes enabled, the repository flake packages <code>obar</code> with the pinned Go toolchain and native libraries.</p>
     <div class="code">
-      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">git clone https://github.com/vyrx-dev/obar
-cd obar
+      <div class="code-head"><span>bash · Nix flake</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">nix profile install github:vyrx-dev/obar
+# or build from a local checkout:
 nix build</code></pre>
     </div>
-    <p>The build writes <code>./result/bin/obar</code>. To work on the code with the pinned development tools instead, enter the development shell:</p>
+    <p>A local <code>nix build</code> writes <code>./result/bin/obar</code>. To work on the code with the pinned development tools instead, enter the development shell:</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">nix develop
 CGO_ENABLED=1 go build -o obar ./cmd/obar</code></pre>
     </div>
-
-    <h2 id="releases">Release packages</h2>
-    <p>Check <a href="https://github.com/vyrx-dev/obar/releases">GitHub Releases <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> for Linux packages and checksums. If your distribution has no package yet, build from source. This wiki tracks <code>main</code>.</p>
 
     <h2 id="launching">Launch obar</h2>
     <p>Start <code>obar</code> from your compositor's autostart path so it inherits <code>WAYLAND_DISPLAY</code>, <code>XDG_RUNTIME_DIR</code> and <code>DBUS_SESSION_BUS_ADDRESS</code> (and <code>NIRI_SOCKET</code> or <code>SWAYSOCK</code> when applicable).</p>
@@ -202,9 +236,10 @@ CGO_ENABLED=1 go build -o obar ./cmd/obar</code></pre>
     <p class="toc-label">On this page</p>
     <nav>
       <a href="#requirements">Requirements</a>
-      <a href="#go">Build from source</a>
-      <a href="#nix">Build with Nix</a>
-      <a href="#releases">Release packages</a>
+      <a href="#packages">Package availability</a>
+      <a href="#releases">Prebuilt packages &amp; AUR</a>
+      <a href="#go">Install with Go or build from source</a>
+      <a href="#nix">Install or build with Nix</a>
       <a href="#launching">Launch obar</a>
       <a class="sub" href="#niri">Niri</a>
       <a class="sub" href="#other-compositors">Hyprland and Sway</a>

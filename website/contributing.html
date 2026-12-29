@@ -269,15 +269,12 @@ python3 website/tools/export_docs.py --check
 python3 website/tools/check.py
 node --check website/assets/site.js</code></pre>
     </div>
-    <p>When a change touches rendering, ticks, buffers, surfaces or background goroutines, also measure idle behavior with obar stopped on a quiet machine and isolated config and cache directories:</p>
+    <p>To verify real idle memory and CPU usage on your own desktop, stop any running <code>obar</code> and run the single self-contained benchmark script. It compiles into a temporary directory, isolates <code>XDG_CONFIG_HOME</code>/<code>XDG_CACHE_HOME</code>/<code>XDG_DATA_HOME</code> so your config is untouched, runs the settle and 60-second idle window, and cleans up automatically:</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">tmp=$(mktemp -d)
-go build -o "$tmp/obar" ./cmd/obar
-XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
-  env -C "$tmp" "$PWD/scripts/measure-idle.sh"</code></pre>
+      <pre><code class="language-bash">./scripts/measure-idle.sh</code></pre>
     </div>
-    <p>The script waits for startup to settle, then measures a sixty-second idle window: first-frame latency, PSS and RSS, process-wide CPU ticks and percent, context switches, thread count and binary size. It launches <code>./obar</code>. It refuses to run if another <code>obar</code> is live. Idle ticks must not repaint when displayed state is unchanged, including disabled system modules; opening and closing a card ten times must leave RSS flat after the one-time buffer floor with no leaked descriptors or lingering layer surfaces; a hidden OSD and an empty notification strip must hold zero buffers and zero timers.</p>
+    <p>Pass <code>--bin /path/to/obar</code> to measure an already-installed binary without compiling (or run inside <code>nix develop</code> on NixOS). The script reports first-frame latency, PSS and RSS, process-wide CPU ticks and percent, context switches, thread count, file descriptors and binary size. Idle ticks must not repaint when displayed state is unchanged, including disabled system modules; opening and closing a card ten times must leave RSS flat after the one-time buffer floor with no leaked descriptors or lingering layer surfaces; a hidden OSD and an empty notification strip must hold zero buffers and zero timers.</p>
 
     <h2 id="benchmarks">Measured resource evidence</h2>
     <p>These numbers come from separate measured runs on a quiet host with isolated XDG config and cache directories. Treat rows as context for one revision and workload, not as a controlled head-to-head benchmark; do not combine rows from unrelated runs.</p>
