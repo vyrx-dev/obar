@@ -1,0 +1,211 @@
+//go:build websitecapture
+
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/draw"
+	"image/png"
+	"math"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/vyrx-dev/obar/internal/aiusage"
+	"github.com/vyrx-dev/obar/internal/bar"
+	"github.com/vyrx-dev/obar/internal/menu"
+	"github.com/vyrx-dev/obar/internal/modules"
+	"github.com/vyrx-dev/obar/internal/notify"
+	"github.com/vyrx-dev/obar/internal/osd"
+	"github.com/vyrx-dev/obar/internal/system"
+	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/websitecapture"
+)
+
+func TestFilm(t *testing.T) {
+	d := os.Getenv("OUT")
+	if d == "" {
+		t.Skip()
+	}
+	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
+	theme.SetBorderRadius(10)
+	f, err := websitecapture.LoadFaces(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(n string, s *websitecapture.Surface) { launchSaveSurface(t, d+"/capture/"+n+".png", s) }
+	now := time.Date(2026, 12, 28, 10, 24, 0, 0, time.UTC)
+	save("wifi", websiteWifiCard(f).Surface)
+	save("battery", websiteBatteryCard(f).Surface)
+	for j := 0; j <= 3; j++ {
+		save(fmt.Sprint("track", j), filmTrack(f, j).Surface)
+	}
+	for j := 0; j < 5; j++ {
+		save(fmt.Sprint("timer", j), launchTimerCard(f, j).Surface)
+	}
+	save("volume", websiteVolumeCard(f).Surface)
+	save("bluetooth", launchBluetoothCard(f).Surface)
+	save("calendar", menu.FilmCalendar(f, now).Surface)
+	save("center", launchNotifyCenterCard(f, now).Surface)
+	var cards []menu.WallpaperCard
+	var imgs []*image.NRGBA
+	for _, n := range []string{"meadow", "solstice", "aurora", "grove", "forest"} {
+		file, e := os.Open(d + "/thumbs/" + n + ".png")
+		if e != nil {
+			t.Fatal(e)
+		}
+		im, e := png.Decode(file)
+		file.Close()
+		if e != nil {
+			t.Fatal(e)
+		}
+		thumb := image.NewNRGBA(im.Bounds())
+		draw.Draw(thumb, thumb.Bounds(), im, image.Point{}, draw.Src)
+		imgs = append(imgs, thumb)
+		cards = append(cards, menu.WallpaperCard{Path: n + ".png", Name: n})
+	}
+	for i := 0; i <= 36; i++ {
+		v := float64(i%36) / 36 * 7
+		offset := float64(i/36) + (1-(1+v)*math.Exp(-v))/(1-8*math.Exp(-7))
+		s := menu.FilmPicker(f, cards, imgs, offset)
+		save(fmt.Sprint("pick", i), s)
+	}
+	const z int32 = 2
+	setup := func(m *menu.Menu) { m.SetBarInset(theme.MenuBarSideInset); m.SetBoxFill(theme.MenuBoxFill) }
+	a := bar.LaunchBarOptions{WorkspaceStyle: modules.WorkspacePills, Focus: 3, CPU: 14, Disk: 61, LabelModules: []string{"memory", "disk", "ai"}}
+	closeFaces, err := websitecapture.LoadFaces(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boxes := make(map[string]map[string][2]int32)
+	emit := func(name string, opt bar.LaunchBarOptions) {
+		b := bar.RenderLaunchBar(1280, z, f, now, opt)
+		boxes[name] = b.Boxes
+		save(name, b.Surface)
+		if name == "icons" || name == "edit0" || name == "text" {
+			save(name+"Close", bar.RenderLaunchBar(1280, 4, closeFaces, now, opt).Surface)
+		}
+	}
+	for j := 0; j < 3; j++ {
+		ids := [][]string{{"workspaces"}, {"clock"}, {"cpu", "media", "memory", "ai", "disk", "volume", "battery"}}
+		if j >= 1 {
+			ids[1] = nil
+			ids[2] = append(ids[2], "clock")
+		}
+		if j == 2 {
+			ids[1] = []string{"media"}
+			ids[2] = append(ids[2][:1], ids[2][2:]...)
+		}
+		var entries []menu.LayoutEntry
+		for col, list := range ids {
+			for _, id := range list {
+				entries = append(entries, menu.LayoutEntry{ID: id, Label: layoutEntryLabel(id), Section: menu.LayoutSection(col), Enabled: true})
+			}
+		}
+		a.Layout = bar.LayoutFromModules(layoutModulesFromEntries(entries))
+		save(fmt.Sprint("lanes", j), menu.RenderWebsiteLayout(z, f, entries).Surface)
+		if j < 2 {
+			save(fmt.Sprint("drag", j), menu.FilmLayout(2-j, z, f, entries).Surface)
+		}
+		if j == 0 {
+			b := a
+			b.Focus = 1
+			b.WorkspaceStyle = modules.WorkspaceNumbers
+			emit("numbers", b)
+			b.WorkspaceStyle = modules.WorkspacePills
+			emit("pills", b)
+			for i := 1; i <= 15; i++ {
+				b = a
+				b.Frame = i
+				emit(fmt.Sprint("move", i), b)
+			}
+			emit("icons", a)
+			b = a
+			b.TextModules = []string{"cpu"}
+			emit("text", b)
+			a.LabelModules = append(a.LabelModules, "cpu")
+		}
+		emit(fmt.Sprint("edit", j), a)
+	}
+	for j := 38; j <= 74; j++ {
+		save(fmt.Sprint("osd", j), osd.RenderWebsiteCapsule(z, f, osd.Level{Percent: j, Source: osd.SourceVolume}).Surface)
+	}
+	const gib = uint64(1) << 30
+	const mib = gib / 1024
+	for i, u := range []int{14, 22, 35, 48, 58, 67, 73, 81, 86, 89, 92, 85, 78, 81, 69, 55, 39, 26, 18, 14} {
+		a.CPU = u
+		ram := []int{62, 63, 64, 65, 66, 67, 68, 69, 70, 72, 74, 77, 81, 84, 88, 91, 93, 89, 81, 76}[i]
+		a.RAM = float64(ram) / 10
+		emit(fmt.Sprint("dev", i), a)
+		d := system.MemoryDetail{TotalBytes: 16 * gib, UsedBytes: uint64(ram) * gib / 10, Percent: (ram*100 + 80) / 160, SwapTotalBytes: 2 * gib, SwapUsedBytes: 384 * mib, SwapPercent: 19, Top: []system.ProcMem{
+			{Name: "compile", Bytes: uint64(1270+(ram-62)*42) * mib}, {Name: "go", Bytes: uint64(820+(ram-62)*14) * mib}, {Name: "code", Bytes: 760 * mib}, {Name: "link", Bytes: uint64(198+i*19) * mib}, {Name: "kitty", Bytes: 180 * mib}}}
+		head, rows := memoryMenuItems(d, true)
+		save(fmt.Sprint("ram", i), menu.RenderWebsiteCard(theme.MemoryMenuWidth, theme.MemoryMenuMaxHeight, z, f, menu.AnchorRight, head, rows, setup).Surface)
+		cores := []int{}
+		for k := 0; k < 12; k++ {
+			cores = append(cores, min(100, max(2, u+(k*37+i*47)%51-23)))
+		}
+		procs := []system.ProcCPU{{Name: "compile", Percent: u / 2}, {Name: "go", Percent: u / 4}, {Name: "link", Percent: u / 8}, {Name: "cc1", Percent: u / 13}, {Name: "as", Percent: 1}}
+		items := cpuMenuItems(system.Snapshot{CPUPercent: u, CPUOK: true}, cores, [3]float64{.48 + .32*float64(i), .42 + .08*float64(i), .35}, true, 43+3*i, true, procs, false)
+		save(fmt.Sprint("cpu", i), menu.RenderWebsiteCard(theme.CPUMenuWidth, theme.CPUMenuMaxHeight, z, f, menu.AnchorRight, menu.Header{}, items, setup).Surface)
+	}
+
+	for i := 0; i <= 8; i++ {
+		report := aiusage.Report{}
+		for j, name := range []string{"Claude", "Codex", "Antigravity", "OpenCode"} {
+			plan := []string{"Max", "ChatGPT Plus", "Pro", "Go"}[j]
+			brand := []string{"anthropic", "openai", "antigravity", "opencode-go"}[j]
+			id := []string{"claude", "codex", "antigravity", "opencode-go"}[j]
+			r1 := now.Add(time.Duration(104+32*j) * time.Minute)
+			r2 := now.Add(time.Duration(91+9*j) * time.Hour)
+			h := int64(18000)
+			w := int64(604800)
+			e := aiusage.Entry{ID: id, DisplayName: name, Plan: plan, Brand: brand, Status: "ready", FetchedAt: &now, Metrics: []aiusage.Metric{
+				{Label: "session", Percent: []int{34 + i, 26 + i/2, 82 + i/3, 12 + i/4}[j], ResetAt: &r1, WindowSecs: &h},
+				{Label: "weekly", Percent: []int{58 + i/4, 73 + i/3, 45 + i/5, 29 + i/6}[j], ResetAt: &r2, WindowSecs: &w}}}
+			report.Entries = append(report.Entries, e)
+		}
+		h, items := aiMenuItems(aiCardView{report: report, now: now, order: []string{"claude", "codex", "antigravity", "opencode-go"}})
+		save(fmt.Sprint("plans", i), menu.RenderWebsiteCard(theme.AIMenuWidth, theme.AIMenuMaxHeight, z, f, menu.AnchorRight, h, items, func(m *menu.Menu) { m.SetTextIndent(26); m.SetBoxInset(12); m.SetBoxFill(theme.MenuBoxFill) }).Surface)
+		a.AI = 34 + i
+		emit(fmt.Sprint("agent", i), a)
+	}
+	var diskPaths []string
+	if err := json.Unmarshal([]byte(os.Getenv("FILM_PATHS")), &diskPaths); err != nil {
+		t.Fatal(err)
+	}
+	var initial int
+	if err := json.Unmarshal([]byte(os.Getenv("FILM_INITIAL")), &initial); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		root := system.DiskMount{Source: "/dev/nvme0n1p2", Mount: "/", FSType: "btrfs", TotalBytes: 459 * gib, UsedBytes: 279 * gib, AvailBytes: 176 * gib, Percent: 61}
+		var folders []system.DiskFolder
+		for k, n := range diskPaths[:[]int{initial, len(diskPaths)}[i]] {
+			folders = append(folders, system.DiskFolder{Name: n, Path: "~/" + n, Source: root.Source, Bytes: []uint64{63 * gib, 29 * gib, 13 * gib, 2 * gib, 617 * mib}[k]})
+		}
+		h, items := diskMenuItems([]system.DiskMount{root}, nil, folders, false)
+		save(fmt.Sprint("folders", i), menu.RenderWebsiteCard(theme.DiskMenuWidth, theme.DiskMenuMaxHeight, z, f, menu.AnchorCenter, h, items, setup).Surface)
+	}
+	for i, value := range []string{"", "5", "5s"} {
+		save(fmt.Sprint("input", i), menu.RenderWebsiteCard(theme.TimerMenuWidth, theme.TimerMenuMaxHeight, z, f, menu.AnchorCenter, menu.Header{}, timerIdleItems(""), func(m *menu.Menu) { m.SetBarInset(theme.MenuBarSideInset); menu.FilmInput(m, value) }).Surface)
+	}
+	for i, title := range []string{"Timer finished", "Download complete", "Design review"} {
+		msg := notify.Toast{ID: 1, Summary: title, Body: []string{[]string{"5s timer finished", "Trail map.pdf", "Mira left a comment"}[i]}, Urgency: notify.UrgencyNormal, Created: now}
+		if i == 0 {
+			msg.Urgency = notify.UrgencyCritical
+		}
+		strip := notify.RenderWebsiteStrip(z, f, theme.BarTop, []notify.Toast{msg}, 0, now)
+		l := strip.State.Toasts[0]
+		save(fmt.Sprint("notice", i), launchCropSurface(strip.Surface, l.X, l.Y, l.W, l.H))
+	}
+	data, err := json.Marshal(boxes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d+"/capture/boxes.json", data, 0600); err != nil {
+		t.Fatal(err)
+	}
+}

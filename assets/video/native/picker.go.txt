@@ -1,0 +1,105 @@
+//go:build websitecapture
+
+package menu
+
+import (
+	"image"
+	"math"
+	"time"
+
+	"github.com/vyrx-dev/obar/internal/render"
+	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/websitecapture"
+)
+
+func FilmPicker(f *render.FaceSet, cards []WallpaperCard, images []*image.NRGBA, offset float64) *websitecapture.Surface {
+	m := &Menu{cardWidth: theme.WallpaperMenuWidth, scale: 2, faces: f, placement: theme.BarPlacement{Position: theme.BarTop, Height: theme.BarHeight}, anchor: AnchorCenter, open: true, hover: -1, background: theme.MenuBackground, maxHeight: theme.WallpaperMenuHeight}
+	m.progress.Store(1000)
+	m.content.Store(1000)
+	s := newWallpaperState(cards, "", false, nil, nil, nil)
+	s.appliedPath = cards[2-int(math.Round(offset))].Path
+	s.index = 2
+	if offset > 1 {
+		s.index = 0
+		offset -= 2
+	} else if offset > 0 {
+		s.index = 1
+		offset--
+	}
+	m.wallpaper = s
+	m.wallpaperOffset.Store(math.Float64bits(offset))
+	m.height = m.wallpaperCardHeightLocked()
+	m.surfaceW, m.surfaceH = m.cardWidth, m.height
+	l := m.wallpaperLayoutLocked()
+	fw, fh := l.focalTarget()
+	sw, sh := l.sideTarget()
+	for i, c := range cards {
+		need := WallpaperNeed{Width: fw, Height: fh, SideWidth: sw, SideHeight: sh}
+		s.thumbs = append(s.thumbs, wallpaperThumb{path: c.Path, focalW: fw, focalH: fh, sideW: sw, sideH: sh, large: images[i], small: need.SideThumbnail(images[i])})
+	}
+	m.publishDrawStateLocked()
+	out := websitecapture.NewSurface(m.cardWidth, m.height, 2)
+	m.draw(out.Pix, out.Width, out.Height, out.Stride(), 2)
+	return out
+}
+func FilmLayout(target int, scale int32, faces *render.FaceSet, entries []LayoutEntry) *WebsiteCard {
+	if scale < 1 {
+		scale = 1
+	}
+	m := &Menu{
+		cardWidth:       theme.LayoutMenuWidth,
+		iconColumn:      theme.MenuIconColumn,
+		maxHeight:       theme.LayoutMenuMaxHeight,
+		scale:           scale,
+		faces:           faces,
+		placement:       theme.BarPlacement{Position: theme.BarTop, Height: theme.BarHeight},
+		background:      theme.MenuBackground,
+		anchor:          AnchorCenter,
+		hover:           -1,
+		actionHoverSlot: 0,
+		open:            true,
+		barInset:        theme.MenuBarSideInset,
+	}
+	m.progress.Store(1000)
+	m.content.Store(1000)
+	m.layout = &layoutState{}
+	m.layout.setEntries(entries)
+	if target >= 0 {
+		m.layout.drag = &layoutDrag{active: true, valid: true, id: "clock", fromSection: 1, fromIndex: 0, targetSection: target, targetIndex: 7}
+		if target == 1 {
+			m.layout.drag = &layoutDrag{active: true, valid: true, id: "media", fromSection: 2, fromIndex: 1, targetSection: 1, targetIndex: 0}
+		}
+	}
+
+	m.mu.Lock()
+	m.height = m.clampedCardHeightLocked(Header{}, nil)
+	m.surfaceW, m.surfaceH = m.cardWidth, m.height
+	m.padX.Store(0)
+	m.padY.Store(0)
+	m.clampScrollLocked()
+	m.publishDrawStateLocked()
+
+	surface := websitecapture.NewSurface(m.cardWidth, m.height, scale)
+	m.draw(surface.Pix, surface.Width, surface.Height, surface.Stride(), scale)
+	card := &WebsiteCard{
+		Surface: surface,
+		Width:   m.cardWidth,
+		Height:  m.height,
+	}
+	for column := 0; column < layoutColumnCount; column++ {
+		card.ColumnCenters[column] = layoutColumnLeft(m.cardWidth, column) + layoutColumnWidth(m.cardWidth)/2
+	}
+	card.LayoutHeaderY = m.layoutContentTopLocked() + theme.LayoutHeaderHeight/2
+	m.mu.Unlock()
+	return card
+}
+func FilmInput(m *Menu, value string) { m.inputValue = []rune(value) }
+
+func FilmCalendar(f *render.FaceSet, now time.Time) *WebsiteCard {
+	old := calendarNow
+	defer func() { calendarNow = old }()
+	calendarNow = func() time.Time { return now }
+	return RenderWebsiteCard(theme.CalendarMenuWidth, 400, 2, f, AnchorCenter, Header{}, nil, func(m *Menu) {
+		m.calendar = &calendarState{month: calendarMonthStart(now)}
+	})
+}

@@ -1,111 +1,88 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:03.000
-[Music begins with a steady beat]
-obar. A Wayland bar for minimalists.
+00:00:00.000 --> 00:00:02.500
+[Music begins] obar. A Wayland bar for minimalists.
 
-00:00:03.000 --> 00:00:05.800
-Dots or digits?
-Middle-click the workspaces.
+00:00:02.500 --> 00:00:05.000
+Middle-click for workspace pills.
+Select workspace four.
 
-00:00:05.800 --> 00:00:07.500
-[Click]
-The fourth workspace becomes active.
+00:00:05.000 --> 00:00:08.500
+CPU display modes
+Icon, Icon + label, Text only.
 
-00:00:07.500 --> 00:00:10.300
-Prefer text over icons?
-Middle-click a module.
+00:00:08.500 --> 00:00:13.250
+Drag Clock to the right corner
+and Media to the center.
 
-00:00:10.400 --> 00:00:12.000
-Right-click empty bar space
-to open the Layout Editor.
-
-00:00:12.000 --> 00:00:14.500
-[Quick clicks]
-Add CPU, RAM, disk, AI and GitHub.
-
-00:00:14.500 --> 00:00:16.000
-Drag GitHub to the left.
+00:00:13.250 --> 00:00:16.000
+Open Now Playing for artwork, track position
+and playback controls.
 
 00:00:16.000 --> 00:00:17.500
-Hide Bluetooth with a click.
+Check CPU load by core.
 
-00:00:17.500 --> 00:00:19.500
-[Keys tapping]
-go build ./... && go test ./...
+00:00:17.500 --> 00:00:19.000
+See memory use by process.
 
-00:00:19.500 --> 00:00:21.000
-CPU usage climbs across the cores.
+00:00:19.000 --> 00:00:22.000 position:27% size:49%
+Track your AI usage.
+Check rolling and weekly limits.
 
-00:00:21.000 --> 00:00:23.500
-Memory use rises as compile,
-go and link run.
-
-00:00:23.500 --> 00:00:25.500
-AI usage. Four plans. One glance.
-Claude Max and Codex ChatGPT Plus.
-
-00:00:25.500 --> 00:00:27.900
-Antigravity Pro and OpenCode Go.
-Rolling and weekly meters update.
-
-00:00:27.900 --> 00:00:29.500
-Choose the folders you track.
+00:00:22.000 --> 00:00:23.250
 Disk shows Downloads and Desktop.
 
-00:00:29.500 --> 00:00:31.800
-[Typing] Add Music, Pictures and Videos
-to the disk paths in config.toml.
+00:00:23.250 --> 00:00:25.750
+[Typing] Add Music, Pictures and Videos in config.toml.
 
-00:00:31.800 --> 00:00:33.450
-Save to update the menu.
-All five folders appear.
+00:00:25.750 --> 00:00:27.000
+Saved. All five folders appear.
 
-00:00:33.450 --> 00:00:35.180
-Lazy loaded. No polling or buffers
-for inactive modules.
+00:00:27.000 --> 00:00:28.750
+Lazy loaded. No polling or buffers for inactive modules.
 
-00:00:35.180 --> 00:00:37.500
-About 24 MiB idle. Written in Go.
-No GTK, no Qt, no web runtime.
+00:00:28.750 --> 00:00:31.000
+Idle memory ~24 MiB.
+Written in Go. No GTK, no Qt, no web runtime.
 
-00:00:37.500 --> 00:00:39.570 line:7%
-Middle-click the clock.
-Type 5s and click Start.
+00:00:31.000 --> 00:00:33.000
+Middle-click Clock, type 5s and start the timer.
 
-00:00:39.570 --> 00:00:42.000
-The timer closes.
-An amber line counts down on the bar.
+00:00:33.000 --> 00:00:38.000
+The amber line counts down five seconds.
 
-00:00:42.000 --> 00:00:44.500
-Stay in flow.
-The line shrinks to zero.
+00:00:38.000 --> 00:00:41.500 line:78% position:42% size:52%
+[Chimes] Timer, download and review alerts
+arrive and slide away.
 
-00:00:44.500 --> 00:00:46.650 line:5%
-[Chime] Timer finished.
-Download and design alerts stack below.
+00:00:41.500 --> 00:00:43.500
+Right-click Clock to see all three
+in Notification Center.
 
-00:00:46.650 --> 00:00:49.000
-Middle-click the bar to browse wallpapers.
-[Two clicks] Step left through the previews.
+00:00:43.500 --> 00:00:46.500
+Open the wallpaper picker.
+Switch from Aurora to Solstice.
 
-00:00:49.000 --> 00:00:50.100
-Click to apply.
+00:00:46.500 --> 00:00:48.000 line:14%
+Drag the bar to the bottom edge.
 
-00:00:50.100 --> 00:00:51.650 line:10%
-Drag the bar to the bottom.
+00:00:48.000 --> 00:00:49.500 line:14%
+[Volume keys] Raise the volume to 74%.
 
-00:00:51.650 --> 00:00:52.550
-[Volume ticks up]
+00:00:49.500 --> 00:00:52.750
+Mix audio, choose Wi-Fi and connect Bluetooth.
 
-00:00:52.550 --> 00:00:54.930 position:15% size:26%
-All 23 menus
-at a glance.
+00:00:52.750 --> 00:00:55.750
+Check CPU activity, the calendar and battery settings.
 
-00:00:54.930 --> 00:00:56.950
-[Typing]
-less config. more control.
+00:00:55.750 --> 00:00:58.000
+[Music swells as all six menus come into view]
 
-00:00:56.950 --> 00:00:59.000
-obar. A Wayland bar for minimalists.
-github.com/vyrx-dev/obar
+00:00:58.000 --> 00:01:00.250
+[Typing] less config. more control.
+
+00:01:00.500 --> 00:01:02.000
+From one developer to another.
+
+00:01:02.000 --> 00:01:04.000
+obar. Alpha 0.1.0 is out now. [Music fades]

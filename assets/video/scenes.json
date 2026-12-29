@@ -1,0 +1,32 @@
+{
+  "duration": 64,
+  "poster": 1.5,
+  "alpha_announcement": true,
+  "audio": {"score":"score.opus","mouse":"mouse.opus","keys":"keys.opus","chime":"chime.opus","air":"air.opus"},
+  "score_sections": [[0,24,0],[24,40,8],[40,58,24],[58,60,18],[60,64,16]],
+  "walls": [[0,0,"forest"],[2,2.75,"grove"],[15.4,16.25,"meadow"],[28,28.5,"aurora"],[45,45.8,"solstice"],[48,48,"meadow"],[59,60,"forest"]],
+  "scenes": [
+    {"id":"intro","start":0,"copy":["obar","A Wayland bar for minimalists."],"caption":"[Music begins] {0}. {1}"},
+    {"id":"workspaces","start":2.5,"clicks":[[3.25,"mid"],[4.25,"tap"]],"caption":"Middle-click for workspace pills.\nSelect workspace four."},
+    {"id":"labels","start":5,"copy":["Icon","Icon + label","Text only"],"clicks":[[6,"mid"],[7,"mid"],[8,"mid"]],"zoom":2.1,"caption":"CPU display modes\n{0}, {1}, {2}."},
+    {"id":"layout","start":8.5,"clicks":[[8.75,"right"],[9.5,"grab"],[10.5,"dock"],[11.25,"grab"],[12.25,"dock"],[13,"right"]],"caption":"Drag Clock to the right corner\nand Media to the center."},
+    {"id":"media","start":13.25,"clicks":[[13.5,"tap"],[15.5,"tap"]],"zoom":1.57,"caption":"Open Now Playing for artwork, track position\nand playback controls."},
+    {"id":"cpu","start":16,"clicks":[[16,"tap"]],"caption":"Check CPU load by core."},
+    {"id":"memory","start":17.5,"clicks":[[17.5,"tap"]],"caption":"See memory use by process."},
+    {"id":"ai","position":"position:27% size:49%","start":19,"copy":["Track your AI usage"],"clicks":[[19,"tap"]],"zoom":1.065,"caption":"{0}.\nCheck rolling and weekly limits."},
+    {"id":"disk","start":22,"clicks":[[22,"tap"]],"file":"~/.config/obar/config.toml","paths":["Downloads","Desktop","Music","Pictures","Videos"],"initial":2,"type":[23.25,25.5],"save":25.75,"captions":[[22, "Disk shows Downloads and Desktop."], [23.25, "[Typing] Add Music, Pictures and Videos in config.toml."], [25.75, "Saved. All five folders appear."]]},
+    {"id":"lazy","start":27,"copy":["Lazy loaded.","No polling or buffers for inactive modules."],"caption":"{0} {1}"},
+    {"id":"idle","start":28.75,"copy":["Idle memory","~24 MiB","Written in Go. No GTK, no Qt, no web runtime."],"caption":"{0} {1}.\n{2}"},
+    {"id":"timer","start":31,"clicks":[[31.25,"mid"],[33,"tap"]],"keys":[32,32.25],"caption":"Middle-click Clock, type 5s and start the timer."},
+    {"id":"countdown","start":33,"zoom":1.82,"caption":"The amber line counts down five seconds."},
+    {"id":"notices","start":38,"copy":["Notifications"],"toasts":[[38,40.5],[38.5,40.75],[39,41]],"position":"line:78% position:42% size:52%","caption":"[Chimes] Timer, download and review alerts\narrive and slide away."},
+    {"id":"center","start":41.5,"clicks":[[41.5,"right"],[43.25,"right"]],"caption":"Right-click Clock to see all three\nin Notification Center."},
+    {"id":"picker","start":43.5,"clicks":[[43.75,"mid"],[44.5,"tap"],[45,"apply"],[46.25,"mid"]],"caption":"Open the wallpaper picker.\nSwitch from Aurora to Solstice."},
+    {"id":"drag","start":46.5,"clicks":[[46.5,"grab"],[48,"dock"]],"wall":"meadow","caption":"Drag the bar to the bottom edge.","position":"line:14%"},
+    {"id":"volume","start":48,"ticks":[48.25,48.333333,48.416667,48.5,48.583333,48.666667,48.75,48.833333,48.916667],"caption":"[Volume keys] Raise the volume to 74%.","position":"line:14%"},
+    {"id":"gallery","start":49.5,"cards":[["volume","wifi","bluetooth"],["battery","calendar","cpu4"]],"focus":[[50,0],[51,1],[52,2],[53,5],[54,4],[55,3]],"pullback":[55.5,57],"zoom":2.7,"captions":[[49.5, "Mix audio, choose Wi-Fi and connect Bluetooth."], [52.75, "Check CPU activity, the calendar and battery settings."], [55.75, "[Music swells as all six menus come into view]"]]},
+    {"id":"typing","start":58,"copy":["less config. more control."],"type":[58.125,59.75],"caption":"[Typing] {0}"},
+    {"id":"fold","start":60.25,"copy":["From one developer to another."],"delay":0.25,"caption":"{0}"},
+    {"id":"release","start":62,"copy":["Alpha 0.1.0 is out now"],"caption":"obar. {0}. [Music fades]"}
+  ]
+}

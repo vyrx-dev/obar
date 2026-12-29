@@ -1308,7 +1308,7 @@ def check_css_js(pages: dict[str, Page]) -> None:
         "border-left: 2px solid transparent;",
         "width: min(100%, 760px);",
         "aspect-ratio: 16 / 9;",
-        "background: #efeee9;",
+        "background: #141414;",
         "overflow-x: auto;",
         "overscroll-behavior-inline: contain;",
         "min-width: 0;",
@@ -1689,9 +1689,9 @@ def check_required_files() -> None:
         if (ROOT / name).exists():
             fail(f"obsolete file must be removed: {name}")
     demo_sizes = {
-        "assets/obar.mp4": 11283241,
-        "assets/obar.vtt": 2377,
-        "assets/poster.webp": 9808,
+        "assets/obar.mp4": 14769651,
+        "assets/obar.vtt": 2123,
+        "assets/poster.webp": 289214,
     }
     for asset, expected_hash in DEMO_ASSETS.items():
         path = ROOT / asset

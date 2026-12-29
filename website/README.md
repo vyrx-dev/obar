@@ -24,7 +24,7 @@ pages form the pager in the same order:
 
 | File | Group | Page |
 |---|---|---|
-| `index.html` | Start | Overview, original walkthrough, What stays running?, Alpha testing and Support obar |
+| `index.html` | Start | Overview, Alpha launch film, What stays running?, Alpha testing and Support obar |
 | `installation.html` | Start | Requirements, Go and Nix builds, release packages, launching obar, first interactions and runtime tools |
 | `configuration.html` | Customize | `config.toml`, layout editor, mouse shortcuts, settings reference, overlay placement, transparency summary, reload and default file |
 | `modules.html` | Customize | Annotated bar anatomy, compact module index, all 15 modules grouped by purpose and the wallpaper picker |
@@ -160,6 +160,18 @@ Three visual languages stay distinct:
   `currentColor` strokes, sage highlights, accessible `<title>`/`<desc>` and
   `aria-labelledby`, plus a visible textual equivalent.
 
+## Alpha launch film
+
+The Overview plays a 64-second, 1080p60 H.264 film with a WebP cover and
+English WebVTT captions. The player uses the same dark background as the
+native bar while loading. The [source package](../assets/video/README.md)
+contains the edit list, native fixtures, audio stems and release checks.
+The film follows a live Disk configuration edit, a five-second timer and
+a six-menu panorama. Set `alpha_announcement` to `false` in the edit list
+to export a wordmark-only ending with matching captions.
+Render into a review directory first. Review the storyboard and native-size
+crops from the encoded video before updating the asset pins.
+
 ## Editing conventions
 
 - Update the alpha checklists in both the root README and `index.html`.
@@ -227,4 +239,5 @@ all links are relative except the absolute social preview URL.
 OBAR is MIT licensed. Adapted third-party material keeps its own verbatim
 notice under the repository `LICENSES/` directory and `NOTICE`. The site's
 hand-drawn SVG diagrams and layout are original. The website ships no bundled
-fonts; the original walkthrough media is part of the project repository.
+fonts. The film uses local wallpaper artwork. The source package includes
+original mountain art and omits the external wallpaper files.
