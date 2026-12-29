@@ -10,7 +10,9 @@ permissions:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    # Pin to Ubuntu 24.04 LTS so cgo links against baseline x86-64 CRT objects
+    # instead of Ubuntu 26.04's amd64v3 toolchain packages.
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v7
