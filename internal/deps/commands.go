@@ -40,6 +40,9 @@ func install(f lastupdate.Family, name string) string {
 	case "UPower":
 		pkg = "upower"
 	case "powerprofilesctl":
+		if f == lastupdate.FamilyNixOS {
+			return "services.power-profiles-daemon.enable = true;"
+		}
 		pkg = "power-profiles-daemon"
 	case "xdg-open":
 		pkg = "xdg-utils"

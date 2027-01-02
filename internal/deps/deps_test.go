@@ -60,6 +60,7 @@ func TestFixes(t *testing.T) {
 		name, want string
 	}{
 		{lastupdate.FamilyNixOS, "ai-usagebar", "nix profile install github:akitaonrails/ai-usagebar && ai-usagebar detect"},
+		{lastupdate.FamilyNixOS, "powerprofilesctl", "services.power-profiles-daemon.enable = true;"},
 		{lastupdate.FamilyArch, "ai-usagebar", "yay -S ai-usagebar-bin && ai-usagebar detect"},
 		{lastupdate.FamilyArch, "gh", "sudo pacman -S --needed github-cli && gh auth login"},
 		{lastupdate.FamilyApt, "pactl", "sudo apt install pulseaudio-utils"},
@@ -87,7 +88,7 @@ func TestAccounts(t *testing.T) {
 	layout := []settings.Module{{ID: "ai", Enabled: true}, {ID: "github", Enabled: true}}
 	stub("gh", "exit 1")
 	stub("ai-usagebar", `echo '{"vendors":[{"configured":true,"enabled":false}]}'`)
-	rows := checkModules(layout, false, lastupdate.FamilyArch)
+	rows := checkModules(layout, false, lastupdate.FamilyArch, Clients{})
 	if rows[0].Fix != "ai-usagebar detect" || rows[1].Fix != "gh auth login" {
 		t.Fatal(rows)
 	}
@@ -98,7 +99,7 @@ func TestAccounts(t *testing.T) {
 	}
 	stub("ai-usagebar", "exec "+sleep+" 10")
 	start := time.Now()
-	if row := account(lastupdate.FamilyArch, "ai-usagebar", "ai"); row.Status != "check failed" || time.Since(start) > 5*time.Second {
+	if row := account(lastupdate.FamilyArch, "ai-usagebar", "ai", Clients{}); row.Status != "check failed" || time.Since(start) > 5*time.Second {
 		t.Fatal(row)
 	}
 }
@@ -126,7 +127,7 @@ func TestBusOwnershipAndMedia(t *testing.T) {
 	layout := []settings.Module{{ID: "wifi", Enabled: true}, {ID: "bluetooth", Enabled: true}, {ID: "battery", Enabled: true}, {ID: "media", Enabled: true}}
 	check := func(service, player string) {
 		t.Helper()
-		rows := checkModules(layout, false, lastupdate.FamilyArch)
+		rows := checkModules(layout, false, lastupdate.FamilyArch, Clients{})
 		if len(rows) != 5 || rows[0].Status != service || rows[1].Status != service || rows[2].Status != service || rows[4].Status != player {
 			t.Fatal(rows)
 		}
@@ -190,8 +191,23 @@ func TestUPowerActivatableCountsAsOK(t *testing.T) {
 	}
 	t.Setenv("DBUS_SYSTEM_BUS_ADDRESS", strings.TrimSpace(address))
 	layout := []settings.Module{{ID: "battery", Enabled: true}}
-	rows := checkModules(layout, false, lastupdate.FamilyArch)
+	rows := checkModules(layout, false, lastupdate.FamilyArch, Clients{})
 	if len(rows) < 1 || rows[0].Name != "UPower" || rows[0].Status != "ok" {
 		t.Fatalf("activatable UPower should report ok, got %+v", rows)
+	}
+}
+
+func TestCorruptFontOverrideReportsBundledFallback(t *testing.T) {
+	dir := isolate(t)
+	t.Setenv("OBAR_INTER_FONT_DIR", dir)
+	if err := os.WriteFile(filepath.Join(dir, "Inter-Regular.ttf"), []byte("not a font"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Inter-SemiBold.ttf"), []byte("not a font"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rows := Check(nil, false)
+	if len(rows) < 1 || rows[0].Name != "Inter" || rows[0].Status != "ok (bundled fallback)" {
+		t.Fatalf("corrupt font override should report bundled fallback, got %+v", rows)
 	}
 }

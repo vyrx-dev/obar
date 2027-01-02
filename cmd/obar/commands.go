@@ -363,9 +363,8 @@ func parseOpacityFlag(raw string) (string, error) {
 }
 
 // opacityConflict rejects combining the session-only -opacity override with a
-// one-shot IPC command, which talks to a running bar and never reads startup
-// bar state.
-func opacityConflict(opacity, menu, bar, wallpaper, notifications, osd bool) string {
+// one-shot CLI command, which never starts a bar session.
+func opacityConflict(opacity, menu, bar, wallpaper, notifications, osd, setup bool) string {
 	if !opacity {
 		return ""
 	}
@@ -378,6 +377,7 @@ func opacityConflict(opacity, menu, bar, wallpaper, notifications, osd bool) str
 		{"--wall", wallpaper},
 		{"--notify", notifications},
 		{"--osd", osd},
+		{"--setup", setup},
 	} {
 		if command.set {
 			return "cannot combine --opacity and " + command.name

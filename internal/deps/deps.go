@@ -56,18 +56,26 @@ func tool(f lastupdate.Family, name, module string) Row {
 
 func font(name string, patterns ...string) Row {
 	for _, p := range patterns {
-		if _, _, err := render.ResolveFacePath(p, 12); err != nil {
+		f, err := render.LoadFace(p, 12)
+		if err != nil || f.Bundled() {
 			return Row{name, "fonts", "ok (bundled fallback)", ""}
 		}
 	}
 	return Row{name, "fonts", "ok (system)", ""}
 }
 
+// Clients lets a running bar reuse its existing CLI clients so diagnostics
+// share serialization with live refreshes. Zero fields construct default clients.
+type Clients struct {
+	AI     *aiusage.Client
+	GitHub *github.Client
+}
+
 // Check includes shared tools even with an empty layout.
 func Check(modules []settings.Module, all bool) Report {
 	f := lastupdate.DetectDistro().Family
 	rows := Report{font("Inter", theme.WorkspaceFontPattern, theme.ModuleFontPattern), font("CaskaydiaCove Nerd Font", theme.NerdFontPattern)}
-	rows = append(rows, checkModules(modules, all, f)...)
+	rows = append(rows, checkModules(modules, all, f, Clients{})...)
 	thumb := Row{"ImageMagick", "wallpaper", "ok", ""}
 	if !available("magick") && !available("convert") {
 		thumb.Status, thumb.Fix = "missing (optional)", install(f, thumb.Name)
@@ -78,8 +86,14 @@ func Check(modules []settings.Module, all bool) Report {
 // Missing counts actionable problems for enabled modules only. Shared tools
 // and inconclusive probes (for example a slow account server) never nag.
 func Missing(modules []settings.Module) int {
+	return MissingWithClients(modules, Clients{})
+}
+
+// MissingWithClients counts actionable problems for enabled modules using the
+// provided clients when non-nil.
+func MissingWithClients(modules []settings.Module, clients Clients) int {
 	n := 0
-	for _, row := range checkModules(modules, false, lastupdate.DetectDistro().Family) {
+	for _, row := range checkModules(modules, false, lastupdate.DetectDistro().Family, clients) {
 		if row.Fix != "" && row.Status != "check failed" {
 			n++
 		}
@@ -87,7 +101,7 @@ func Missing(modules []settings.Module) int {
 	return n
 }
 
-func checkModules(modules []settings.Module, all bool, f lastupdate.Family) Report {
+func checkModules(modules []settings.Module, all bool, f lastupdate.Family, clients Clients) Report {
 	want := func(id string) bool {
 		return all || slices.ContainsFunc(modules, func(m settings.Module) bool { return m.ID == id && m.Enabled })
 	}
@@ -134,10 +148,10 @@ func checkModules(modules []settings.Module, all bool, f lastupdate.Family) Repo
 		rows = append(rows, media())
 	}
 	if want("ai") {
-		rows = append(rows, account(f, "ai-usagebar", "ai"))
+		rows = append(rows, account(f, "ai-usagebar", "ai", clients))
 	}
 	if want("github") {
-		rows = append(rows, account(f, "gh", "github"))
+		rows = append(rows, account(f, "gh", "github", clients))
 	}
 	return rows
 }
@@ -165,7 +179,7 @@ func media() Row {
 	return row
 }
 
-func account(f lastupdate.Family, name, module string) Row {
+func account(f lastupdate.Family, name, module string, clients Clients) Row {
 	row := tool(f, name, module)
 	if row.Fix != "" {
 		return row
@@ -173,7 +187,11 @@ func account(f lastupdate.Family, name, module string) Row {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if name == "gh" {
-		if !github.New().Authenticated(ctx) {
+		gh := clients.GitHub
+		if gh == nil {
+			gh = github.New()
+		}
+		if !gh.Authenticated(ctx) {
 			row.Status, row.Fix = "not authenticated", "gh auth login"
 			if ctx.Err() != nil {
 				row.Status, row.Fix = "check failed", "gh auth status"
@@ -181,7 +199,11 @@ func account(f lastupdate.Family, name, module string) Row {
 		}
 		return row
 	}
-	configured, err := aiusage.New().Configured(ctx)
+	ai := clients.AI
+	if ai == nil {
+		ai = aiusage.New()
+	}
+	configured, err := ai.Configured(ctx)
 	if err != nil {
 		row.Status, row.Fix = "check failed", "ai-usagebar vendors"
 	} else if !configured {

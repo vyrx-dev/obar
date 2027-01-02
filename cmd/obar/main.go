@@ -28,6 +28,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/bluetooth"
 	"github.com/vyrx-dev/obar/internal/brightness"
 	"github.com/vyrx-dev/obar/internal/clock"
+	"github.com/vyrx-dev/obar/internal/deps"
 	"github.com/vyrx-dev/obar/internal/github"
 	"github.com/vyrx-dev/obar/internal/ipc"
 	"github.com/vyrx-dev/obar/internal/lastupdate"
@@ -1045,7 +1046,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "obar: %s\n", conflict)
 		os.Exit(2)
 	}
-	if conflict := opacityConflict(opacityFlagged, menuCommand.set, barCommand.set, wall.set, notifyCommand.set, osdSet); conflict != "" {
+	if conflict := opacityConflict(opacityFlagged, menuCommand.set, barCommand.set, wall.set, notifyCommand.set, osdSet, *setup); conflict != "" {
 		fmt.Fprintf(os.Stderr, "obar: %s\n", conflict)
 		os.Exit(2)
 	}
@@ -1521,6 +1522,7 @@ func main() {
 	osdHides := make(chan uint64, 1)
 	osdVolumeReady := make(chan struct{}, 1)
 	osdBrightnessStarts := make(chan struct{}, 1)
+	setupStarts := make(chan struct{}, 1)
 	brightnessUpdates := make(chan int, 8)
 	profilesResults := make(chan profilesResult, 4)
 	type profileSetResult struct {
@@ -4884,7 +4886,12 @@ func main() {
 	onFirstFrame := func() {
 		firstFrameOnce.Do(func() {
 			fmt.Printf("first-frame-us=%d\n", time.Since(startedAt).Microseconds())
-			go firstRunSetup(notifyServer.Owns, notifyManager, setupModules(layoutModules, ghEnabledFlag))
+			// First-run setup clones layoutModules on the main goroutine before
+			// probing dependencies off the frame path.
+			select {
+			case setupStarts <- struct{}{}:
+			default:
+			}
 			// Brightness starts only after the first frame, so a cold start
 			// never waits on the sysfs scan.
 			select {
@@ -5551,6 +5558,11 @@ func main() {
 			publishTimerSnapshot(timerCtrl.SnapshotNow(), false, true)
 		case <-osdBrightnessStarts:
 			startBrightness()
+		case <-setupStarts:
+			go firstRunSetup(notifyServer.Owns, notifyManager, setupModules(layoutModules, ghEnabledFlag), deps.Clients{
+				AI:     aiClient,
+				GitHub: ghClient,
+			})
 		case percent := <-brightnessUpdates:
 			showOSD(osdBrightnessLevel(percent))
 		case <-osdVolumeReady:

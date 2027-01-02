@@ -132,6 +132,9 @@ func openFace(path string, index int, sizePx float64, data string) (*Face, error
 	return f, nil
 }
 
+// Bundled reports whether this face was opened from the embedded fallback font.
+func (f *Face) Bundled() bool { return f != nil && f.mem != nil }
+
 // Metrics returns ascent/descent/line-height in pixels.
 func (f *Face) Metrics() (ascent, descent, height int) {
 	ftMu.Lock()

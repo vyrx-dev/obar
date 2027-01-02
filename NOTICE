@@ -45,6 +45,9 @@ Obar Icons SemiBold is a renamed subset of CaskaydiaCove Nerd Font
 
 The subsets omit layout tables, hinting and unused glyphs. Both families
 remain under SIL OFL 1.1. Obar Icons includes glyphs from Font Awesome
-(Fonticons, Inc.), Font Logos, Material Design Icons (Pictogrammers) and
-Octicons (GitHub Inc.). See LICENSES/font-awesome.txt, LICENSES/font-logos.txt,
-LICENSES/materialdesign.txt, LICENSES/Apache-2.0.txt and LICENSES/octicons.txt.
+(Fonticons, Inc.), Font Logos, Material Design Icons (Pictogrammers),
+Octicons (GitHub Inc.) and Codicons (Microsoft Corporation,
+https://github.com/microsoft/vscode-codicons, CC BY 4.0). See
+LICENSES/font-awesome.txt, LICENSES/font-logos.txt,
+LICENSES/materialdesign.txt, LICENSES/Apache-2.0.txt, LICENSES/octicons.txt
+and LICENSES/codicons.txt.

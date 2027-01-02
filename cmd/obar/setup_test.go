@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vyrx-dev/obar/internal/deps"
 	"github.com/vyrx-dev/obar/internal/notify"
 	"github.com/vyrx-dev/obar/internal/settings"
 )
@@ -25,7 +26,7 @@ func TestSetupOnce(t *testing.T) {
 			m := notify.NewManager()
 			defer m.Close()
 			layout := []settings.Module{{ID: "volume", Enabled: tc.enabled}}
-			firstRunSetup(func() bool { return tc.owner }, m, layout)
+			firstRunSetup(func() bool { return tc.owner }, m, layout, deps.Clients{})
 			if _, err := os.Stat(filepath.Join(dir, "obar", "setup-notified")); err != nil {
 				t.Fatal(err)
 			}
@@ -40,7 +41,7 @@ func TestSetupOnce(t *testing.T) {
 			} else if len(items) != 0 {
 				t.Fatal(items)
 			}
-			firstRunSetup(func() bool { t.Fatal("probed again"); return true }, m, layout)
+			firstRunSetup(func() bool { t.Fatal("probed again"); return true }, m, layout, deps.Clients{})
 		})
 	}
 }

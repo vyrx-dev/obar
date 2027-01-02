@@ -29,7 +29,7 @@ def source_icons():
     return icons
 
 
-def build(font, family, style, points, licenses):
+def build(font, family, style, points, licenses, extra_notice=""):
     options = subset.Options()
     # obar rasterizes individual glyphs with FreeType's autohinter.
     options.hinting = False
@@ -40,7 +40,10 @@ def build(font, family, style, points, licenses):
     ps = family.replace(" ", "") + "-" + style
     names = font["name"]
     names.names = [n for n in names.names if n.nameID in (0, 5)]
-    license_text = "\n".join((LICENSES / f).read_text() for f in licenses)
+    parts = [(LICENSES / f).read_text() for f in licenses]
+    if extra_notice:
+        parts.append(extra_notice)
+    license_text = "\n".join(parts)
     for key, value in {1: family, 2: style, 3: ps, 4: family + " " + style,
                        6: ps, 13: license_text}.items():
         names.setName(value, key, 3, 1, 0x409)
@@ -58,10 +61,23 @@ def main():
     missing = icons - font.getBestCmap().keys()
     if missing:
         raise ValueError(f"Missing icons: {sorted(map(hex, missing))}")
+    # OpenType nameID 13 is uint16-length-bounded (65535 UTF-16BE bytes).
+    # Embed the SIL OFL 1.1 and upstream glyph notices directly, and include
+    # explicit Apache 2.0 and Codicons CC BY 4.0 attributions referencing the
+    # verbatim license texts shipped in LICENSES/Apache-2.0.txt and LICENSES/codicons.txt.
+    extra_notice = (
+        "Apache License 2.0 (Material Design Icons): https://www.apache.org/licenses/LICENSE-2.0\n"
+        "Full license text: LICENSES/Apache-2.0.txt\n\n"
+        "Codicons (U+EC81, U+EC82) — Copyright (c) Microsoft Corporation\n"
+        "Source: https://github.com/microsoft/vscode-codicons (subsetted via CaskaydiaCove Nerd Font 3.5.0)\n"
+        "Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0): "
+        "https://creativecommons.org/licenses/by/4.0/\n"
+        "Full license text: LICENSES/codicons.txt\n"
+    )
     build(font, "Obar Icons", "SemiBold", icons | set(range(0x2500, 0x2600)), [
         "CascadiaCode-OFL.txt", "NerdFonts.txt", "font-awesome.txt", "font-logos.txt",
-        "materialdesign.txt", "Apache-2.0.txt", "octicons.txt",
-    ])
+        "materialdesign.txt", "octicons.txt",
+    ], extra_notice=extra_notice)
     text = set(range(0x20, 0x250)) | set(range(0x2000, 0x2800)) | {0x394, 0xFFFD}
     for index, style in [(0, "Regular"), (12, "SemiBold")]:
         font = TTFont(inter, fontNumber=index, recalcTimestamp=False)

@@ -14,7 +14,7 @@ import (
 
 // Run once off the frame path. Manager.Add wakes the main loop just as it
 // does for a D-Bus request. No Wayland objects are touched by this worker.
-func firstRunSetup(owns func() bool, manager *notify.Manager, modules []settings.Module) {
+func firstRunSetup(owns func() bool, manager *notify.Manager, modules []settings.Module, clients deps.Clients) {
 	dir := os.Getenv("XDG_STATE_HOME")
 	if !filepath.IsAbs(dir) {
 		home, err := os.UserHomeDir()
@@ -32,7 +32,7 @@ func firstRunSetup(owns func() bool, manager *notify.Manager, modules []settings
 	}
 	n := 0
 	if owns() {
-		n = deps.Missing(modules)
+		n = deps.MissingWithClients(modules, clients)
 	}
 	// Claim the one notification across concurrent Wayland sessions, even
 	// when this first launch is healthy or another daemon owns the name.
