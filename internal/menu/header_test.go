@@ -269,6 +269,7 @@ func TestHeaderExtraSitsLeftOfThePrimaryIcon(t *testing.T) {
 // TestHeaderPrimaryIconButtonPaintsActiveColour: an active primary icon is a
 // colour-only state: no permanent pill fill, but the glyph turns warning amber.
 func TestHeaderPrimaryIconButtonPaintsActiveColour(t *testing.T) {
+	opaqueSurface(t)
 	m := slideTestMenu(t, theme.BarBottom, 240, 320)
 	large, err := render.LoadFace(theme.NerdFontPattern, 16)
 	if err != nil {

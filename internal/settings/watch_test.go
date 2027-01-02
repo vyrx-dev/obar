@@ -356,7 +356,7 @@ func TestLoadReloadOmissionsResetDefaults(t *testing.T) {
 				wantPlayer = "mpd"
 			}
 			if values.MediaPlayer != wantPlayer || values.WallpaperDir != "" || values.BarPosition != "" || values.TrayMode != "" ||
-				values.SurfaceOpacity != "" || values.NotifyPosition != "" || values.OSDPosition != "" ||
+				values.SurfaceOpacity != SurfaceOpacityDimmed || values.NotifyPosition != "" || values.OSDPosition != "" ||
 				values.WorkspaceStyle != "" {
 				t.Fatalf("omitted settings = %+v", values)
 			}

@@ -76,8 +76,8 @@ const (
 	SectionRight  Section = "right"
 )
 
-// ModuleIDs lists every module the layout file knows, in the order the bar
-// draws its default right chain.
+// ModuleIDs lists every module the layout file knows, in the canonical
+// catalogue order used when normalizing an incomplete layout.
 var ModuleIDs = [...]string{
 	"workspaces", "media", "recording", "tray", "updates",
 	"cpu", "memory", "disk", "ai", "github",
@@ -114,9 +114,9 @@ type Values struct {
 }
 
 // DefaultModules is the shipped three-column bar arrangement: workspaces left,
-// media centred, the six compact right-side modules enabled, and the remaining
-// modules disabled in their catalogue order so the layout editor can enable
-// them. Its row order matches parsing DefaultConfigTOML().
+// media centred, the seven right-side modules enabled starting with recording,
+// and the remaining modules disabled in their catalogue order so the layout
+// editor can enable them. Its row order matches parsing DefaultConfigTOML().
 func DefaultModules() []Module {
 	modules := make([]Module, 0, len(ModuleIDs))
 	modules = append(modules,
@@ -127,13 +127,13 @@ func DefaultModules() []Module {
 		id      string
 		enabled bool
 	}{
+		{"recording", true},
 		{"tray", true},
 		{"bluetooth", true},
 		{"wifi", true},
 		{"volume", true},
 		{"battery", true},
 		{"clock", true},
-		{"recording", false},
 		{"updates", false},
 		{"cpu", false},
 		{"memory", false},
@@ -574,7 +574,7 @@ func missingDefaultPatches(doc map[string]any) []tomlPatch {
 	}
 
 	addIfMissing("bar", "position", formatTOMLString(BarPositionBottom))
-	addIfMissing("bar", "surface_opacity", formatTOMLString(SurfaceOpacityOpaque))
+	addIfMissing("bar", "surface_opacity", formatTOMLString(SurfaceOpacityDimmed))
 	addIfMissing("bar", "border_radius", formatTOMLInt(0))
 	addIfMissing("bar", "workspace_style", formatTOMLString(WorkspaceStyleNumbers))
 	addIfMissing("bar", "tray_mode", formatTOMLString(TrayModeDrawer))
@@ -811,7 +811,7 @@ func valuesFromTOML(doc map[string]any) Values {
 	}
 	opacity := tomlString(barTbl, "surface_opacity")
 	if opacity != SurfaceOpacityOpaque && opacity != SurfaceOpacityDimmed {
-		opacity = ""
+		opacity = SurfaceOpacityDimmed
 	}
 	wsStyle := tomlString(barTbl, "workspace_style")
 	if wsStyle != WorkspaceStyleNumbers && wsStyle != WorkspaceStylePills {

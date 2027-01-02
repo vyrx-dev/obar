@@ -237,6 +237,7 @@ func TestTrayGroupCoversGapsButItemsStayPerIcon(t *testing.T) {
 }
 
 func TestNormalTrayDrawsIconsOnlyBeforeNix(t *testing.T) {
+	opaqueSurface(t)
 	b := newTrayBar(t, trayEntries(2))
 	canvas := drawTrayBar(t, b)
 
@@ -317,6 +318,7 @@ func inkMinX(canvas *render.Canvas, x0, x1 int32) (int32, bool) {
 }
 
 func TestDrawerTrayCollapsedShowsOnlyTheChevron(t *testing.T) {
+	opaqueSurface(t)
 	b := newTrayBar(t, solidTrayEntries(2))
 	b.SetTrayDrawer(true)
 	canvas := drawTrayBar(t, b)
@@ -352,6 +354,7 @@ func TestDrawerTrayCollapsedShowsOnlyTheChevron(t *testing.T) {
 }
 
 func TestDrawerTrayHoverExpandsToIcons(t *testing.T) {
+	opaqueSurface(t)
 	b := newTrayBar(t, solidTrayEntries(2))
 	b.SetTrayDrawer(true)
 	canvas := drawTrayBar(t, b)

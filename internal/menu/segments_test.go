@@ -11,6 +11,7 @@ import (
 
 func segmentTestMenu(t *testing.T, segments []Segment, height int32) *Menu {
 	t.Helper()
+	opaqueSurface(t)
 	m := slideTestMenu(t, theme.BarBottom, 260, 200)
 	m.items = []Item{{Segments: segments, Height: height}}
 	m.hover = -1
@@ -162,6 +163,7 @@ func TestSegmentsFillAndNoRailPreserveDividerAtBothScales(t *testing.T) {
 		{"scale2", 2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			opaqueSurface(t)
 			m := slideTestMenu(t, theme.BarBottom, 260, 200)
 			m.scale = test.scale
 			m.items = []Item{{

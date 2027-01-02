@@ -29,6 +29,7 @@ func layoutTestEntries() []LayoutEntry {
 
 func layoutTestMenu(t *testing.T, position theme.BarPosition) *Menu {
 	t.Helper()
+	opaqueSurface(t)
 	m := slideTestMenu(t, position, theme.LayoutMenuWidth, 320)
 	m.SetBarInset(theme.MenuBarSideInset)
 	m.layout = &layoutState{}

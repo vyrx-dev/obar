@@ -198,11 +198,15 @@ spawn-at-startup "obar"
 
 ### Hyprland and Sway
 
-Use the equivalent autostart hook in your compositor config. Hyprland uses `exec-once`; Sway uses `exec`.
+Use the equivalent autostart hook in your compositor config. Hyprland 0.55 and later uses Lua in `~/.config/hypr/hyprland.lua`; Sway uses `exec`.
 
-```ini
-exec-once = obar
+```lua
+hl.on("hyprland.start", function()
+    hl.exec_cmd("obar")
+end)
 ```
+
+Hyprland earlier than 0.55 reads `hyprland.conf` instead and uses `exec-once = obar`.
 
 ```bash
 exec obar
@@ -214,7 +218,7 @@ exec obar
 
 2. Right-click an empty space on the bar to open the [layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor) and enable extra modules. Middle-click empty space to open the wallpaper picker.
 
-3. Right-click a supported icon module to show a value beside its icon, or middle-click it for text-only mode. Scroll vertically or horizontally over the workspace row to step, double-click empty space to toggle dim surfaces, or drag empty space between the top and bottom edges.
+3. Right-click a supported icon module to show a value beside its icon, or middle-click it for text-only mode. Scroll vertically or horizontally over the workspace row to step, double-click empty space to toggle between translucent and opaque surfaces, or drag empty space between the top and bottom edges.
 
 Bind a command such as `obar --menu wifi` to a key in your compositor; run `obar --menu` for all card names, or see [Commands](https://vyrx-dev.github.io/obar/commands.html#ipc) for every one-shot command.
 
@@ -255,7 +259,7 @@ border_radius = 14
 [modules]
 left = ["workspaces"]
 center = ["media"]
-right = ["tray", "bluetooth", "wifi", "volume", "battery", "clock"]
+right = ["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]
 labels = ["battery"]
 
 [overlays]
@@ -287,7 +291,7 @@ text = ["volume"]
 hidden = ["left:disk"]
 ```
 
-Enabled modules live in `modules.left`, `modules.center` and `modules.right`, in left-to-right order. Fresh installs start minimal with `workspaces` on the left, `media` in the center, and `tray`, `bluetooth`, `wifi`, `volume`, `battery` and `clock` on the right; the remaining seven right-column modules (`recording`, `updates`, `cpu`, `memory`, `disk`, `ai` and `github`) are off by default and ready to enable in the layout editor or config file. Unchecking Disk in its default right section removes `"disk"` from `modules.right`; obar remembers it as disabled in its default section. To remember a hidden module that you moved outside its default section, list it as `section:id` in the optional `modules.hidden` array, as in the example above.
+Enabled modules live in `modules.left`, `modules.center` and `modules.right`, in left-to-right order. Fresh installs start minimal with `workspaces` on the left, `media` in the center, and `recording`, `tray`, `bluetooth`, `wifi`, `volume`, `battery` and `clock` on the right; the remaining six right-column modules (`updates`, `cpu`, `memory`, `disk`, `ai` and `github`) are off by default and ready to enable in the layout editor or config file. Unchecking Disk in its default right section removes `"disk"` from `modules.right`; obar remembers it as disabled in its default section. To remember a hidden module that you moved outside its default section, list it as `section:id` in the optional `modules.hidden` array, as in the example above.
 
 Use the IDs from the [module index](https://vyrx-dev.github.io/obar/modules.html#reference). List label-capable IDs in `modules.labels` (or right-click them on the bar) to show a value or name beside the icon: `cpu`, `memory`, `disk`, `ai`, `updates`, `github`, `bluetooth`, `wifi` and `battery`. List text-capable IDs in `modules.text` (or middle-click them) to show text instead of an icon: the same nine modules plus `volume`. If a module appears in both lists, `modules.text` wins until you toggle it off or right-click to switch back to icon plus value. At startup, a known ID missing from all three enabled arrays is disabled, unknown IDs are dropped, the first duplicate wins, and legacy `nix` migrates to `updates`. On live reload, an unknown module ID in `modules.left`, `modules.center` or `modules.right` rejects the edit and keeps the last working configuration.
 
@@ -318,7 +322,7 @@ Use the IDs from the [module index](https://vyrx-dev.github.io/obar/modules.html
 | Key | Values | Default | Effect |
 | --- | --- | --- | --- |
 | `bar.position` | `bottom`, `top` | `bottom` | Screen edge for the bar. Only top and bottom are valid. Drag the bar to either edge; the `-position` flag overrides this for one session. |
-| `bar.surface_opacity` | `opaque`, `dim` | `opaque` | Dim lowers base surface alpha to 217/255 (about 0.85). Double-click empty space to toggle it. See [transparency and blur](https://vyrx-dev.github.io/obar/configuration.html#translucency). |
+| `bar.surface_opacity` | `opaque`, `dim` | `dim` | Dim is the default and lowers base surface alpha to 217/255 (about 0.85). Opaque is solid. Double-click empty space to toggle between them. See [transparency and blur](https://vyrx-dev.github.io/obar/configuration.html#translucency). |
 | `bar.border_radius` | integer 0 to 16 | `0` | Round menu card and OSD corners in logical pixels. The bar itself stays square. |
 | `bar.workspace_style` | `numbers`, `pills` | `numbers` | Workspace row form. Middle-click the row to switch. Works on Niri, Sway and compositors advertising `ext_workspace_manager_v1`. |
 | `bar.tray_mode` | `drawer`, `normal` | `drawer` | Keep tray icons behind a hover drawer, or show all tray icons directly on the bar. |
@@ -329,7 +333,7 @@ Use the IDs from the [module index](https://vyrx-dev.github.io/obar/modules.html
 
 | Key | Values | Default | Effect |
 | --- | --- | --- | --- |
-| `modules.left`, `modules.center`, `modules.right` | arrays of module IDs | `["workspaces"]`, `["media"]`, `["tray", "bluetooth", "wifi", "volume", "battery", "clock"]` | Enabled modules per column, ordered left to right. Omit an ID to disable that module; the remaining seven right-column modules start off. |
+| `modules.left`, `modules.center`, `modules.right` | arrays of module IDs | `["workspaces"]`, `["media"]`, `["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]` | Enabled modules per column, ordered left to right. Omit an ID to disable that module; the remaining six right-column modules start off. |
 | `modules.labels` | array of module IDs | `[]` | Draw a value or name beside the icon. Supported IDs: `cpu`, `memory`, `disk`, `ai`, `github`, `wifi`, `battery`, `bluetooth`, `updates`. |
 | `modules.text` | array of module IDs | `[]` | Draw text labels instead of icons. Supported IDs: `cpu`, `memory`, `disk`, `ai`, `github`, `wifi`, `volume`, `battery`, `bluetooth`, `updates`. |
 | `modules.hidden` | array of `section:id` | omitted | Optional memory for a hidden module placed outside its default section, such as `"left:disk"`. |
@@ -363,7 +367,7 @@ Automatic overlays follow the opposite bar edge on every move. A pinned overlay 
 
 ## Transparency and blur summary
 
-`bar.surface_opacity = "opaque"` is the default. Setting `"dim"` lowers the base fill of the bar, menu cards, OSD capsule and notification toasts to `217/255` alpha, while text, icons, strokes and inner panels stay opaque. Compositor blur uses `ext_background_effect_v1` only when the compositor advertises the blur capability bit; compositors without layer blur still draw the translucent surface cleanly.
+`bar.surface_opacity = "dim"` is the default. It lowers the base fill of the bar, menu cards, OSD capsule and notification toasts to `217/255` alpha, while text, icons, strokes and inner panels stay opaque. Setting `"opaque"` makes those base surfaces solid; double-click empty bar space to toggle between translucent and opaque. Compositor blur uses `ext_background_effect_v1` only when the compositor advertises the blur capability bit; compositors without layer blur still draw the translucent surface cleanly.
 
 The full explanation, blur-region rules and compositor snippets live in [Blur & transparency](https://vyrx-dev.github.io/obar/blur.html#dim-mode). These references are linked here for old bookmarks:
 
@@ -371,7 +375,7 @@ The full explanation, blur-region rules and compositor snippets live in [Blur & 
 
 - [Niri rules](https://vyrx-dev.github.io/obar/blur.html#niri): verified `layer-rule` KDL with `blur true` and `xray true`.
 
-- [Hyprland rules](https://vyrx-dev.github.io/obar/blur.html#hyprland): `layerrule` examples for compositors with layer blur, not locally tested; adjust to your version if the syntax moved.
+- [Hyprland rules](https://vyrx-dev.github.io/obar/blur.html#hyprland): `hl.layer_rule` examples for Hyprland 0.55+ `hyprland.lua` layer blur, not locally tested; adjust to your version if the syntax moved.
 
 - [Translucency diagram](https://vyrx-dev.github.io/obar/blur.html#translucency-diagram): three flat layers showing the compositor blur region behind the bar and why native text stays sharp.
 
@@ -397,7 +401,7 @@ The generated file contains commented sections for every supported setting and t
 
 [bar]
 position = "bottom"         # "top" or "bottom"
-surface_opacity = "opaque"  # "opaque" or "dim" (translucent)
+surface_opacity = "dim"     # "opaque" or "dim" (translucent)
 border_radius = 0           # Menu corners, 0-16 px (0 = square)
 workspace_style = "numbers" # "numbers" or "pills"
 tray_mode = "drawer"        # "normal" (always visible) or "drawer" (expand on hover)
@@ -414,7 +418,7 @@ osd_position = "auto"       # Volume and brightness
 #   ai, github, bluetooth, wifi, volume, battery, clock
 left = ["workspaces"]
 center = ["media"]
-right = ["tray", "bluetooth", "wifi", "volume", "battery", "clock"]
+right = ["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]
 
 # Right-click to show a value or name beside an icon.
 # Supports cpu, memory, disk, ai, updates, github, bluetooth, wifi and battery.
@@ -509,9 +513,9 @@ Native media menu at 1:1 scale, border_radius = 14, with dim surfaces.
 
 ## Recording and tray
 
-### `recording` right column, off by default
+### `recording` right column, enabled by default
 
-Recording starts disabled on fresh installs and can be enabled in the layout editor or `config.toml`. When enabled it shows a red dot only while a supported recorder owned by your user is running: `gpu-screen-recorder`, `wf-recorder` or `wl-screenrec`. Detection scans `/proc` on the shared two-second system tick when the module is demanded. Left-click sends `SIGINT` to every matching owned recorder, waits up to 5 seconds for each to finalize, then escalates to `SIGKILL` only for those still running. Set `OBAR_RECORD_CMD` to run a custom command instead; the module never starts a recorder by itself.
+Recording is enabled on fresh installs and shows a red dot only while a supported recorder owned by your user is running: `gpu-screen-recorder`, `wf-recorder` or `wl-screenrec`. Detection scans `/proc` on the shared two-second system tick when the module is demanded. Left-click sends `SIGINT` to every matching owned recorder, waits up to 5 seconds for each to finalize, then escalates to `SIGKILL` only for those still running. Set `OBAR_RECORD_CMD` to run a custom command instead; the module never starts a recorder by itself.
 
 ### `tray` right by default
 
@@ -766,14 +770,14 @@ binds {
 }
 ```
 
-The same commands on Hyprland:
+The same commands on Hyprland 0.55 and later, in `~/.config/hypr/hyprland.lua`:
 
-```ini
-bind = SUPER SHIFT, M, exec, obar --menu media
-bind = SUPER SHIFT, N, exec, obar --notify history
-bind = SUPER SHIFT, W, exec, obar --wall random
-bind = SUPER SHIFT, B, exec, obar --osd brightness 70
-bind = SUPER SHIFT, H, exec, obar --bar toggle
+```lua
+hl.bind("SUPER + SHIFT + M", hl.dsp.exec_cmd("obar --menu media"))
+hl.bind("SUPER + SHIFT + N", hl.dsp.exec_cmd("obar --notify history"))
+hl.bind("SUPER + SHIFT + W", hl.dsp.exec_cmd("obar --wall random"))
+hl.bind("SUPER + SHIFT + B", hl.dsp.exec_cmd("obar --osd brightness 70"))
+hl.bind("SUPER + SHIFT + H", hl.dsp.exec_cmd("obar --bar toggle"))
 ```
 
 And on Sway:
@@ -792,7 +796,7 @@ Double-click empty bar space to switch between opaque and translucent surfaces. 
 
 ## Translucent mode
 
-Double-click an empty part of the bar. The base surface alpha switches between `1.0` and `0.85` (stored as `217` out of `255`). The same choice can be written directly; `bar.surface_opacity = "opaque"` is the default.
+Double-click an empty part of the bar. The base surface alpha switches between `1.0` and `0.85` (stored as `217` out of `255`). `bar.surface_opacity = "dim"` is the default; set `"opaque"` for a solid surface.
 
 ```toml
 [bar]
@@ -850,29 +854,24 @@ layer-rule {
 }
 ```
 
-Restart or reload Niri after editing the config, then double-click the bar to enter translucent mode. The bar strip, open cards and visible toasts should pick up the wallpaper behind them.
+Restart or reload Niri after editing the config. Dim mode is the default; double-click the bar to toggle between translucent and opaque. The bar strip, open cards and visible toasts should pick up the wallpaper behind them.
 
 ## Hyprland
 
-Documented for compositors with layer blur rules. This snippet is not locally tested by the project; adjust it to your Hyprland version if the syntax has moved.
+Hyprland 0.55 and later uses Lua at `~/.config/hypr/hyprland.lua`. Documented for compositors with layer blur rules. This snippet is not locally tested by the project; adjust it to your Hyprland version if the syntax has moved.
 
-```ini
-layerrule = blur, ^obar$
-layerrule = xray 1, ^obar$
-layerrule = ignorealpha 0.1, ^obar$
-
-layerrule = blur, ^obar-menu$
-layerrule = xray 1, ^obar-menu$
-layerrule = ignorealpha 0.1, ^obar-menu$
-
-layerrule = blur, ^obar-osd$
-layerrule = xray 1, ^obar-osd$
-layerrule = ignorealpha 0.1, ^obar-osd$
-
-layerrule = blur, ^obar-notify$
-layerrule = xray 1, ^obar-notify$
-layerrule = ignorealpha 0.1, ^obar-notify$
+```lua
+for _, ns in ipairs({ "^obar$", "^obar-menu$", "^obar-osd$", "^obar-notify$" }) do
+    hl.layer_rule({
+        match = { namespace = ns },
+        blur = true,
+        xray = true,
+        ignore_alpha = 0.1,
+    })
+end
 ```
+
+Hyprland 0.53 and 0.54 read `hyprland.conf` instead; there the equivalent rules use `layerrule = blur on, match:namespace ^obar$`, plus `xray` and `ignore_alpha 0.1` for each exact namespace (Hyprland 0.52 and earlier used the older positional `layerrule` and `ignorealpha` syntax).
 
 ## Do not set compositor opacity
 
@@ -882,7 +881,7 @@ While opaque, obar submits an empty blur region, so a halo that remains while op
 
 ## Checklist
 
-1. **Switch to translucent mode:** double-click empty bar space or set `bar.surface_opacity = "dim"`. The base surface becomes 0.85; text stays opaque.
+1. **Switch between translucent and opaque:** dim is the default. Double-click empty bar space or set `bar.surface_opacity` to `"dim"` or `"opaque"`. The dim base surface is 0.85; text stays opaque.
 
 2. **Add exact layer rules:** blur `obar`, `obar-menu`, `obar-osd` and `obar-notify`. Never blur the catcher or drag preview.
 
@@ -1177,7 +1176,7 @@ Start with the symptom that matches, run the diagnostic command and apply the co
 
 ## The bar or a module is missing
 
-Fresh installs start with a minimal layout: `workspaces`, `media`, `tray`, `bluetooth`, `wifi`, `volume`, `battery` and `clock`. The other seven right-column modules (`recording`, `updates`, `cpu`, `memory`, `disk`, `ai` and `github`) start off and can be turned on in the [layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor) or listed in `modules.left`, `modules.center` or `modules.right` in `config.toml`. Confirm the binary and session environment, and stop any other status bar; obar does not share a reserved strip with it. If the bar is not visible at all, inspect your compositor's layer list for a surface named `obar`.
+Fresh installs start with a minimal layout: `workspaces` on the left, `media` in the center, and `recording`, `tray`, `bluetooth`, `wifi`, `volume`, `battery` and `clock` on the right. The other six right-column modules (`updates`, `cpu`, `memory`, `disk`, `ai` and `github`) start off and can be turned on in the [layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor) or listed in `modules.left`, `modules.center` or `modules.right` in `config.toml`. Confirm the binary and session environment, and stop any other status bar; obar does not share a reserved strip with it. If the bar is not visible at all, inspect your compositor's layer list for a surface named `obar`.
 
 ```bash
 obar -version
@@ -1242,7 +1241,7 @@ niri msg layers
 grep -n "layer-rule\|namespace\|blur\|xray" ~/.config/niri/config.kdl
 ```
 
-Compare your rule with the exact KDL in [Blur & transparency: Niri](https://vyrx-dev.github.io/obar/blur.html#niri) and anchor each namespace with `$`. Remove any compositor `opacity` rule on the bar; it fades text, icons and borders, ignores obar's per-shape regions and can reintroduce a corner halo. Use the dim surface setting or double-click toggle instead. In opaque mode obar submits an empty blur region, so a halo that remains while opaque means a catch-all rule is blurring the layer. See the full [Blur & transparency](https://vyrx-dev.github.io/obar/blur.html) guide.
+Compare your rule with the exact KDL in [Blur & transparency: Niri](https://vyrx-dev.github.io/obar/blur.html#niri) and anchor each namespace with `$`. Remove any compositor `opacity` rule on the bar; it fades text, icons and borders, ignores obar's per-shape regions and can reintroduce a corner halo. Use the dim surface setting (the default) or the double-click toggle instead. In opaque mode obar submits an empty blur region, so a halo that remains while opaque means a catch-all rule is blurring the layer. See the full [Blur & transparency](https://vyrx-dev.github.io/obar/blur.html) guide.
 
 ## Charge limit shows two choices, or says permission denied
 

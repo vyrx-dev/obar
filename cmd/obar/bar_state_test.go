@@ -71,8 +71,8 @@ func TestInitialBarStateDefaultsForAbsentOrInvalidValues(t *testing.T) {
 			if effective != theme.BarBottom {
 				t.Fatalf("effective edge = %v, want bottom", effective)
 			}
-			if state.Opacity != settings.SurfaceOpacityOpaque || state.Compact {
-				t.Fatalf("state = %+v, want opaque + full media label", state)
+			if state.Opacity != settings.SurfaceOpacityDimmed || state.Compact {
+				t.Fatalf("state = %+v, want dim + full media label", state)
 			}
 		})
 	}
@@ -108,7 +108,7 @@ func TestExplicitPositionFlagSurvivesALaterToggle(t *testing.T) {
 	saves, writes := recordingBarSaves(t)
 	values := settings.Values{BarPosition: settings.BarPositionTop}
 	state, _, _ := initialBarState(values, true, theme.BarBottom, false, "")
-	if !settleSurfaceOpacity(&state, settings.SurfaceOpacityDimmed, saves) {
+	if !settleSurfaceOpacity(&state, settings.SurfaceOpacityOpaque, saves) {
 		t.Fatal("opacity toggle was not settled")
 	}
 	written := waitBarWrite(t, writes)
@@ -134,7 +134,7 @@ func TestCorruptFileKeepsTheDefaults(t *testing.T) {
 		t.Fatal("Load() accepted a corrupt file")
 	}
 	state, effective, _ := initialBarState(values, false, theme.BarBottom, false, "")
-	if state.Position != theme.BarBottom || !state.Drawer || state.Opacity != settings.SurfaceOpacityOpaque || state.Compact {
+	if state.Position != theme.BarBottom || !state.Drawer || state.Opacity != settings.SurfaceOpacityDimmed || state.Compact {
 		t.Fatalf("state = %+v, want the shipped defaults", state)
 	}
 	if effective != theme.BarBottom {

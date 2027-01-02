@@ -7,6 +7,15 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
+// opaqueSurface pins the global surface alpha to opaque for tests that assert
+// full-opacity card chrome, restoring the previous value after the test.
+func opaqueSurface(t *testing.T) {
+	t.Helper()
+	previous := theme.SurfaceOpacity.Load()
+	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
+	t.Cleanup(func() { theme.SurfaceOpacity.Store(previous) })
+}
+
 func slideTestMenu(t *testing.T, position theme.BarPosition, width, height int32) *Menu {
 	t.Helper()
 	regular, err := render.LoadFace(theme.ModuleFontPattern, float64(theme.FontSize))
@@ -59,6 +68,7 @@ func alphaAt(canvas *render.Canvas, x, y int32) byte {
 // screen-facing corner is a square hairline right angle, the screen-facing
 // edges keep the 1 px hairline, and the bar-side edge carries no divider.
 func TestCrispCornersAndBarSideStaysSquare(t *testing.T) {
+	opaqueSurface(t)
 	if theme.MenuCardRadius != 0 {
 		t.Fatalf("menu card radius = %d, want crisp sharp architectural corners", theme.MenuCardRadius)
 	}
@@ -110,6 +120,7 @@ func TestCrispCornersAndBarSideStaysSquare(t *testing.T) {
 // hairline and keeps the right one, a right card is the mirror, and a centred
 // card keeps both.
 func TestFlushCardsDropTheScreenEdgeBorder(t *testing.T) {
+	opaqueSurface(t)
 	for _, test := range []struct {
 		name              string
 		anchor            Anchor
@@ -156,6 +167,7 @@ func TestFlushCardsDropTheScreenEdgeBorder(t *testing.T) {
 // TestSlideKeepsTheCardOpaqueAndFullSize: mid-slide the card is its final size
 // and fully opaque, and only its offset moves; nothing fades or squeezes.
 func TestSlideKeepsTheCardOpaqueAndFullSize(t *testing.T) {
+	opaqueSurface(t)
 	m := slideTestMenu(t, theme.BarBottom, 200, 100)
 	m.progress.Store(500)
 	canvas := drawSlideTest(m, 200, 100)
@@ -178,6 +190,7 @@ func TestSlideKeepsTheCardOpaqueAndFullSize(t *testing.T) {
 // its own opaque surface, compact height, rounded free corners and a square,
 // borderless bar-side edge; its text never sits on the wallpaper.
 func TestPromptCardIsOpaqueAndAttached(t *testing.T) {
+	opaqueSurface(t)
 	m := slideTestMenu(t, theme.BarBottom, 200, 300)
 	m.open = true
 	m.ShowPrompt("one", "JioFiber-906-5G", nil)
@@ -245,6 +258,7 @@ func TestLastRowReachesTheScreenFacingEdge(t *testing.T) {
 }
 
 func TestPagePlateTweensWithoutMovingTheContent(t *testing.T) {
+	opaqueSurface(t)
 	m := slideTestMenu(t, theme.BarBottom, 200, 120)
 	m.pageW.Store(100)
 	m.pageH.Store(60)
@@ -309,6 +323,7 @@ func TestCurrentBlockHasTwoIconActions(t *testing.T) {
 // TestConfirmIsOpaqueAndReportsItsActions: the confirmation is a real sub-card
 // with an opaque surface and hit-testable cancel/forget actions.
 func TestConfirmIsOpaqueAndReportsItsActions(t *testing.T) {
+	opaqueSurface(t)
 	m := slideTestMenu(t, theme.BarBottom, 200, 300)
 	m.open = true
 	called := false

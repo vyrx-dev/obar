@@ -213,14 +213,14 @@ obar --wall set 3</code></pre>
     Mod+Shift+H { spawn "obar" "--bar" "toggle"; }
 }</code></pre>
     </div>
-    <p>The same commands on Hyprland:</p>
+    <p>The same commands on Hyprland 0.55 and later, in <code>~/.config/hypr/hyprland.lua</code>:</p>
     <div class="code">
-      <div class="code-head"><span>ini · hyprland.conf</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-ini">bind = SUPER SHIFT, M, exec, obar --menu media
-bind = SUPER SHIFT, N, exec, obar --notify history
-bind = SUPER SHIFT, W, exec, obar --wall random
-bind = SUPER SHIFT, B, exec, obar --osd brightness 70
-bind = SUPER SHIFT, H, exec, obar --bar toggle</code></pre>
+      <div class="code-head"><span>lua · ~/.config/hypr/hyprland.lua</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-lua">hl.bind("SUPER + SHIFT + M", hl.dsp.exec_cmd("obar --menu media"))
+hl.bind("SUPER + SHIFT + N", hl.dsp.exec_cmd("obar --notify history"))
+hl.bind("SUPER + SHIFT + W", hl.dsp.exec_cmd("obar --wall random"))
+hl.bind("SUPER + SHIFT + B", hl.dsp.exec_cmd("obar --osd brightness 70"))
+hl.bind("SUPER + SHIFT + H", hl.dsp.exec_cmd("obar --bar toggle"))</code></pre>
     </div>
     <p>And on Sway:</p>
     <div class="code">

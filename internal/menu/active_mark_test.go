@@ -13,6 +13,7 @@ import (
 // the same physical scale the renderer uses on HiDPI outputs.
 func activeMarkTestMenu(t *testing.T, scale int32, items []Item, width int32) *Menu {
 	t.Helper()
+	opaqueSurface(t)
 	primary, err := render.LoadFace(theme.WorkspaceFontPattern, float64(theme.FontSize*scale))
 	if err != nil {
 		t.Skipf("font unavailable: %v", err)

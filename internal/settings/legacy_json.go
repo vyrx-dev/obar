@@ -65,7 +65,7 @@ func valuesFromLegacyDocument(document map[string]any) Values {
 	}
 	opacity := str("surfaceOpacity")
 	if opacity != SurfaceOpacityOpaque && opacity != SurfaceOpacityDimmed {
-		opacity = ""
+		opacity = SurfaceOpacityDimmed
 	}
 	wsStyle := str("workspaceStyle")
 	if wsStyle != WorkspaceStyleNumbers && wsStyle != WorkspaceStylePills {

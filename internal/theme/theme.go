@@ -434,10 +434,11 @@ const (
 
 	// Global surface opacity is persisted as settings.surfaceOpacity: a double
 	// left click on empty bar background toggles the bar, every card, the
-	// wallpaper picker and the OSD between fully opaque and 0.85, and the
-	// settled choice is restored at startup. Text, icons, borders, dividers and
-	// content panels stay opaque, so only the base surface fades. 0.85 is the
-	// documented fallback for a compositor with no blur rule.
+	// wallpaper picker and the OSD between fully opaque and 0.85, with dim as
+	// the default, and the settled choice is restored at startup. Text, icons,
+	// borders, dividers and content panels stay opaque, so only the base
+	// surface fades. 0.85 is the documented fallback for a compositor with no
+	// blur rule.
 	SurfaceOpacityOpaque uint8 = 255
 	SurfaceOpacityDimmed uint8 = 217
 	// The double click is recognised without a timer: the second plain click
@@ -457,7 +458,7 @@ var SurfaceOpacity atomic.Uint32
 var borderRadiusOverride atomic.Int32
 
 func init() {
-	SurfaceOpacity.Store(uint32(SurfaceOpacityOpaque))
+	SurfaceOpacity.Store(uint32(SurfaceOpacityDimmed))
 	borderRadiusOverride.Store(-1)
 }
 

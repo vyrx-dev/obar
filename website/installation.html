@@ -193,11 +193,14 @@ CGO_ENABLED=1 go build -o obar ./cmd/obar</code></pre>
     </div>
 
     <h3 id="other-compositors">Hyprland and Sway</h3>
-    <p>Use the equivalent autostart hook in your compositor config. Hyprland uses <code>exec-once</code>; Sway uses <code>exec</code>.</p>
+    <p>Use the equivalent autostart hook in your compositor config. Hyprland 0.55 and later uses Lua in <code>~/.config/hypr/hyprland.lua</code>; Sway uses <code>exec</code>.</p>
     <div class="code">
-      <div class="code-head"><span>ini · hyprland.conf</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-ini">exec-once = obar</code></pre>
+      <div class="code-head"><span>lua · ~/.config/hypr/hyprland.lua</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-lua">hl.on("hyprland.start", function()
+    hl.exec_cmd("obar")
+end)</code></pre>
     </div>
+    <p>Hyprland earlier than 0.55 reads <code>hyprland.conf</code> instead and uses <code>exec-once = obar</code>.</p>
     <div class="code">
       <div class="code-head"><span>bash · ~/.config/sway/config</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">exec obar</code></pre>
@@ -207,7 +210,7 @@ CGO_ENABLED=1 go build -o obar ./cmd/obar</code></pre>
     <ol>
       <li>Click the clock for the calendar, middle-click it for the timer, or right-click it for the Notification Center.</li>
       <li>Right-click an empty space on the bar to open the <a href="configuration.html#layout-editor">layout editor</a> and enable extra modules. Middle-click empty space to open the wallpaper picker.</li>
-      <li>Right-click a supported icon module to show a value beside its icon, or middle-click it for text-only mode. Scroll vertically or horizontally over the workspace row to step, double-click empty space to toggle dim surfaces, or drag empty space between the top and bottom edges.</li>
+      <li>Right-click a supported icon module to show a value beside its icon, or middle-click it for text-only mode. Scroll vertically or horizontally over the workspace row to step, double-click empty space to toggle between translucent and opaque surfaces, or drag empty space between the top and bottom edges.</li>
     </ol>
     <p>Bind a command such as <code>obar --menu wifi</code> to a key in your compositor; run <code>obar --menu</code> for all card names, or see <a href="commands.html#ipc">Commands</a> for every one-shot command.</p>
 

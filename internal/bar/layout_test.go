@@ -43,6 +43,13 @@ func layoutWithout(layout Layout, drop ...ModuleID) Layout {
 	return Layout{Left: remove(layout.Left), Center: remove(layout.Center), Right: remove(layout.Right)}
 }
 
+func opaqueSurface(t *testing.T) {
+	t.Helper()
+	previous := theme.SurfaceOpacity.Load()
+	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
+	t.Cleanup(func() { theme.SurfaceOpacity.Store(previous) })
+}
+
 func newLayoutBar(t *testing.T) *Bar {
 	t.Helper()
 	b := &Bar{scale: 1, faces: barTestFaces(t)}

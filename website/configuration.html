@@ -90,7 +90,7 @@ border_radius = 14
 [modules]
 left = ["workspaces"]
 center = ["media"]
-right = ["tray", "bluetooth", "wifi", "volume", "battery", "clock"]
+right = ["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]
 labels = ["battery"]
 
 [overlays]
@@ -127,7 +127,7 @@ labels = ["cpu", "battery"]
 text = ["volume"]
 hidden = ["left:disk"]</code></pre>
     </div>
-    <p>Enabled modules live in <code>modules.left</code>, <code>modules.center</code> and <code>modules.right</code>, in left-to-right order. Fresh installs start minimal with <code>workspaces</code> on the left, <code>media</code> in the center, and <code>tray</code>, <code>bluetooth</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code> and <code>clock</code> on the right; the remaining seven right-column modules (<code>recording</code>, <code>updates</code>, <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code> and <code>github</code>) are off by default and ready to enable in the layout editor or config file. Unchecking Disk in its default right section removes <code>"disk"</code> from <code>modules.right</code>; obar remembers it as disabled in its default section. To remember a hidden module that you moved outside its default section, list it as <code>section:id</code> in the optional <code>modules.hidden</code> array, as in the example above.</p>
+    <p>Enabled modules live in <code>modules.left</code>, <code>modules.center</code> and <code>modules.right</code>, in left-to-right order. Fresh installs start minimal with <code>workspaces</code> on the left, <code>media</code> in the center, and <code>recording</code>, <code>tray</code>, <code>bluetooth</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code> and <code>clock</code> on the right; the remaining six right-column modules (<code>updates</code>, <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code> and <code>github</code>) are off by default and ready to enable in the layout editor or config file. Unchecking Disk in its default right section removes <code>"disk"</code> from <code>modules.right</code>; obar remembers it as disabled in its default section. To remember a hidden module that you moved outside its default section, list it as <code>section:id</code> in the optional <code>modules.hidden</code> array, as in the example above.</p>
     <p>Use the IDs from the <a href="modules.html#reference">module index</a>. List label-capable IDs in <code>modules.labels</code> (or right-click them on the bar) to show a value or name beside the icon: <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>updates</code>, <code>github</code>, <code>bluetooth</code>, <code>wifi</code> and <code>battery</code>. List text-capable IDs in <code>modules.text</code> (or middle-click them) to show text instead of an icon: the same nine modules plus <code>volume</code>. If a module appears in both lists, <code>modules.text</code> wins until you toggle it off or right-click to switch back to icon plus value. At startup, a known ID missing from all three enabled arrays is disabled, unknown IDs are dropped, the first duplicate wins, and legacy <code>nix</code> migrates to <code>updates</code>. On live reload, an unknown module ID in <code>modules.left</code>, <code>modules.center</code> or <code>modules.right</code> rejects the edit and keeps the last working configuration.</p>
 
     <h2 id="gestures">Mouse shortcuts</h2>
@@ -162,7 +162,7 @@ hidden = ["left:disk"]</code></pre>
         <thead><tr><th>Key</th><th>Values</th><th>Default</th><th>Effect</th></tr></thead>
         <tbody>
           <tr><td><code>bar.position</code></td><td><code>bottom</code>, <code>top</code></td><td><code>bottom</code></td><td>Screen edge for the bar. Only top and bottom are valid. Drag the bar to either edge; the <code>-position</code> flag overrides this for one session.</td></tr>
-          <tr><td><code>bar.surface_opacity</code></td><td><code>opaque</code>, <code>dim</code></td><td><code>opaque</code></td><td>Dim lowers base surface alpha to 217/255 (about 0.85). Double-click empty space to toggle it. See <a href="#translucency">transparency and blur</a>.</td></tr>
+          <tr><td><code>bar.surface_opacity</code></td><td><code>opaque</code>, <code>dim</code></td><td><code>dim</code></td><td>Dim is the default and lowers base surface alpha to 217/255 (about 0.85). Opaque is solid. Double-click empty space to toggle between them. See <a href="#translucency">transparency and blur</a>.</td></tr>
           <tr><td><code>bar.border_radius</code></td><td>integer 0 to 16</td><td><code>0</code></td><td>Round menu card and OSD corners in logical pixels. The bar itself stays square.</td></tr>
           <tr><td><code>bar.workspace_style</code></td><td><code>numbers</code>, <code>pills</code></td><td><code>numbers</code></td><td>Workspace row form. Middle-click the row to switch. Works on Niri, Sway and compositors advertising <code>ext_workspace_manager_v1</code>.</td></tr>
           <tr><td><code>bar.tray_mode</code></td><td><code>drawer</code>, <code>normal</code></td><td><code>drawer</code></td><td>Keep tray icons behind a hover drawer, or show all tray icons directly on the bar.</td></tr>
@@ -177,7 +177,7 @@ hidden = ["left:disk"]</code></pre>
       <table>
         <thead><tr><th>Key</th><th>Values</th><th>Default</th><th>Effect</th></tr></thead>
         <tbody>
-          <tr><td><code>modules.left</code>, <code>modules.center</code>, <code>modules.right</code></td><td>arrays of module IDs</td><td><code>["workspaces"]</code>, <code>["media"]</code>, <code>["tray", "bluetooth", "wifi", "volume", "battery", "clock"]</code></td><td>Enabled modules per column, ordered left to right. Omit an ID to disable that module; the remaining seven right-column modules start off.</td></tr>
+          <tr><td><code>modules.left</code>, <code>modules.center</code>, <code>modules.right</code></td><td>arrays of module IDs</td><td><code>["workspaces"]</code>, <code>["media"]</code>, <code>["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]</code></td><td>Enabled modules per column, ordered left to right. Omit an ID to disable that module; the remaining six right-column modules start off.</td></tr>
           <tr><td><code>modules.labels</code></td><td>array of module IDs</td><td><code>[]</code></td><td>Draw a value or name beside the icon. Supported IDs: <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>battery</code>, <code>bluetooth</code>, <code>updates</code>.</td></tr>
           <tr><td><code>modules.text</code></td><td>array of module IDs</td><td><code>[]</code></td><td>Draw text labels instead of icons. Supported IDs: <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code>, <code>updates</code>.</td></tr>
           <tr><td><code>modules.hidden</code></td><td>array of <code>section:id</code></td><td>omitted</td><td>Optional memory for a hidden module placed outside its default section, such as <code>"left:disk"</code>.</td></tr>
@@ -269,12 +269,12 @@ osd_position = "auto"</code></pre>
     <p>Automatic overlays follow the opposite bar edge on every move. A pinned overlay that shares the bar's edge clears the bar height and margin with the native gap. The bar's exclusive zone and its external margin stay independent: the zone reserves the bar height, while <code>-margin</code> moves the bar inward from the edge.</p>
 
     <h2 id="translucency">Transparency and blur summary</h2>
-    <p id="dim-mode"><code>bar.surface_opacity = "opaque"</code> is the default. Setting <code>"dim"</code> lowers the base fill of the bar, menu cards, OSD capsule and notification toasts to <code>217/255</code> alpha, while text, icons, strokes and inner panels stay opaque. Compositor blur uses <code>ext_background_effect_v1</code> only when the compositor advertises the blur capability bit; compositors without layer blur still draw the translucent surface cleanly.</p>
+    <p id="dim-mode"><code>bar.surface_opacity = "dim"</code> is the default. It lowers the base fill of the bar, menu cards, OSD capsule and notification toasts to <code>217/255</code> alpha, while text, icons, strokes and inner panels stay opaque. Setting <code>"opaque"</code> makes those base surfaces solid; double-click empty bar space to toggle between translucent and opaque. Compositor blur uses <code>ext_background_effect_v1</code> only when the compositor advertises the blur capability bit; compositors without layer blur still draw the translucent surface cleanly.</p>
     <p>The full explanation, blur-region rules and compositor snippets live in <a href="blur.html#dim-mode">Blur &amp; transparency</a>. These references are linked here for old bookmarks:</p>
     <ul class="cross-refs">
       <li id="namespaces"><a href="blur.html#namespaces">Layer namespaces</a>: blur only <code>obar</code>, <code>obar-menu</code>, <code>obar-osd</code> and <code>obar-notify</code>; never <code>obar-menu-catcher</code> or <code>obar-drag-preview</code>.</li>
       <li id="niri"><a href="blur.html#niri">Niri rules</a>: verified <code>layer-rule</code> KDL with <code>blur true</code> and <code>xray true</code>.</li>
-      <li id="hyprland"><a href="blur.html#hyprland">Hyprland rules</a>: <code>layerrule</code> examples for compositors with layer blur, not locally tested; adjust to your version if the syntax moved.</li>
+      <li id="hyprland"><a href="blur.html#hyprland">Hyprland rules</a>: <code>hl.layer_rule</code> examples for Hyprland 0.55+ <code>hyprland.lua</code> layer blur, not locally tested; adjust to your version if the syntax moved.</li>
       <li id="translucency-diagram"><a href="blur.html#translucency-diagram">Translucency diagram</a>: three flat layers showing the compositor blur region behind the bar and why native text stays sharp.</li>
     </ul>
 
@@ -295,7 +295,7 @@ osd_position = "auto"</code></pre>
 
 [bar]
 position = "bottom"         # "top" or "bottom"
-surface_opacity = "opaque"  # "opaque" or "dim" (translucent)
+surface_opacity = "dim"     # "opaque" or "dim" (translucent)
 border_radius = 0           # Menu corners, 0-16 px (0 = square)
 workspace_style = "numbers" # "numbers" or "pills"
 tray_mode = "drawer"        # "normal" (always visible) or "drawer" (expand on hover)
@@ -312,7 +312,7 @@ osd_position = "auto"       # Volume and brightness
 #   ai, github, bluetooth, wifi, volume, battery, clock
 left = ["workspaces"]
 center = ["media"]
-right = ["tray", "bluetooth", "wifi", "volume", "battery", "clock"]
+right = ["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]
 
 # Right-click to show a value or name beside an icon.
 # Supports cpu, memory, disk, ai, updates, github, bluetooth, wifi and battery.

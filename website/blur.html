@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Blur &amp; transparency · obar</title>
-<meta name="description" content="How obar's opaque and dim surface modes, ext_background_effect_v1 per-shape blur regions and exact layer namespaces work, with verified Niri rules and locally untested Hyprland examples.">
+<meta name="description" content="How obar's opaque and dim surface modes, ext_background_effect_v1 per-shape blur regions and exact layer namespaces work, with verified Niri rules and locally untested Hyprland Lua examples.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
 <script>
@@ -79,7 +79,7 @@
     </header>
 
     <h2 id="dim-mode">Translucent mode</h2>
-    <p>Double-click an empty part of the bar. The base surface alpha switches between <code>1.0</code> and <code>0.85</code> (stored as <code>217</code> out of <code>255</code>). The same choice can be written directly; <code>bar.surface_opacity = "opaque"</code> is the default.</p>
+    <p>Double-click an empty part of the bar. The base surface alpha switches between <code>1.0</code> and <code>0.85</code> (stored as <code>217</code> out of <code>255</code>). <code>bar.surface_opacity = "dim"</code> is the default; set <code>"opaque"</code> for a solid surface.</p>
     <div class="code">
       <div class="code-head"><span>toml · config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-toml">[bar]
@@ -198,28 +198,22 @@ surface_opacity = "dim"</code></pre>
     }
 }</code></pre>
     </div>
-    <p>Restart or reload Niri after editing the config, then double-click the bar to enter translucent mode. The bar strip, open cards and visible toasts should pick up the wallpaper behind them.</p>
+    <p>Restart or reload Niri after editing the config. Dim mode is the default; double-click the bar to toggle between translucent and opaque. The bar strip, open cards and visible toasts should pick up the wallpaper behind them.</p>
 
     <h2 id="hyprland">Hyprland</h2>
-    <p>Documented for compositors with layer blur rules. This snippet is not locally tested by the project; adjust it to your Hyprland version if the syntax has moved.</p>
+    <p>Hyprland 0.55 and later uses Lua at <code>~/.config/hypr/hyprland.lua</code>. Documented for compositors with layer blur rules. This snippet is not locally tested by the project; adjust it to your Hyprland version if the syntax has moved.</p>
     <div class="code">
-      <div class="code-head"><span>ini · hyprland.conf</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-ini">layerrule = blur, ^obar$
-layerrule = xray 1, ^obar$
-layerrule = ignorealpha 0.1, ^obar$
-
-layerrule = blur, ^obar-menu$
-layerrule = xray 1, ^obar-menu$
-layerrule = ignorealpha 0.1, ^obar-menu$
-
-layerrule = blur, ^obar-osd$
-layerrule = xray 1, ^obar-osd$
-layerrule = ignorealpha 0.1, ^obar-osd$
-
-layerrule = blur, ^obar-notify$
-layerrule = xray 1, ^obar-notify$
-layerrule = ignorealpha 0.1, ^obar-notify$</code></pre>
+      <div class="code-head"><span>lua · ~/.config/hypr/hyprland.lua</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-lua">for _, ns in ipairs({ "^obar$", "^obar-menu$", "^obar-osd$", "^obar-notify$" }) do
+    hl.layer_rule({
+        match = { namespace = ns },
+        blur = true,
+        xray = true,
+        ignore_alpha = 0.1,
+    })
+end</code></pre>
     </div>
+    <p>Hyprland 0.53 and 0.54 read <code>hyprland.conf</code> instead; there the equivalent rules use <code>layerrule = blur on, match:namespace ^obar$</code>, plus <code>xray</code> and <code>ignore_alpha 0.1</code> for each exact namespace (Hyprland 0.52 and earlier used the older positional <code>layerrule</code> and <code>ignorealpha</code> syntax).</p>
 
     <h2 id="opacity-warning">Do not set compositor opacity</h2>
     <div class="callout warn">
@@ -229,7 +223,7 @@ layerrule = ignorealpha 0.1, ^obar-notify$</code></pre>
 
     <h2 id="checklist">Checklist</h2>
     <ol>
-      <li><strong>Switch to translucent mode:</strong> double-click empty bar space or set <code>bar.surface_opacity = "dim"</code>. The base surface becomes 0.85; text stays opaque.</li>
+      <li><strong>Switch between translucent and opaque:</strong> dim is the default. Double-click empty bar space or set <code>bar.surface_opacity</code> to <code>"dim"</code> or <code>"opaque"</code>. The dim base surface is 0.85; text stays opaque.</li>
       <li><strong>Add exact layer rules:</strong> blur <code>obar</code>, <code>obar-menu</code>, <code>obar-osd</code> and <code>obar-notify</code>. Never blur the catcher or drag preview.</li>
       <li><strong>Leave compositor opacity alone:</strong> obar controls its own base alpha and submits matching rounded regions.</li>
       <li><strong>Return to opaque whenever you like:</strong> another double-click returns to 1.0 and submits an empty region, so the compositor pays no blur cost and draws no corner halo.</li>

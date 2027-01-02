@@ -30,7 +30,7 @@ type barStateValue struct {
 func initialBarState(values settings.Values, positionFlagged bool, flagPosition theme.BarPosition, opacityFlagged bool, flagOpacity string) (barStateValue, theme.BarPosition, string) {
 	state := barStateValue{
 		Position: theme.BarBottom,
-		Opacity:  settings.SurfaceOpacityOpaque,
+		Opacity:  settings.SurfaceOpacityDimmed,
 		Compact:  values.MediaCompact,
 		Style:    settings.WorkspaceStyleNumbers,
 	}
@@ -40,8 +40,8 @@ func initialBarState(values settings.Values, positionFlagged bool, flagPosition 
 	if values.TrayMode != settings.TrayModeNormal {
 		state.Drawer = true
 	}
-	if values.SurfaceOpacity == settings.SurfaceOpacityDimmed {
-		state.Opacity = settings.SurfaceOpacityDimmed
+	if values.SurfaceOpacity == settings.SurfaceOpacityOpaque {
+		state.Opacity = settings.SurfaceOpacityOpaque
 	}
 	if values.WorkspaceStyle == settings.WorkspaceStylePills {
 		state.Style = settings.WorkspaceStylePills
@@ -86,10 +86,10 @@ func (s barStateValue) trayModeName() string {
 }
 
 func (s barStateValue) surfaceOpacityName() string {
-	if s.Opacity == settings.SurfaceOpacityDimmed {
-		return settings.SurfaceOpacityDimmed
+	if s.Opacity == settings.SurfaceOpacityOpaque {
+		return settings.SurfaceOpacityOpaque
 	}
-	return settings.SurfaceOpacityOpaque
+	return settings.SurfaceOpacityDimmed
 }
 
 // workspaceStyleName normalizes the persisted style for the sequencer: an
