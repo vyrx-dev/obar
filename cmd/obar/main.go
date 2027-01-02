@@ -2162,6 +2162,7 @@ func main() {
 			mediaReadyCancel = nil
 		}
 		replyPendingMedia(errors.New("cancelled"))
+		mediaArt.Release()
 		if mediaClient == nil {
 			mediaPendingOpen, mediaPendingBar = false, nil
 			return
@@ -2422,8 +2423,8 @@ func main() {
 		mediaPositionState = mediaPosition{}
 		mediaTrack = mpris.NowPlaying{}
 		mediaCurrentPage, mediaPendingMain = mediaMainPage, false
-		mediaArt.Release()
 		if m != nil {
+			mediaArt.Dismiss()
 			m.Close()
 		}
 		reconcileAfterClose()
@@ -3403,6 +3404,11 @@ func main() {
 	// positive cache and failure cooldown.
 	requestMediaArt := func(track mpris.NowPlaying, scale int32, visible bool) {
 		mediaArt.Request(track, scale, visible)
+		if visible {
+			if result, ok := mediaArt.Take(); ok {
+				mediaArt.Accept(result, track.TrackGeneration, scale, true)
+			}
+		}
 	}
 	refreshMediaMenu := func() {
 		if mediaMenu == nil || !mediaMenu.IsOpen() || mediaMenuBar == nil {
@@ -4444,11 +4450,13 @@ func main() {
 			mediaPendingOpen, mediaPendingBar = false, nil
 			replyPendingMedia(errors.New("output removed"))
 		}
-		if mediaMenu == mediaCard {
+		if mediaCard != nil && mediaMenu == mediaCard {
 			mediaMenu, mediaMenuBar = nil, nil
 			mediaPositionGeneration++
 			mediaPositionState = mediaPosition{}
 			mediaTrack = mpris.NowPlaying{}
+			mediaArt.Release()
+		} else if mediaCard != nil && mediaMenu == nil {
 			mediaArt.Release()
 		}
 		destroy(mediaCard)
@@ -5716,6 +5724,9 @@ func main() {
 		case <-mediaUpdates:
 			if demand.enabled[bar.ModuleMedia] {
 				invalidateAll()
+			}
+			if mediaClient != nil && !mediaClient.Snapshot().Visible {
+				mediaArt.Release()
 			}
 			if mediaMenu != nil {
 				if mediaCurrentPage == mediaPlayersPage {

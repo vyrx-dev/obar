@@ -94,6 +94,27 @@ func (s *mediaArtState) resetLocked() {
 	s.latest = nil
 }
 
+// Dismiss clears the current cover for a card close while keeping a remote
+// thumbnail and cooldown cached for a fast reopen. Local files drop the
+// loader's retained cache so stale content is never served.
+func (s *mediaArtState) Dismiss() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	keepCache := s.hasKey && s.key.Remote()
+	s.resetLocked()
+	s.mu.Unlock()
+	if s.loader == nil {
+		return
+	}
+	if keepCache {
+		s.loader.CancelKeepRemote()
+	} else {
+		s.loader.Release()
+	}
+}
+
 // Release cancels outstanding work, invalidates queued completions and drops
 // the current cover for card teardown, output removal or a failed open.
 func (s *mediaArtState) Release() {

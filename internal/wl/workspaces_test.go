@@ -124,6 +124,19 @@ func TestWorkspaceAtomicBatchingAndDeduplication(t *testing.T) {
 	if got := src.WorkspacesFor("DP-1"); got[0].IsActive || !got[1].IsActive {
 		t.Fatalf("post-done activation state = %+v, want [inactive, active]", got)
 	}
+
+	// Clicking an already-active workspace that omits ACTIVATE (as Hyprland
+	// does) must succeed as a no-op without sending an activation request.
+	_ = drainSocket(t, sock)
+	if err := src.Focus(id2); err != nil {
+		t.Fatalf("Focus(active without ACTIVATE) = %v, want nil", err)
+	}
+	if sent := drainSocket(t, sock); len(sent) != 0 {
+		t.Fatalf("Focus on active workspace sent %d bytes, want 0", len(sent))
+	}
+	if err := src.Focus(id1); err != nil {
+		t.Fatalf("Focus(inactive with ACTIVATE) = %v, want nil", err)
+	}
 }
 
 func TestWorkspaceHiddenCoordinatesAndWireIDReuse(t *testing.T) {

@@ -218,6 +218,9 @@ func (s *workspaceSource) focusLocked(id uint64) error {
 	if h.state&uint32(extworkspace.ExtWorkspaceHandleV1StateHidden) != 0 {
 		return fmt.Errorf("workspace %d is hidden", id)
 	}
+	if h.state&uint32(extworkspace.ExtWorkspaceHandleV1StateActive) != 0 {
+		return nil
+	}
 	if h.caps&uint32(extworkspace.ExtWorkspaceHandleV1WorkspaceCapabilitiesActivate) == 0 {
 		return fmt.Errorf("workspace %d does not support activation", id)
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"image"
 	"image/color"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -467,5 +469,214 @@ func TestMediaArtStateRemoteZeroRetryAtAndCappedHighScaleAccept(t *testing.T) {
 	state.mu.Unlock()
 	if stillPending {
 		t.Fatal("6x Accept left pending=true")
+	}
+}
+
+func TestMediaArtStateDismissPreservesRemoteCacheForSynchronousReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cover.png")
+	writeObarTestPNG(t, path, color.NRGBA{R: 0x30, G: 0x80, B: 0xc0, A: 0xff})
+	pngData, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fetches atomic.Int32
+	loader := artwork.NewLoaderWithFetch(func(context.Context, string) ([]byte, error) {
+		fetches.Add(1)
+		return pngData, nil
+	})
+	state := newMediaArtState(loader)
+	defer state.Release()
+	track := mpris.NowPlaying{ArtURL: "https://i.scdn.co/image/abcdef123", TrackGeneration: 1}
+	if !state.Request(track, 1, true) {
+		t.Fatal("initial remote request reported unchanged")
+	}
+	comp := takeObarArtResult(t, state)
+	if accepted, changed := state.Accept(comp, track.TrackGeneration, 1, true); !accepted || !changed {
+		t.Fatalf("initial Accept = accepted:%v changed:%v", accepted, changed)
+	}
+	if fetches.Load() != 1 {
+		t.Fatalf("fetches = %d, want 1", fetches.Load())
+	}
+	state.Dismiss()
+	if state.Art() != nil {
+		t.Fatal("Dismiss kept displayed artwork")
+	}
+	state.Request(track, 1, true)
+	result, ok := state.Take()
+	if !ok {
+		t.Fatal("reopen missed synchronous remote cache hit")
+	}
+	if accepted, changed := state.Accept(result, track.TrackGeneration, 1, true); !accepted || !changed {
+		t.Fatalf("reopen Accept = accepted:%v changed:%v", accepted, changed)
+	}
+	if state.Art() == nil || state.Art().NRGBAAt(16, 16).B != 0xc0 {
+		t.Fatalf("reopen artwork = %v, want blue", state.Art())
+	}
+	if fetches.Load() != 1 {
+		t.Fatalf("reopen fetched again: fetches = %d", fetches.Load())
+	}
+}
+
+func TestMediaArtStateDismissLocalKeyReleasesLoaderCache(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cover.png")
+	writeObarTestPNG(t, path, color.NRGBA{R: 0xd0, G: 0x20, B: 0x20, A: 0xff})
+	loader := artwork.NewLoader()
+	state := newMediaArtState(loader)
+	defer state.Release()
+	uri := "file://" + path
+	track := mpris.NowPlaying{ArtURL: uri, TrackGeneration: 1}
+	state.Request(track, 1, true)
+	comp := takeObarArtResult(t, state)
+	if accepted, changed := state.Accept(comp, 1, 1, true); !accepted || !changed {
+		t.Fatalf("initial Accept = accepted:%v changed:%v", accepted, changed)
+	}
+	writeObarTestPNG(t, path, color.NRGBA{R: 0x20, G: 0x20, B: 0xd0, A: 0xff})
+	state.Dismiss()
+	delivered := make(chan *image.NRGBA, 1)
+	loader.Request(uri, int(theme.MediaArtSize), func(_ string, cover *image.NRGBA, ok bool) {
+		if ok {
+			delivered <- cover
+		} else {
+			delivered <- nil
+		}
+	})
+	select {
+	case cover := <-delivered:
+		if cover == nil || cover.NRGBAAt(16, 16).B != 0xd0 || cover.NRGBAAt(16, 16).R != 0x20 {
+			t.Fatalf("reloaded local artwork = %v, want blue", cover)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for local artwork reload")
+	}
+}
+
+func TestMediaArtStateDismissCancelsInFlightRemoteAndRejectsStale(t *testing.T) {
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	loader := artwork.NewLoaderWithFetch(func(ctx context.Context, _ string) ([]byte, error) {
+		close(started)
+		<-ctx.Done()
+		close(canceled)
+		return nil, ctx.Err()
+	})
+	state := newMediaArtState(loader)
+	defer state.Release()
+	track := mpris.NowPlaying{ArtURL: "https://i.scdn.co/image/inflight", TrackGeneration: 1}
+	state.Request(track, 1, true)
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for in-flight remote fetch to start")
+	}
+	state.mu.Lock()
+	oldToken := state.token
+	oldKey := state.key
+	state.mu.Unlock()
+	state.Dismiss()
+	select {
+	case <-canceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Dismiss did not cancel in-flight remote fetch")
+	}
+	select {
+	case <-state.Wake():
+		t.Fatal("cancelled remote fetch woke with a completion")
+	case <-time.After(30 * time.Millisecond):
+	}
+	if accepted, changed := state.Accept(mediaArtCompletion{token: oldToken, key: oldKey, ok: true}, 1, 1, true); accepted || changed {
+		t.Fatal("stale completion accepted after Dismiss")
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.hasKey || state.pending || state.latest != nil {
+		t.Fatalf("Dismiss left state key:%v pending:%v latest:%v", state.hasKey, state.pending, state.latest != nil)
+	}
+}
+
+func TestMediaArtStateReleaseDiscardsRemoteCache(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cover.png")
+	writeObarTestPNG(t, path, color.NRGBA{R: 0x30, G: 0x80, B: 0xc0, A: 0xff})
+	pngData, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fetches atomic.Int32
+	block := make(chan struct{})
+	loader := artwork.NewLoaderWithFetch(func(ctx context.Context, uri string) ([]byte, error) {
+		if fetches.Add(1) > 1 {
+			select {
+			case <-block:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return pngData, nil
+	})
+	state := newMediaArtState(loader)
+	track := mpris.NowPlaying{ArtURL: "https://i.scdn.co/image/release", TrackGeneration: 1}
+	state.Request(track, 1, true)
+	comp := takeObarArtResult(t, state)
+	if accepted, _ := state.Accept(comp, 1, 1, true); !accepted {
+		t.Fatal("initial remote Accept rejected")
+	}
+	state.Release()
+	state.Request(track, 1, true)
+	if result, ok := state.Take(); ok {
+		t.Fatalf("Release preserved remote cache: %+v", result)
+	}
+	close(block)
+	comp = takeObarArtResult(t, state)
+	if accepted, changed := state.Accept(comp, 1, 1, true); !accepted || !changed {
+		t.Fatalf("post-Release Accept = accepted:%v changed:%v", accepted, changed)
+	}
+	if fetches.Load() != 2 {
+		t.Fatalf("fetches after Release = %d, want 2", fetches.Load())
+	}
+}
+
+func TestMediaArtStateDismissDoesNotRetainLocalCacheAfterRemoteSwitch(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "cover.png")
+	writeObarTestPNG(t, path, color.NRGBA{R: 0xe0, G: 0x20, B: 0x20, A: 0xff})
+	uri := "file://" + path
+
+	started := make(chan struct{})
+	loader := artwork.NewLoaderWithFetch(func(ctx context.Context, _ string) ([]byte, error) {
+		close(started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	state := newMediaArtState(loader)
+	defer state.Release()
+
+	localTrack := mpris.NowPlaying{ArtURL: uri, TrackGeneration: 1}
+	state.Request(localTrack, 1, true)
+	comp := takeObarArtResult(t, state)
+	if accepted, _ := state.Accept(comp, 1, 1, true); !accepted {
+		t.Fatal("initial local Accept rejected")
+	}
+
+	// Switch to a remote track, then dismiss before the remote fetch completes.
+	remoteTrack := mpris.NowPlaying{ArtURL: "https://i.scdn.co/image/pending", TrackGeneration: 2}
+	state.Request(remoteTrack, 1, true)
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for remote fetch to start")
+	}
+	state.Dismiss()
+
+	// Overwrite the local file; reopening it must not hit the old cached red image.
+	writeObarTestPNG(t, path, color.NRGBA{R: 0x20, G: 0x30, B: 0xd0, A: 0xff})
+	state.Request(localTrack, 1, true)
+	if result, ok := state.Take(); ok {
+		t.Fatalf("Dismiss retained local cache across remote transition: %+v", result)
+	}
+	comp = takeObarArtResult(t, state)
+	if accepted, _ := state.Accept(comp, 1, 1, true); !accepted {
+		t.Fatal("reloaded local Accept rejected")
+	}
+	if cover := state.Art(); cover == nil || cover.NRGBAAt(16, 16).B != 0xd0 || cover.NRGBAAt(16, 16).R != 0x20 {
+		t.Fatalf("reloaded local cover = %v, want blue", cover)
 	}
 }

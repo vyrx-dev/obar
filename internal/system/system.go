@@ -847,13 +847,22 @@ func isPID(name string) bool {
 // go during the scan and other users' files may be unreadable, so a failed
 // read is simply empty.
 func readProcFile(path string, buffer []byte) []byte {
-	file, err := os.Open(path)
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	for err == unix.EINTR {
+		fd, err = unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	}
 	if err != nil {
 		return nil
 	}
-	n, _ := file.Read(buffer)
-	file.Close()
-	if n <= 0 {
+	var n int
+	for {
+		n, err = unix.Read(fd, buffer)
+		if err != unix.EINTR {
+			break
+		}
+	}
+	unix.Close(fd)
+	if err != nil || n <= 0 {
 		return nil
 	}
 	return buffer[:n]
