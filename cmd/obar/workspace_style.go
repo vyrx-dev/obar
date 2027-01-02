@@ -6,10 +6,10 @@ import (
 )
 
 // workspaceStyle selects the workspace visual style shared by every output.
-// The numbered flush-block row is the shipped default; pills draw the compact
-// dot and capsule row. The choice is persisted as settings.workspaceStyle and
-// runs no timer.
-var workspaceStyle = modules.WorkspaceNumbers
+// Pills draw the compact dot and capsule row and are the shipped default; the
+// numbered style is the flush-block row. The choice is persisted as
+// settings.workspaceStyle and runs no timer.
+var workspaceStyle = modules.WorkspacePills
 
 // toggleWorkspaceStyle flips the shared style and returns the new value.
 func toggleWorkspaceStyle() modules.WorkspaceStyle {
@@ -22,20 +22,20 @@ func toggleWorkspaceStyle() modules.WorkspaceStyle {
 }
 
 // workspaceStyleFromName maps the persisted setting to the module style. Any
-// missing or unknown value falls back to the numbered default.
+// missing or unknown value falls back to the pill default.
 func workspaceStyleFromName(name string) modules.WorkspaceStyle {
-	if name == settings.WorkspaceStylePills {
-		return modules.WorkspacePills
+	if name == settings.WorkspaceStyleNumbers {
+		return modules.WorkspaceNumbers
 	}
-	return modules.WorkspaceNumbers
+	return modules.WorkspacePills
 }
 
 // workspaceStyleName maps the module style back to the persisted setting name.
 func workspaceStyleName(style modules.WorkspaceStyle) string {
-	if style == modules.WorkspacePills {
-		return settings.WorkspaceStylePills
+	if style == modules.WorkspaceNumbers {
+		return settings.WorkspaceStyleNumbers
 	}
-	return settings.WorkspaceStyleNumbers
+	return settings.WorkspaceStylePills
 }
 
 // workspaceStyleBar is the bar surface a style toggle stores the form on and

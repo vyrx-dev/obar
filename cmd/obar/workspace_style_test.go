@@ -27,8 +27,8 @@ func TestWorkspaceStyleNamesRoundTrip(t *testing.T) {
 	}
 	for name, want := range map[string]modules.WorkspaceStyle{
 		settings.WorkspaceStyleNumbers: modules.WorkspaceNumbers,
-		"":                             modules.WorkspaceNumbers,
-		"grid":                         modules.WorkspaceNumbers,
+		"":                             modules.WorkspacePills,
+		"grid":                         modules.WorkspacePills,
 	} {
 		if got := workspaceStyleFromName(name); got != want {
 			t.Fatalf("workspaceStyleFromName(%q) = %v, want %v", name, got, want)
@@ -58,12 +58,19 @@ func TestToggleWorkspaceStyle(t *testing.T) {
 func TestApplyWorkspaceStyleReachesEveryBar(t *testing.T) {
 	first := &fakeWorkspaceStyleBar{}
 	second := &fakeWorkspaceStyleBar{}
+	applyWorkspaceStyle([]workspaceStyleBar{first, second}, modules.WorkspaceNumbers)
+	if first.style != modules.WorkspaceNumbers || second.style != modules.WorkspaceNumbers {
+		t.Fatalf("styles = %v/%v, want both numbers", first.style, second.style)
+	}
+	if first.repaints != 1 || second.repaints != 1 {
+		t.Fatalf("repaints = %d/%d, want one each", first.repaints, second.repaints)
+	}
 	applyWorkspaceStyle([]workspaceStyleBar{first, second}, modules.WorkspacePills)
 	if first.style != modules.WorkspacePills || second.style != modules.WorkspacePills {
 		t.Fatalf("styles = %v/%v, want both pills", first.style, second.style)
 	}
-	if first.repaints != 1 || second.repaints != 1 {
-		t.Fatalf("repaints = %d/%d, want one each", first.repaints, second.repaints)
+	if first.repaints != 2 || second.repaints != 2 {
+		t.Fatalf("repaints = %d/%d, want two each", first.repaints, second.repaints)
 	}
 }
 

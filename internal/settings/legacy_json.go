@@ -69,7 +69,7 @@ func valuesFromLegacyDocument(document map[string]any) Values {
 	}
 	wsStyle := str("workspaceStyle")
 	if wsStyle != WorkspaceStyleNumbers && wsStyle != WorkspaceStylePills {
-		wsStyle = ""
+		wsStyle = WorkspaceStylePills
 	}
 	overlayPos := func(key string) string {
 		v := str(key)

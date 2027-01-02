@@ -32,7 +32,7 @@ A standalone Wayland status bar written in Go. obar draws directly to shared mem
   ```bash
   yay -S obar-bin
   ```
-- **Go install** (requires Go 1.27+ with cgo and FreeType, Fontconfig and `libxkbcommon` development headers — see per-distro commands in the [Installation guide](https://vyrx-dev.github.io/obar/installation.html#go)):
+- **Go install** (requires Go 1.27+ with cgo and FreeType, Fontconfig and `libxkbcommon` development headers; see per-distro commands in the [Installation guide](https://vyrx-dev.github.io/obar/installation.html#go)):
   ```bash
   CGO_ENABLED=1 go install github.com/vyrx-dev/obar/cmd/obar@latest
   ```
@@ -75,12 +75,12 @@ If an idea solves a common problem, search [Ideas](https://github.com/vyrx-dev/o
 
 ## Alpha testing
 
-Niri is the only compositor tested in daily use. Sway 1.12 has passed limited headless tests. All other compositors are untested on real desktops; workspace support requires native IPC (`$NIRI_SOCKET`, `$SWAYSOCK`) or `ext_workspace_manager_v1`. A checked box marks a setup tested hands-on on a real desktop with the current source.
+Niri and Sway have been tested hands-on on real desktops. All other compositors are untested on real desktops; workspace support requires native IPC (`$NIRI_SOCKET`, `$SWAYSOCK`) or `ext_workspace_manager_v1`. A checked box marks a setup tested hands-on on a real desktop with the current source.
 
 ### Compositors
 
 - [x] Niri
-- [ ] Sway
+- [x] Sway
 - [ ] Hyprland
 - [ ] MangoWC
 - [ ] labwc

@@ -63,8 +63,9 @@ type layoutReloadPlan struct {
 
 // layoutReloadSettingsState converts decoded settings values into effective
 // state. Missing keys reset to their shipped defaults: bottom bar, dim
-// surface, drawer tray, full media label, timer progress on, automatic
-// overlays, sharp menus, default disk folders, icons and default modules.
+// surface, drawer tray, full media label, pill workspaces, timer progress on,
+// automatic overlays, sharp menus, default disk folders, icons and default
+// modules.
 func layoutReloadSettingsState(values settings.Values) layoutReloadState {
 	state, _, _ := initialBarState(values, false, theme.BarBottom, false, "")
 	radius := int32(0)

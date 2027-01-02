@@ -32,7 +32,7 @@ func initialBarState(values settings.Values, positionFlagged bool, flagPosition 
 		Position: theme.BarBottom,
 		Opacity:  settings.SurfaceOpacityDimmed,
 		Compact:  values.MediaCompact,
-		Style:    settings.WorkspaceStyleNumbers,
+		Style:    settings.WorkspaceStylePills,
 	}
 	if values.BarPosition == settings.BarPositionTop {
 		state.Position = theme.BarTop
@@ -43,8 +43,8 @@ func initialBarState(values settings.Values, positionFlagged bool, flagPosition 
 	if values.SurfaceOpacity == settings.SurfaceOpacityOpaque {
 		state.Opacity = settings.SurfaceOpacityOpaque
 	}
-	if values.WorkspaceStyle == settings.WorkspaceStylePills {
-		state.Style = settings.WorkspaceStylePills
+	if values.WorkspaceStyle == settings.WorkspaceStyleNumbers {
+		state.Style = settings.WorkspaceStyleNumbers
 	}
 	effective := state.Position
 	if positionFlagged {
@@ -93,12 +93,12 @@ func (s barStateValue) surfaceOpacityName() string {
 }
 
 // workspaceStyleName normalizes the persisted style for the sequencer: an
-// unset value means the numbered default.
+// unset value means the pill default.
 func (s barStateValue) workspaceStyleName() string {
-	if s.Style == settings.WorkspaceStylePills {
-		return settings.WorkspaceStylePills
+	if s.Style == settings.WorkspaceStyleNumbers {
+		return settings.WorkspaceStyleNumbers
 	}
-	return settings.WorkspaceStyleNumbers
+	return settings.WorkspaceStylePills
 }
 
 // settleBarEdge records a committed drag edge and writes once only when it
@@ -149,8 +149,8 @@ func settleMediaCompact(state *barStateValue, compact bool, saves *saveSequencer
 // settleWorkspaceStyle records a workspace style toggle and writes once. It is
 // called only from the settled middle press.
 func settleWorkspaceStyle(state *barStateValue, style string, saves *saveSequencer[barStateValue]) bool {
-	if style != settings.WorkspaceStylePills {
-		style = settings.WorkspaceStyleNumbers
+	if style != settings.WorkspaceStyleNumbers {
+		style = settings.WorkspaceStylePills
 	}
 	if state.Style == style {
 		return false

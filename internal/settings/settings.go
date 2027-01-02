@@ -113,14 +113,16 @@ type Values struct {
 	Modules        []Module
 }
 
-// DefaultModules is the shipped three-column bar arrangement: workspaces left,
-// media centred, the seven right-side modules enabled starting with recording,
-// and the remaining modules disabled in their catalogue order so the layout
-// editor can enable them. Its row order matches parsing DefaultConfigTOML().
+// DefaultModules is the shipped three-column bar arrangement: updates then
+// workspaces left, media centred, the seven right-side modules enabled starting
+// with recording, and the remaining modules disabled in their catalogue order
+// so the layout editor can enable them. Its row order matches parsing
+// DefaultConfigTOML().
 func DefaultModules() []Module {
 	modules := make([]Module, 0, len(ModuleIDs))
 	modules = append(modules,
-		Module{ID: "workspaces", Enabled: true, Section: SectionLeft, Order: 0},
+		Module{ID: "updates", Enabled: true, Section: SectionLeft, Order: 0},
+		Module{ID: "workspaces", Enabled: true, Section: SectionLeft, Order: 1},
 		Module{ID: "media", Enabled: true, Section: SectionCenter, Order: 0},
 	)
 	right := [...]struct {
@@ -134,7 +136,6 @@ func DefaultModules() []Module {
 		{"volume", true},
 		{"battery", true},
 		{"clock", true},
-		{"updates", false},
 		{"cpu", false},
 		{"memory", false},
 		{"disk", false},
@@ -170,7 +171,7 @@ func validSection(section Section) bool {
 
 func defaultSection(id string) Section {
 	switch id {
-	case "workspaces":
+	case "updates", "workspaces":
 		return SectionLeft
 	case "media":
 		return SectionCenter
@@ -576,7 +577,7 @@ func missingDefaultPatches(doc map[string]any) []tomlPatch {
 	addIfMissing("bar", "position", formatTOMLString(BarPositionBottom))
 	addIfMissing("bar", "surface_opacity", formatTOMLString(SurfaceOpacityDimmed))
 	addIfMissing("bar", "border_radius", formatTOMLInt(0))
-	addIfMissing("bar", "workspace_style", formatTOMLString(WorkspaceStyleNumbers))
+	addIfMissing("bar", "workspace_style", formatTOMLString(WorkspaceStylePills))
 	addIfMissing("bar", "tray_mode", formatTOMLString(TrayModeDrawer))
 
 	addIfMissing("overlays", "notify_position", formatTOMLString(OverlayPositionAuto))
@@ -815,7 +816,7 @@ func valuesFromTOML(doc map[string]any) Values {
 	}
 	wsStyle := tomlString(barTbl, "workspace_style")
 	if wsStyle != WorkspaceStyleNumbers && wsStyle != WorkspaceStylePills {
-		wsStyle = ""
+		wsStyle = WorkspaceStylePills
 	}
 	overlayVal := func(key string) string {
 		v := tomlString(overlaysTbl, key)

@@ -35,7 +35,7 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "9c843e3ca73747895171a0745ee207e5705a7d1fffafbb8759d327e82afd00cd"
+      "sha256": "492b909a3722dfe71b234a93d86d43be192700c6a505d4c7e8c6fed66e25b98c"
     },
     {
       "file": "bar-right.png",
@@ -88,7 +88,7 @@
       ],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "94128f92077d735d20d53da7c11296606322fa34df4d6ba014aa712a194a8fc0"
+      "sha256": "398d5e609ff0c05b11d573fa8004487bba368f0909f349fbe7e254d020b4db6d"
     },
     {
       "file": "hero-battery-mobile.png",
@@ -105,7 +105,7 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "59dc0d03c23c43bbaf7aeae243bafd937bbb14088b9c9bb39d6c0aa7a9e94e8e"
+      "sha256": "7ab78f46fcc5d98f6fddb3667f77fd092b72181891ce2cafe29a1f266dc52911"
     },
     {
       "file": "hero-battery.png",
@@ -122,7 +122,7 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "6ad6ce67ed53430c1f619a37397950d99790728517a81797b5276b088e647820"
+      "sha256": "77fd6f84df9d893b0434cd5c1d371dfa95cc1ac8b75396afd1c4a4af92057cdf"
     },
     {
       "file": "menu-battery.png",
@@ -158,14 +158,14 @@
       ],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "2703433b92171755074305c0330dca0b73ef6582e694e8f57a758dd45882199b"
+      "sha256": "061bf82f8778d0c51908cf86cd16caa10698d9986a25e5fab72f4cd25b344692"
     },
     {
       "file": "menu-layout.png",
       "logical_width": 492,
-      "logical_height": 457,
+      "logical_height": 429,
       "physical_width": 984,
-      "physical_height": 914,
+      "physical_height": 858,
       "capture_scale": 2,
       "fixture": "menu-layout",
       "crop_origin": [
@@ -177,24 +177,24 @@
           "id": "left",
           "label": "Left",
           "x": 0.1992,
-          "y": 0.1094
+          "y": 0.1166
         },
         {
           "id": "center",
           "label": "Center",
           "x": 0.5,
-          "y": 0.1094
+          "y": 0.1166
         },
         {
           "id": "right",
           "label": "Right",
           "x": 0.8008,
-          "y": 0.1094
+          "y": 0.1166
         }
       ],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "098a60b3f5253b99893a33cc12ecd463aa24de17773d148ded1b08242efbe9cf"
+      "sha256": "7598de38e7f3c344ec3ab3d7e27cbc46b31bb255b6f60ca00daf7addbe91d910"
     },
     {
       "file": "menu-media.png",
@@ -211,7 +211,7 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "4b14002539046428d4b78356c31c6bb93be616d4b132a6012e53b2320ec6203c"
+      "sha256": "41f5ac92e09fc72ba43a50eaa32c2bb954d08a4fb3bc38fffd5e1c9a62ec5b26"
     },
     {
       "file": "menu-volume.png",
@@ -247,7 +247,7 @@
       ],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "0c637f337fc29803037e6c7b55c01d3b61716450892dc65114701fd73c91044f"
+      "sha256": "b50697197913d64a97950122ddf845faefc3f9e490010a0984795e4596b8f5d4"
     },
     {
       "file": "menu-wifi.png",
@@ -264,7 +264,7 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "d70ba490fa0edb906d247a021ee4eda8e140be100239c4842d266c98632adbd3"
+      "sha256": "fa16efa0767cc6211a4d39c6b99424bf50b4ddf31ac0c1853e3e2e3d046d15ce"
     },
     {
       "file": "notification-strip.png",
@@ -281,7 +281,7 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "27e2392d1edd96843e66502c20d085b09afec05d4e0789fcb99ee8796c29e743"
+      "sha256": "22a0728c7f491d44311dbf8cc4970d1324636a1fd977214bf74dbb1d81f44056"
     },
     {
       "file": "osd-states.png",
@@ -329,7 +329,7 @@
       ],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "3f05505021ad2698c86734082616ef7b533a15550275b5019b4d835f6b49b0e0"
+      "sha256": "19dbb829984911bac98faea6c612743721462a72dc57820cec104b285e8effab"
     }
   ]
 }

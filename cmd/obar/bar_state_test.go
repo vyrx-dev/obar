@@ -50,8 +50,8 @@ func TestInitialBarStateUsesStoredValues(t *testing.T) {
 		MediaCompact:   true,
 	}
 	state, effective, _ := initialBarState(values, false, theme.BarBottom, false, "")
-	if state.Position != theme.BarTop || !state.Drawer || state.Opacity != settings.SurfaceOpacityDimmed || !state.Compact {
-		t.Fatalf("state = %+v, want top + drawer + dim + compact", state)
+	if state.Position != theme.BarTop || !state.Drawer || state.Opacity != settings.SurfaceOpacityDimmed || !state.Compact || state.Style != settings.WorkspaceStylePills {
+		t.Fatalf("state = %+v, want top + drawer + dim + compact + pills", state)
 	}
 	if effective != theme.BarTop {
 		t.Fatalf("effective edge = %v, want top", effective)
@@ -71,8 +71,8 @@ func TestInitialBarStateDefaultsForAbsentOrInvalidValues(t *testing.T) {
 			if effective != theme.BarBottom {
 				t.Fatalf("effective edge = %v, want bottom", effective)
 			}
-			if state.Opacity != settings.SurfaceOpacityDimmed || state.Compact {
-				t.Fatalf("state = %+v, want dim + full media label", state)
+			if state.Opacity != settings.SurfaceOpacityDimmed || state.Compact || state.Style != settings.WorkspaceStylePills {
+				t.Fatalf("state = %+v, want dim + full media label + pills", state)
 			}
 		})
 	}
@@ -134,7 +134,7 @@ func TestCorruptFileKeepsTheDefaults(t *testing.T) {
 		t.Fatal("Load() accepted a corrupt file")
 	}
 	state, effective, _ := initialBarState(values, false, theme.BarBottom, false, "")
-	if state.Position != theme.BarBottom || !state.Drawer || state.Opacity != settings.SurfaceOpacityDimmed || state.Compact {
+	if state.Position != theme.BarBottom || !state.Drawer || state.Opacity != settings.SurfaceOpacityDimmed || state.Compact || state.Style != settings.WorkspaceStylePills {
 		t.Fatalf("state = %+v, want the shipped defaults", state)
 	}
 	if effective != theme.BarBottom {

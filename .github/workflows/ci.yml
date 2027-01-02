@@ -53,7 +53,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: "1.27.x"
 
       - name: Check formatting
         run: |
@@ -72,6 +72,12 @@ jobs:
 
       - name: Test
         run: go test -race -count=1 ./...
+
+      - name: Test nethttpomithttp2 build tag
+        run: go vet -tags nethttpomithttp2 ./... && go build -tags nethttpomithttp2 ./... && go test -tags nethttpomithttp2 -race -count=1 ./cmd/obar ./internal/artwork ./internal/github ./internal/render
+
+      - name: Vulnerability scan
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
       - name: Website capture tests
         run: env -u WEBSITE_CAPTURE_OUT go test -tags websitecapture -count=1 ./...

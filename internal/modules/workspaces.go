@@ -11,14 +11,14 @@ import (
 	"github.com/vyrx-dev/obar/internal/workspaces"
 )
 
-// WorkspaceStyle selects the drawn workspace form. The numbered style is the
-// shipped flush-block row; the pill style draws a compact dot and capsule row
-// inside the same 16 px cells.
+// WorkspaceStyle selects the drawn workspace form. Pills are the shipped
+// compact dot and capsule row; the numbered style draws the flush-block row.
+// Both share the same 16 px cells.
 type WorkspaceStyle uint8
 
 const (
-	WorkspaceNumbers WorkspaceStyle = iota
-	WorkspacePills
+	WorkspacePills WorkspaceStyle = iota
+	WorkspaceNumbers
 )
 
 // WorkspaceCellAnim is one cell's interpolated pill shape and tone. Width and

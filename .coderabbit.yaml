@@ -1,0 +1,18 @@
+language: en-US
+
+reviews:
+  profile: chill
+  high_level_summary: true
+  poem: false
+  collapse_walkthrough: true
+  auto_review:
+    enabled: true
+    drafts: false
+  path_instructions:
+    - path: "**/*.go"
+      instructions: >-
+        Review against the engineering invariants in
+        website/contributing.html#invariants. Flag changes that raise idle
+        RSS/CPU, add idle timers or polling loops, mutate Wayland requests or
+        buffers without holding Client.WlLock(), or add unnecessary abstraction
+        and over-engineering. Keep changes minimal and match surrounding style.

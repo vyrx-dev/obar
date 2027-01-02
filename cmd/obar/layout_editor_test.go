@@ -26,8 +26,8 @@ func TestLayoutEntriesRoundTripTheDefault(t *testing.T) {
 	if len(entries) != len(settings.ModuleIDs) {
 		t.Fatalf("editor rows = %d, want all %d module ids", len(entries), len(settings.ModuleIDs))
 	}
-	if entries[0].ID != "workspaces" || entries[1].ID != "media" {
-		t.Fatalf("first rows = %q, %q, want workspaces then media", entries[0].ID, entries[1].ID)
+	if entries[0].ID != "updates" || entries[1].ID != "workspaces" || entries[2].ID != "media" {
+		t.Fatalf("first rows = %q, %q, %q, want updates, workspaces then media", entries[0].ID, entries[1].ID, entries[2].ID)
 	}
 	if entries[len(entries)-1].ID != "github" {
 		t.Fatalf("last row = %q, want github", entries[len(entries)-1].ID)
@@ -94,8 +94,8 @@ func TestSettleLayoutRenumbersThroughTheBarLayout(t *testing.T) {
 	if len(layout.Center) != 2 || layout.Center[0] != bar.ModuleMedia || layout.Center[1] != bar.ModuleWorkspaces {
 		t.Fatalf("center layout = %v, want media then workspaces", layout.Center)
 	}
-	if len(layout.Left) != 0 {
-		t.Fatalf("left layout = %v, want empty", layout.Left)
+	if len(layout.Left) != 1 || layout.Left[0] != bar.ModuleUpdates {
+		t.Fatalf("left layout = %v, want only updates", layout.Left)
 	}
 	for _, id := range layout.Right {
 		if id == bar.ModuleClock {

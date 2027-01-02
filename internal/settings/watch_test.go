@@ -357,7 +357,7 @@ func TestLoadReloadOmissionsResetDefaults(t *testing.T) {
 			}
 			if values.MediaPlayer != wantPlayer || values.WallpaperDir != "" || values.BarPosition != "" || values.TrayMode != "" ||
 				values.SurfaceOpacity != SurfaceOpacityDimmed || values.NotifyPosition != "" || values.OSDPosition != "" ||
-				values.WorkspaceStyle != "" {
+				values.WorkspaceStyle != WorkspaceStylePills {
 				t.Fatalf("omitted settings = %+v", values)
 			}
 			if values.MediaCompact || !values.TimerProgress || values.BorderRadius != nil {

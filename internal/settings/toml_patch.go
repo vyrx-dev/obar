@@ -68,7 +68,7 @@ func defaultValues() Values {
 		BorderRadius:   &radius,
 		DiskPaths:      defaultDiskPaths(),
 		DiskPathsSet:   true,
-		WorkspaceStyle: WorkspaceStyleNumbers,
+		WorkspaceStyle: WorkspaceStylePills,
 		Modules:        DefaultModules(),
 	}
 }
@@ -109,7 +109,7 @@ func renderTOML(v Values) string {
 	}
 	wsStyle := v.WorkspaceStyle
 	if wsStyle != WorkspaceStyleNumbers && wsStyle != WorkspaceStylePills {
-		wsStyle = WorkspaceStyleNumbers
+		wsStyle = WorkspaceStylePills
 	}
 	trayMode := v.TrayMode
 	if trayMode != TrayModeNormal && trayMode != TrayModeDrawer {
