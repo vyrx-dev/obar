@@ -90,7 +90,7 @@ niri msg layers</code></pre>
     <p>A hidden module can still open its card over IPC, and closing that card releases any backend used only by the card. <code>workspaces</code>, <code>recording</code> and <code>tray</code> do not open standalone cards; <code>tray</code> opens a per-item menu instead, while modules such as <code>disk</code> open their own card with <code>obar --menu disk</code>. If a card is missing content, check that the module is enabled in config and that its backend or configured paths are available.</p>
 
     <h2 id="fonts">Boxes instead of glyphs, or text looks wrong</h2>
-    <p>Application body text uses Inter; module glyphs use CaskaydiaCove Nerd Font. A missing font does not crash the bar, but missing Nerd Font codepoints fall back to a text label or a blank. Check both families and weights with fontconfig. The documentation website uses the installed system sans and mono stack and does not download fonts.</p>
+    <p>Run <code>obar --setup</code> to see the font source. The bundled subsets cover Latin UI text and built-in icons. Install full fonts for additional characters in titles or notifications.</p>
     <div class="code">
       <div class="code-head"><span>bash · font checks</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">fc-match "Inter"
@@ -98,7 +98,7 @@ fc-match "CaskaydiaCove Nerd Font"
 fc-list | grep -i "CaskaydiaCove Nerd Font" | head
 fc-list | grep -i "Inter" | head</code></pre>
     </div>
-    <p>Both <code>fc-match</code> commands should name the requested family, not a generic fallback such as DejaVu Sans. Inter needs weights 400 and 600 because module values request semibold. On Nix, the flake provides <code>inter</code> and <code>nerd-fonts.caskaydia-cove</code>. On another distribution install those packages and run <code>fc-cache -f</code>. If only a few glyphs are boxes, the font is present but lacks a codepoint; obar logs the missing codepoint once and falls back. Middle-clicking a text-capable module switches it to a label as an immediate workaround.</p>
+    <p>obar rejects substitutions such as DejaVu Sans for Inter or CaskaydiaCove Nerd Font. To use specific files, set <code>OBAR_INTER_FONT_DIR</code> or <code>OBAR_NERD_FONT_DIR</code> to their directory before launch.</p>
 
     <h2 id="workspaces">Workspaces are missing</h2>
     <p>The workspace module auto-detects the active backend in order: Niri via <code>$NIRI_SOCKET</code>, Sway via <code>$SWAYSOCK</code>, and then generic Wayland <code>ext_workspace_manager_v1</code> on compositors whose version advertises the protocol (for example Sway 1.12+, COSMIC, Labwc, MangoWC and protocol-capable River, Wayfire or Hyprland builds). If none of those is present, the row is simply absent and the rest of the bar is unchanged.</p>
@@ -148,6 +148,7 @@ test -w /sys/class/power_supply/BAT0/charge_control_end_threshold &amp;&amp; ech
     <p>If the file is not writable, apply the udev rule in <a href="battery-power.html#udev">Battery &amp; power: udev permissions</a> and trigger the device again. If the file does not exist, the laptop does not expose a software threshold and UPower's method is the only available control, or none at all. A <code>charge limit needs permission</code> row means the UPower call reached PolicyKit and was denied, or the sysfs write failed with a permission error; check that you are in the active local session, that a polkit agent is running and that your user is in the owning group. Below UPower 1.90.5 the boolean method is unavailable and sysfs is the only path. See <a href="battery-power.html#degradation">graceful degradation</a> for the full table and <a href="battery-power.html#threshold">charge threshold</a> for both backends.</p>
 
     <h2 id="github">GitHub module is empty or rate-limited</h2>
+    <p>Check <code>obar --setup --all</code> for the install command. Run <code>gh auth login</code> if you are signed out.</p>
     <p>The module appears only when <code>gh</code> is installed, authenticated and able to read notifications. It is hidden, not shown as zero, when the CLI is missing or <code>gh auth status</code> fails.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
@@ -159,6 +160,7 @@ gh api rate_limit</code></pre>
     <p>The notifications endpoint needs the <code>notifications</code> scope. Re-authenticate with it if <code>gh auth status</code> lists a token without that scope, and check that the bar did not start with <code>-github=false</code>. A zero count dims the module but keeps it visible, which is normal. When GitHub returns a rate-limit response obar backs off instead of retrying in a loop; wait for the reset shown by <code>gh api rate_limit</code> and reopen the card. obar runs one <code>gh api</code> command at a time and never reads, passes or logs the token. In the card, mark-all-read sends a PUT request and per-thread mark-read sends PATCH; clearing the work or social feed operates locally until new events arrive.</p>
 
     <h2 id="ai">AI usage module is hidden</h2>
+    <p>Run <code>obar --setup --all</code> for installation instructions. If no accounts are configured, run <code>ai-usagebar detect</code> and check <code>ai-usagebar vendors</code>.</p>
     <p>The module is a read-only client for <code>ai-usagebar usage --json</code>. If the binary is not on the <code>PATH</code> of the bar's process, the module shows <code>ai --</code> or is hidden and the card says the CLI is unavailable. obar itself reads no credentials.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>

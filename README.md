@@ -41,6 +41,8 @@ A standalone Wayland status bar written in Go. obar draws directly to shared mem
   nix profile install github:vyrx-dev/obar
   ```
 
+Run [`obar --setup`](https://vyrx-dev.github.io/obar/installation.html#setup) to check enabled modules and see suggested fixes. Use `obar --setup --all` to include disabled modules. All builds include fallback text and icon fonts. Setup never installs packages or writes your config.
+
 ### Build, test & measure idle usage locally
 
 ```bash

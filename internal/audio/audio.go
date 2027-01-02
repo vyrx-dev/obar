@@ -864,7 +864,8 @@ func (c *Client) watch() {
 	for {
 		startedAt := time.Now()
 		err := c.subscribe()
-		if c.closed() {
+		// A missing executable cannot recover through server reconnects.
+		if errors.Is(err, exec.ErrNotFound) || c.closed() {
 			return
 		}
 		if err != nil {

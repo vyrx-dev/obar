@@ -76,7 +76,7 @@ Build `obar` from a checkout with Go or Nix, start it with your compositor, and 
 
 ## Requirements
 
-Use a Linux Wayland compositor with `zwlr_layer_shell_v1`. obar renders text with Inter (regular 400 and semibold 600) and module glyphs with CaskaydiaCove Nerd Font (optional; supported icon modules fall back to text labels when absent). Building from source needs Go 1.27+ with cgo enabled, a C compiler, `pkg-config`, and development headers for FreeType, fontconfig and libxkbcommon.
+Use a Linux Wayland compositor with `zwlr_layer_shell_v1`. All builds include subsets of Inter and CaskaydiaCove Nerd Font for text and icons. Full system fonts take priority. Building from source needs Go 1.27+ with cgo enabled, a C compiler, `pkg-config`, and development headers for FreeType, fontconfig and libxkbcommon.
 
 Workspaces auto-detect Niri through `$NIRI_SOCKET`, Sway through `$SWAYSOCK`, and compositors that expose Wayland's `ext_workspace_manager_v1` protocol with activation enabled. On compositors without a workspace backend, the workspace row stays hidden while the rest of the bar runs; on multi-display setups, OSD placement then follows the last hovered bar. Only Niri has been tested in daily desktop use so far, and Sway 1.12 has passed limited headless tests; see the [alpha testing matrix](https://vyrx-dev.github.io/obar/index.html#planned).
 
@@ -121,21 +121,21 @@ CGO_ENABLED=1 go install github.com/vyrx-dev/obar/cmd/obar@latest
 Install the native C development headers for your distribution first, along with Go matching `go.mod` (1.27+):
 
 ```bash
-sudo pacman -S --needed go base-devel pkgconf freetype2 fontconfig libxkbcommon inter-font ttf-cascadia-code-nerd
+sudo pacman -S --needed go base-devel pkgconf freetype2 fontconfig libxkbcommon
 ```
 
 ```bash
-sudo apt install build-essential pkg-config libfreetype-dev libfontconfig-dev fontconfig libxkbcommon-dev fonts-inter
+sudo apt install build-essential pkg-config libfreetype-dev libfontconfig-dev fontconfig libxkbcommon-dev
 ```
 
-If your distribution packages an older Go release, install Go 1.27+ from [go.dev/dl](https://go.dev/dl/) and install CaskaydiaCove Nerd Font into `~/.local/share/fonts`.
+If your distribution packages an older Go release, install Go 1.27+ from [go.dev/dl](https://go.dev/dl/).
 
 ```bash
-sudo dnf install golang gcc pkgconf-pkg-config freetype-devel fontconfig-devel fontconfig libxkbcommon-devel rsms-inter-fonts
+sudo dnf install golang gcc pkgconf-pkg-config freetype-devel fontconfig-devel fontconfig libxkbcommon-devel
 ```
 
 ```bash
-sudo zypper install go gcc pkg-config freetype2-devel fontconfig-devel fontconfig libxkbcommon-devel inter-fonts
+sudo zypper install go gcc pkg-config freetype2-devel fontconfig-devel fontconfig libxkbcommon-devel
 ```
 
 Install directly onto your `GOBIN` / `~/go/bin` with `go install`:
@@ -157,7 +157,7 @@ Verify the binary with `obar -version`, then wire compositor autostart under [La
 
 ## Install or build with Nix
 
-On NixOS or any x86-64 Linux with Nix flakes enabled, the repository flake packages `obar` with the pinned Go toolchain and native libraries.
+On NixOS or any x86-64 Linux with Nix flakes enabled, the repository flake packages `obar` with the pinned Go toolchain, native libraries and `fc-match`.
 
 ```bash
 nix profile install github:vyrx-dev/obar
@@ -171,6 +171,12 @@ A local `nix build` writes `./result/bin/obar`. To work on the code with the pin
 nix develop
 CGO_ENABLED=1 go build -o obar ./cmd/obar
 ```
+
+## Check dependencies
+
+Run `obar --setup` to check enabled modules, fonts, wallpaper tools and links. Use `obar --setup --all` to include disabled modules such as AI and GitHub. Run the suggested fixes yourself. The report works before launch, leaves your config untouched and exits 0 even when tools are missing.
+
+On first launch, obar can show one dismissible reminder for missing dependencies of enabled modules if it owns notifications. It records the check in `${XDG_STATE_HOME:-~/.local/state}/obar/setup-notified`. Run `obar --wiki services` for [service requirements](https://vyrx-dev.github.io/obar/installation.html#services).
 
 ## Launch obar
 
@@ -224,7 +230,7 @@ Install only what you use. A missing optional service hides its module or shows 
 | Power and battery | UPower for charge state and `powerprofilesctl` for power modes. Charge limits depend on hardware; see [Battery & power](https://vyrx-dev.github.io/obar/battery-power.html). |
 | Wallpapers | Put images in `~/Pictures/Wallpapers`. ImageMagick speeds up previews; install `swaybg` to apply wallpapers. |
 | GitHub | Install `gh` and run `gh auth login` with notification access. |
-| AI usage | Configure your accounts in `ai-usagebar` and verify them with `ai-usagebar usage --json`. |
+| AI usage | Run `ai-usagebar detect` to find accounts and verify them with `ai-usagebar usage --json`. |
 | Recording | One of `gpu-screen-recorder`, `wf-recorder` or `wl-screenrec`. obar detects it and stops it natively on click; set `OBAR_RECORD_CMD` to override the click action. |
 | Links | `xdg-open` from `xdg-utils` opens documentation and support links. |
 
@@ -639,7 +645,8 @@ Startup flags override saved configuration for one session. One-shot commands su
 | Flag | Default | Description |
 | --- | --- | --- |
 | `-version` | `false` | Print the version and exit. |
-| `--wiki` | `false` | Open the obar documentation in your default browser and exit. |
+| `--setup [--all]` | Enabled modules | Print a [dependency report](https://vyrx-dev.github.io/obar/installation.html#setup) without changing configuration. Add `--all` or `all` for every module. Reports exit 0, invalid arguments exit 2. |
+| `--wiki [section]` | Wiki home | Open the documentation in your browser. Sections are `setup`, `services`, `fonts`, `ai` and `github`. |
 | `--support` | `false` | Open the Ko-fi support page in your default browser and exit. |
 | `-position` | `bottom` | Override `bar.position` for this session with `top` or `bottom`. |
 | `-opacity` | `config value` | Override `bar.surface_opacity` for this session with `opaque` or `dim`. Cannot be combined with one-shot commands. |
@@ -1183,7 +1190,7 @@ A hidden module can still open its card over IPC, and closing that card releases
 
 ## Boxes instead of glyphs, or text looks wrong
 
-Application body text uses Inter; module glyphs use CaskaydiaCove Nerd Font. A missing font does not crash the bar, but missing Nerd Font codepoints fall back to a text label or a blank. Check both families and weights with fontconfig. The documentation website uses the installed system sans and mono stack and does not download fonts.
+Run `obar --setup` to see the font source. The bundled subsets cover Latin UI text and built-in icons. Install full fonts for additional characters in titles or notifications.
 
 ```bash
 fc-match "Inter"
@@ -1192,7 +1199,7 @@ fc-list | grep -i "CaskaydiaCove Nerd Font" | head
 fc-list | grep -i "Inter" | head
 ```
 
-Both `fc-match` commands should name the requested family, not a generic fallback such as DejaVu Sans. Inter needs weights 400 and 600 because module values request semibold. On Nix, the flake provides `inter` and `nerd-fonts.caskaydia-cove`. On another distribution install those packages and run `fc-cache -f`. If only a few glyphs are boxes, the font is present but lacks a codepoint; obar logs the missing codepoint once and falls back. Middle-clicking a text-capable module switches it to a label as an immediate workaround.
+obar rejects substitutions such as DejaVu Sans for Inter or CaskaydiaCove Nerd Font. To use specific files, set `OBAR_INTER_FONT_DIR` or `OBAR_NERD_FONT_DIR` to their directory before launch.
 
 ## Workspaces are missing
 
@@ -1252,6 +1259,8 @@ If the file is not writable, apply the udev rule in [Battery & power: udev permi
 
 ## GitHub module is empty or rate-limited
 
+Check `obar --setup --all` for the install command. Run `gh auth login` if you are signed out.
+
 The module appears only when `gh` is installed, authenticated and able to read notifications. It is hidden, not shown as zero, when the CLI is missing or `gh auth status` fails.
 
 ```bash
@@ -1264,6 +1273,8 @@ gh api rate_limit
 The notifications endpoint needs the `notifications` scope. Re-authenticate with it if `gh auth status` lists a token without that scope, and check that the bar did not start with `-github=false`. A zero count dims the module but keeps it visible, which is normal. When GitHub returns a rate-limit response obar backs off instead of retrying in a loop; wait for the reset shown by `gh api rate_limit` and reopen the card. obar runs one `gh api` command at a time and never reads, passes or logs the token. In the card, mark-all-read sends a PUT request and per-thread mark-read sends PATCH; clearing the work or social feed operates locally until new events arrive.
 
 ## AI usage module is hidden
+
+Run `obar --setup --all` for installation instructions. If no accounts are configured, run `ai-usagebar detect` and check `ai-usagebar vendors`.
 
 The module is a read-only client for `ai-usagebar usage --json`. If the binary is not on the `PATH` of the bar's process, the module shows `ai --` or is hidden and the card says the CLI is unavailable. obar itself reads no credentials.
 

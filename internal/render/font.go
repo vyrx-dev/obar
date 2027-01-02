@@ -51,37 +51,57 @@ func ftInit() {
 
 // Face is one FreeType face opened at a fixed pixel size.
 type Face struct {
-	face  C.FT_Face
-	cache map[rune]*glyph
+	face   C.FT_Face
+	mem    unsafe.Pointer // C-allocated font buffer owned until FT_Done_Face
+	memLen int
+	cache  map[rune]*glyph
 }
 
 // LoadFace opens a font path or a fontconfig pattern (resolved through
 // fc-match once) at sizePx physical pixels. For a collection, the matched face
 // index is preserved instead of always opening face 0.
 func LoadFace(path string, sizePx float64) (*Face, error) {
-	index := 0
-	if !looksLikePath(path) {
-		resolved, resolvedIndex, err := resolveFontConfigName(path, sizePx)
-		if err != nil {
-			return nil, err
+	resolved, index, err := ResolveFacePath(path, sizePx)
+	if err == nil {
+		f, openErr := openFace(resolved, index, sizePx, "")
+		if openErr == nil {
+			return f, nil
 		}
-		path, index = resolved, resolvedIndex
+		err = openErr
 	}
+	if data := bundledFont(path); data != "" {
+		return openFace(path, 0, sizePx, data)
+	}
+	return nil, err
+}
 
+func openFace(path string, index int, sizePx float64, data string) (*Face, error) {
 	ftInit()
 	if ftErr != nil {
 		return nil, ftErr
 	}
 
-	cpath := C.CString(path)
-	defer C.free(unsafe.Pointer(cpath))
-
 	ftMu.Lock()
 	defer ftMu.Unlock()
 
 	var face C.FT_Face
-	if e := C.FT_New_Face(ftLib, cpath, C.FT_Long(index), &face); e != 0 {
-		return nil, fmt.Errorf("FT_New_Face %s (index %d): error %d", path, index, int(e))
+	var mem unsafe.Pointer
+	var memLen int
+	if data != "" {
+		// Copy into C-owned memory so FreeType never retains a Go pointer
+		// across cgo calls; freed immediately after FT_Done_Face.
+		mem = C.CBytes([]byte(data))
+		memLen = len(data)
+		if e := C.FT_New_Memory_Face(ftLib, (*C.FT_Byte)(mem), C.FT_Long(memLen), 0, &face); e != 0 {
+			C.free(mem)
+			return nil, fmt.Errorf("FT_New_Memory_Face %s: error %d", path, int(e))
+		}
+	} else {
+		cpath := C.CString(path)
+		defer C.free(unsafe.Pointer(cpath))
+		if e := C.FT_New_Face(ftLib, cpath, C.FT_Long(index), &face); e != 0 {
+			return nil, fmt.Errorf("FT_New_Face %s (index %d): error %d", path, index, int(e))
+		}
 	}
 	sz := C.FT_F26Dot6(sizePx*64 + 0.5)
 	if sz < 1 {
@@ -89,16 +109,24 @@ func LoadFace(path string, sizePx float64) (*Face, error) {
 	}
 	if e := C.FT_Set_Char_Size(face, 0, sz, 72, 72); e != 0 {
 		C.FT_Done_Face(face)
+		if mem != nil {
+			C.free(mem)
+		}
 		return nil, fmt.Errorf("FT_Set_Char_Size %s (%.1fpx): error %d", path, sizePx, int(e))
 	}
 
 	f := &Face{
-		face:  face,
-		cache: make(map[rune]*glyph, 128),
+		face:   face,
+		mem:    mem,
+		memLen: memLen,
+		cache:  make(map[rune]*glyph, 128),
 	}
 	runtime.SetFinalizer(f, func(fc *Face) {
 		ftMu.Lock()
 		C.FT_Done_Face(fc.face)
+		if fc.mem != nil {
+			C.free(fc.mem)
+		}
 		ftMu.Unlock()
 	})
 	return f, nil

@@ -37,7 +37,7 @@ REQUIRED_FRAGMENTS = {
         "supporters", "supporters-title",
     ],
     "installation.html": [
-        "requirements", "go", "nix", "releases", "launching",
+        "requirements", "go", "nix", "releases", "setup", "launching",
         "niri", "other-compositors", "first-steps", "services",
     ],
     "configuration.html": [

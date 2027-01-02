@@ -6,7 +6,9 @@ package render
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +18,50 @@ import (
 // collection index without opening the face, so callers can verify the exact
 // file a pattern selects.
 func ResolveFacePath(pattern string, sizePx float64) (string, int, error) {
+	if looksLikePath(pattern) {
+		return pattern, 0, nil
+	}
+	if path, index := fontOverride(pattern); path != "" {
+		return path, index, nil
+	}
 	return resolveFontConfigName(pattern, sizePx)
+}
+
+// The development shell points at the pinned Nix packages. Also accept
+// standalone files directly under the override directory.
+func fontOverride(pattern string) (string, int) {
+	family, _, _ := strings.Cut(strings.ToLower(pattern), ":")
+	var dir, file, subdir string
+	index := 0
+	switch family {
+	case "inter":
+		dir = os.Getenv("OBAR_INTER_FONT_DIR")
+		file = "Inter-Regular.ttf"
+		if semibold(pattern) {
+			file, index = "Inter-SemiBold.ttf", 12 // Inter 4.1 collection
+		}
+		subdir = "truetype"
+	case "caskaydiacove nerd font":
+		dir = os.Getenv("OBAR_NERD_FONT_DIR")
+		file = "CaskaydiaCoveNerdFont-SemiBold.ttf"
+		subdir = "truetype/NerdFonts/CaskaydiaCove"
+	}
+	if dir != "" {
+		for _, base := range []string{dir, filepath.Join(dir, subdir)} {
+			if path := filepath.Join(base, file); regularFile(path) {
+				return path, 0
+			}
+			if path := filepath.Join(base, "Inter.ttc"); family == "inter" && regularFile(path) {
+				return path, index
+			}
+		}
+	}
+	return "", 0
+}
+
+func regularFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // resolveFontConfigName resolves a fontconfig pattern such as "Inter" to an
@@ -30,21 +75,24 @@ func resolveFontConfigName(pattern string, sizePx float64) (string, int, error) 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "fc-match", "-f", "%{file}\t%{index}", q).Output()
+	cmd := exec.CommandContext(ctx, "fc-match", "-f", "%{file}\t%{index}\t%{family}", q)
+	cmd.WaitDelay = 250 * time.Millisecond
+	out, err := cmd.Output()
 	if err != nil {
 		return "", 0, fmt.Errorf("fc-match %q: %w", q, err)
 	}
-	parts := strings.SplitN(strings.TrimSpace(string(out)), "\t", 2)
-	path := parts[0]
-	if path == "" {
-		return "", 0, fmt.Errorf("fc-match returned empty result for %q", q)
+	parts := strings.SplitN(strings.TrimSpace(string(out)), "\t", 3)
+	if len(parts) != 3 || parts[0] == "" {
+		return "", 0, fmt.Errorf("invalid fc-match result for %q", q)
 	}
-	index := 0
-	if len(parts) == 2 {
-		index, err = strconv.Atoi(strings.TrimSpace(parts[1]))
-		if err != nil {
-			return "", 0, fmt.Errorf("fc-match face index for %q: %w", q, err)
-		}
+	family, _, _ := strings.Cut(pattern, ":")
+	if bundledFont(pattern) != "" && !matchesFamily(family, parts[2]) {
+		return "", 0, fmt.Errorf("fc-match substituted %q for %q", parts[2], family)
+	}
+	path := parts[0]
+	index, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return "", 0, fmt.Errorf("fc-match face index for %q: %w", q, err)
 	}
 	return path, index, nil
 }
@@ -64,6 +112,15 @@ func looksLikePath(s string) bool {
 	low := strings.ToLower(s)
 	for _, ext := range []string{".ttf", ".otf", ".ttc"} {
 		if strings.HasSuffix(low, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesFamily(want, families string) bool {
+	for name := range strings.SplitSeq(families, ",") {
+		if strings.EqualFold(strings.TrimSpace(name), want) {
 			return true
 		}
 	}

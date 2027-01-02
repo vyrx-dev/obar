@@ -51,7 +51,7 @@ func TestCLICommands(t *testing.T) {
 		runs++
 		argsPath := filepath.Join(dir, fmt.Sprintf("args-%d", runs))
 		cmd := exec.CommandContext(ctx, exe, args...)
-		cmd.Env = append(os.Environ(), "WAYLAND_DISPLAY=", "XDG_CONFIG_HOME="+dir, "PATH="+pathEnv, "OBAR_ARGS="+argsPath)
+		cmd.Env = append(os.Environ(), "WAYLAND_DISPLAY=", "XDG_CONFIG_HOME="+filepath.Join(dir, "config"), "PATH="+pathEnv, "OBAR_ARGS="+argsPath)
 		var outBuf, errBuf bytes.Buffer
 		cmd.Stdout = &outBuf
 		cmd.Stderr = &errBuf
@@ -69,6 +69,31 @@ func TestCLICommands(t *testing.T) {
 			argsContent = string(data)
 		}
 		return outBuf.String(), errBuf.String(), exitCode, argsContent
+	}
+
+	for _, section := range []string{"setup", "services", "ai", "fonts", "github"} {
+		page := "troubleshooting.html"
+		if section == "setup" || section == "services" {
+			page = "installation.html"
+		}
+		_, stderr, code, args := run(stubDir, "--wiki", section)
+		if code != 0 || args != "1\n"+wikiURL+page+"#"+section+"\n" {
+			t.Errorf("wiki %s: %d %q %q", section, code, stderr, args)
+		}
+	}
+	for _, args := range [][]string{{"--setup"}, {"--setup", "all"}, {"--setup", "--all"}} {
+		out, stderr, code, _ := run(missingDir, args...)
+		if code != 0 || stderr != "" || !strings.Contains(out, "wpctl") || strings.Contains(out, "ai-usagebar") != (len(args) == 2) {
+			t.Errorf("%q: %d %q %q", args, code, out, stderr)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "config", "obar", "config.toml")); !os.IsNotExist(err) {
+			t.Fatal("setup seeded config")
+		}
+	}
+	for _, args := range [][]string{{"--all"}, {"--setup", "bogus"}, {"--setup", "--wiki"}, {"--wiki", "fonts", "ai"}} {
+		if _, _, code, _ := run(stubDir, args...); code != 2 {
+			t.Errorf("%v: exit %d", args, code)
+		}
 	}
 
 	for _, tc := range []struct {

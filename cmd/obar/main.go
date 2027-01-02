@@ -1004,6 +1004,8 @@ func main() {
 	startedAt := time.Now()
 
 	showVersion := flag.Bool("version", false, "print version and exit")
+	setup := flag.Bool("setup", false, "check enabled modules and shared tools without changing configuration")
+	all := flag.Bool("all", false, "include disabled modules with --setup")
 	openDocumentation := flag.Bool("wiki", false, "open the documentation wiki at "+wikiURL+" in your default browser")
 	openSupportPage := flag.Bool("support", false, "open the Ko-fi support page at "+supportURL+" in your default browser")
 	position := flag.String("position", "bottom", "screen edge for the bar: bottom or top")
@@ -1039,7 +1041,7 @@ func main() {
 		os.Exit(2)
 	}
 	opacityFlagged := opacityValue != ""
-	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set, notifyCommand.set, *openDocumentation, *openSupportPage, osdSet); conflict != "" {
+	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set, notifyCommand.set, *openDocumentation, *openSupportPage, osdSet, *setup); conflict != "" {
 		fmt.Fprintf(os.Stderr, "obar: %s\n", conflict)
 		os.Exit(2)
 	}
@@ -1047,14 +1049,29 @@ func main() {
 		fmt.Fprintf(os.Stderr, "obar: %s\n", conflict)
 		os.Exit(2)
 	}
-	if *openDocumentation || *openSupportPage {
-		if len(flag.Args()) > 0 {
-			fmt.Fprintf(os.Stderr, "obar: unexpected argument %q\n", flag.Args()[0])
+	if *all && !*setup {
+		fmt.Fprintln(os.Stderr, "obar: --all requires --setup")
+		os.Exit(2)
+	}
+	if *setup {
+		if err := setupCommand(os.Stdout, flag.Args(), *all, *githubEnabled); err != nil {
+			fmt.Fprintf(os.Stderr, "obar: %v\n", err)
 			os.Exit(2)
 		}
+		return
+	}
+	if *openDocumentation || *openSupportPage {
 		name, target := "wiki", wikiURL
 		if *openSupportPage {
 			name, target = "support", supportURL
+		}
+		if args := flag.Args(); len(args) > 0 {
+			section, ok := wikiSection(args[0])
+			if !*openDocumentation || !ok || len(args) > 1 {
+				fmt.Fprintf(os.Stderr, "obar: unexpected argument %q\n", strings.Join(args, " "))
+				os.Exit(2)
+			}
+			target += section
 		}
 		if err := openExternalURL(target); err != nil {
 			fmt.Fprintf(os.Stderr, "obar: %s: open %s: %v\n", name, target, err)
@@ -4867,6 +4884,7 @@ func main() {
 	onFirstFrame := func() {
 		firstFrameOnce.Do(func() {
 			fmt.Printf("first-frame-us=%d\n", time.Since(startedAt).Microseconds())
+			go firstRunSetup(notifyServer.Owns, notifyManager, setupModules(layoutModules, ghEnabledFlag))
 			// Brightness starts only after the first frame, so a cold start
 			// never waits on the sysfs scan.
 			select {
