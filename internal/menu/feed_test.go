@@ -9,6 +9,7 @@ import (
 
 func feedTestMenu(t *testing.T, items []Item) *Menu {
 	t.Helper()
+	opaqueSurface(t)
 	m := slideTestMenu(t, theme.BarBottom, theme.GitHubMenuWidth, 300)
 	m.items = items
 	m.hover = -1

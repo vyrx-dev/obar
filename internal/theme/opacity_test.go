@@ -5,10 +5,16 @@ import (
 	"testing"
 )
 
-func TestSurfaceOpacityDefaultsToOpaque(t *testing.T) {
+func TestSurfaceOpacityDefaultsToDimmed(t *testing.T) {
 	previous := SurfaceOpacity.Load()
 	t.Cleanup(func() { SurfaceOpacity.Store(previous) })
 
+	if got := SurfaceOpacity.Load(); got != uint32(SurfaceOpacityDimmed) {
+		t.Fatalf("initial surface opacity = %d, want %d", got, SurfaceOpacityDimmed)
+	}
+	if got := WithSurfaceOpacity(BarBackground).A; got != SurfaceOpacityDimmed {
+		t.Fatalf("dimmed base alpha = %d, want %d", got, SurfaceOpacityDimmed)
+	}
 	SurfaceOpacity.Store(uint32(SurfaceOpacityOpaque))
 	if got := WithSurfaceOpacity(BarBackground).A; got != SurfaceOpacityOpaque {
 		t.Fatalf("opaque base alpha = %d, want %d", got, SurfaceOpacityOpaque)

@@ -76,12 +76,13 @@ func assertBlurCorners(t *testing.T, rects []wl.InputRect, x0, y0, x1, y1 int32,
 	}
 }
 
-// translucentSurface makes the card base see-through and restores the opaque
-// default after the test, so the blur tests do not leak global opacity.
+// translucentSurface makes the card base see-through and restores the
+// previous opacity after the test, so the blur tests do not leak global state.
 func translucentSurface(t *testing.T) {
 	t.Helper()
+	previous := theme.SurfaceOpacity.Load()
 	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
-	t.Cleanup(func() { theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque)) })
+	t.Cleanup(func() { theme.SurfaceOpacity.Store(previous) })
 }
 
 // TestBlurRegionFollowsTheSlide pins the frost to the card, not the surface: at
@@ -211,8 +212,9 @@ func TestBlurRegionIsEmptyWhenHidden(t *testing.T) {
 // TestBlurRegionIsEmptyWhenOpaque: an opaque card has nothing to see through, so
 // it sends an empty region instead of paying for a compositor frost.
 func TestBlurRegionIsEmptyWhenOpaque(t *testing.T) {
+	previous := theme.SurfaceOpacity.Load()
 	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
-	t.Cleanup(func() { theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque)) })
+	t.Cleanup(func() { theme.SurfaceOpacity.Store(previous) })
 
 	m := slideTestMenu(t, theme.BarBottom, 460, 200)
 	if rects := m.blurRegion(460, 200, 1); len(rects) != 0 {

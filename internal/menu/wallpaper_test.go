@@ -323,6 +323,7 @@ func TestWallpaperRadiusTokensRespectExplicitOverride(t *testing.T) {
 }
 
 func TestWallpaperCardIsCentredAndKeepsBarSideAttachment(t *testing.T) {
+	opaqueSurface(t)
 	state := newWallpaperTestMenu(t, wallpaperTestCards(5), "", false)
 	m := state.menu
 	m.anchor = AnchorCenter
@@ -795,6 +796,7 @@ func TestWallpaperShortListDeduplicatesInDrawAndDemand(t *testing.T) {
 }
 
 func TestWallpaperSearchBoxFocusClearCaretAndEscape(t *testing.T) {
+	opaqueSurface(t)
 	cards := wallpaperTestCards(6)
 	state := newWallpaperTestMenu(t, cards, "", false)
 	m := state.menu
@@ -899,6 +901,7 @@ func TestWallpaperSearchPlaceholderAndQueryAreCenteredWithCaret(t *testing.T) {
 }
 
 func TestWallpaperBorderlessSearchRendering(t *testing.T) {
+	opaqueSurface(t)
 	icon, err := render.LoadFace(theme.NerdFontPattern, float64(theme.WallpaperSearchIconSize))
 	if err != nil {
 		t.Skipf("icon font unavailable: %v", err)
@@ -1155,6 +1158,7 @@ func TestWallpaperHoverOnlyOnSettledSides(t *testing.T) {
 }
 
 func TestWallpaperCaptionsHiddenOnClippedOuterPeeks(t *testing.T) {
+	opaqueSurface(t)
 	state := newWallpaperTestMenu(t, wallpaperTestCards(8), "", false)
 	m := state.menu
 	layout := m.wallpaperLayoutLocked()
@@ -1474,6 +1478,7 @@ func TestWallpaperFilterChangesResetMotionAndKeepQuery(t *testing.T) {
 }
 
 func TestWallpaperDrawZoomedAndLayers(t *testing.T) {
+	opaqueSurface(t)
 	for _, scale := range []int32{1, 2, 3} {
 		state := newWallpaperTestMenu(t, wallpaperTestCards(5), "", false)
 		m := state.menu
@@ -1989,6 +1994,7 @@ func TestWallpaperAnimationSweepAllScalesStaysValid(t *testing.T) {
 }
 
 func TestWallpaperSearchBoxClearAtCardOriginOnExpandedAndSlidingSurface(t *testing.T) {
+	opaqueSurface(t)
 	icon, err := render.LoadFace(theme.NerdFontPattern, 14)
 	if err != nil {
 		t.Skipf("icon font unavailable: %v", err)

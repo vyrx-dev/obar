@@ -41,12 +41,13 @@ func blurCovers(rects []wl.InputRect, px, py int32) bool {
 	return false
 }
 
-// translucentSurface makes the toast base see-through and restores the opaque
-// default after the test, so the blur tests do not leak global opacity.
+// translucentSurface makes the toast base see-through and restores the
+// previous opacity after the test, so the blur tests do not leak global state.
 func translucentSurface(t *testing.T) {
 	t.Helper()
+	previous := theme.SurfaceOpacity.Load()
 	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
-	t.Cleanup(func() { theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque)) })
+	t.Cleanup(func() { theme.SurfaceOpacity.Store(previous) })
 }
 
 // TestBlurRegionOnlyCoversTheToasts pins the right-flushed strip: a narrow
@@ -173,8 +174,9 @@ func TestBlurRegionIsEmptyForANilStrip(t *testing.T) {
 // TestBlurRegionIsEmptyWhenOpaque: an opaque toast has no wallpaper showing
 // through, so the strip sends an empty region and pays no frost cost.
 func TestBlurRegionIsEmptyWhenOpaque(t *testing.T) {
+	previous := theme.SurfaceOpacity.Load()
 	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
-	t.Cleanup(func() { theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque)) })
+	t.Cleanup(func() { theme.SurfaceOpacity.Store(previous) })
 
 	now := time.Now()
 	state := &StripState{

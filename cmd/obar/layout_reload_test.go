@@ -106,7 +106,7 @@ func TestLayoutReloadEffectiveStateAppliesAllSettings(t *testing.T) {
 	writeReloadConfig(t, `[bar]
 position = "top"
 tray_mode = "drawer"
-surface_opacity = "dim"
+surface_opacity = "opaque"
 border_radius = 8
 workspace_style = "pills"
 
@@ -140,7 +140,7 @@ hidden = ["left:nix"]
 	if state.BarState != (barStateValue{
 		Position: theme.BarTop,
 		Drawer:   true,
-		Opacity:  settings.SurfaceOpacityDimmed,
+		Opacity:  settings.SurfaceOpacityOpaque,
 		Compact:  true,
 		Style:    settings.WorkspaceStylePills,
 	}) {
@@ -228,7 +228,7 @@ func TestLayoutReloadEffectiveTransitions(t *testing.T) {
 		},
 		{
 			name:   "surface opacity",
-			mutate: func(state *layoutReloadState) { state.BarState.Opacity = settings.SurfaceOpacityDimmed },
+			mutate: func(state *layoutReloadState) { state.BarState.Opacity = settings.SurfaceOpacityOpaque },
 			want:   layoutReloadChanges{Opacity: true},
 		},
 		{
@@ -321,7 +321,7 @@ func TestLayoutReloadIgnoresUnrelatedAndSelfWrites(t *testing.T) {
 	local.BarState = barStateValue{
 		Position: theme.BarTop,
 		Drawer:   true,
-		Opacity:  settings.SurfaceOpacityDimmed,
+		Opacity:  settings.SurfaceOpacityOpaque,
 		Compact:  true,
 		Style:    settings.WorkspaceStylePills,
 	}
@@ -414,7 +414,7 @@ func TestLayoutReloadOmittedStateNormalizesDefaults(t *testing.T) {
 	if state.BarState != (barStateValue{
 		Position: theme.BarBottom,
 		Drawer:   true,
-		Opacity:  settings.SurfaceOpacityOpaque,
+		Opacity:  settings.SurfaceOpacityDimmed,
 		Style:    settings.WorkspaceStyleNumbers,
 	}) {
 		t.Fatalf("default BarState = %+v", state.BarState)

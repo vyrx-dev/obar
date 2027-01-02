@@ -64,6 +64,20 @@ func TestInitialBarStateOpacityFlagOverridesStoredValueForSession(t *testing.T) 
 	if effective != settings.SurfaceOpacityDimmed || state.Opacity != settings.SurfaceOpacityDimmed {
 		t.Fatalf("no flag: effective=%q persisted=%q, want stored dim", effective, state.Opacity)
 	}
+
+	empty := settings.Values{}
+	state, _, effective = initialBarState(empty, false, theme.BarBottom, false, "")
+	if effective != settings.SurfaceOpacityDimmed || state.Opacity != settings.SurfaceOpacityDimmed {
+		t.Fatalf("missing opacity: effective=%q persisted=%q, want dim", effective, state.Opacity)
+	}
+	state, _, effective = initialBarState(empty, false, theme.BarBottom, true, settings.SurfaceOpacityOpaque)
+	if effective != settings.SurfaceOpacityOpaque || state.Opacity != settings.SurfaceOpacityDimmed {
+		t.Fatalf("opaque flag over missing opacity: effective=%q persisted=%q, want opaque on screen and dim stored", effective, state.Opacity)
+	}
+	state, _, effective = initialBarState(empty, false, theme.BarBottom, true, settings.SurfaceOpacityDimmed)
+	if effective != settings.SurfaceOpacityDimmed || state.Opacity != settings.SurfaceOpacityDimmed {
+		t.Fatalf("dim flag over missing opacity: effective=%q persisted=%q, want dim", effective, state.Opacity)
+	}
 }
 
 func TestOpacitySessionOverrideStillPersistsLaterToggle(t *testing.T) {

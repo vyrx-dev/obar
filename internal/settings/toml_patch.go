@@ -60,7 +60,7 @@ func defaultValues() Values {
 		LabelModules:   nil,
 		BarPosition:    BarPositionBottom,
 		TrayMode:       TrayModeDrawer,
-		SurfaceOpacity: SurfaceOpacityOpaque,
+		SurfaceOpacity: SurfaceOpacityDimmed,
 		MediaCompact:   false,
 		TimerProgress:  true,
 		NotifyPosition: OverlayPositionAuto,
@@ -101,7 +101,7 @@ func renderTOML(v Values) string {
 	}
 	opacity := v.SurfaceOpacity
 	if opacity != SurfaceOpacityOpaque && opacity != SurfaceOpacityDimmed {
-		opacity = SurfaceOpacityOpaque
+		opacity = SurfaceOpacityDimmed
 	}
 	radius := 0
 	if v.BorderRadius != nil {

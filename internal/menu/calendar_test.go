@@ -102,6 +102,7 @@ func TestCalendarLeapRules(t *testing.T) {
 
 func calendarTestMenu(t *testing.T, position theme.BarPosition) *Menu {
 	t.Helper()
+	opaqueSurface(t)
 	m := slideTestMenu(t, position, theme.CalendarMenuWidth, 320)
 	m.SetBarInset(theme.MenuBarSideInset)
 	m.calendar = &calendarState{month: time.Date(2026, time.August, 1, 0, 0, 0, 0, time.Local)}
@@ -559,6 +560,7 @@ func TestCalendarTodayFillIsCleanAt1xAnd2x(t *testing.T) {
 }
 
 func TestCalendarTodayFillClipsRoundedCorners(t *testing.T) {
+	opaqueSurface(t)
 	theme.SetBorderRadius(8)
 	t.Cleanup(func() { theme.SetBorderRadius(-1) })
 	now := calendarTestNow(t, calendarTestToday())

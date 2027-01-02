@@ -62,7 +62,7 @@ func RenderWebsiteBarWithOptions(width, scale int32, faces *render.FaceSet, now 
 	}
 	captureLayout := Layout{
 		Left:  []ModuleID{ModuleWorkspaces},
-		Right: []ModuleID{ModuleBluetooth, ModuleWiFi, ModuleVolume, ModuleBattery, ModuleClock},
+		Right: []ModuleID{ModuleRecording, ModuleBluetooth, ModuleWiFi, ModuleVolume, ModuleBattery, ModuleClock},
 	}
 	if !options.OmitCenter {
 		captureLayout.Center = []ModuleID{ModuleMedia}

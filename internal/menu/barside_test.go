@@ -10,6 +10,7 @@ import (
 // card keeps a clear 10 px band at the bottom of its content, and a top bar
 // does not mirror it. The card grows by exactly that band.
 func TestBarSideInsetKeepsTheContentOffTheBar(t *testing.T) {
+	opaqueSurface(t)
 	for _, test := range []struct {
 		name     string
 		position theme.BarPosition
@@ -62,6 +63,7 @@ func TestBarSideInsetKeepsTheContentOffTheBar(t *testing.T) {
 // opaque card background inside the card, never transparent padding above it.
 // Only the content offset (and therefore the card height) may differ.
 func TestBarInsetOnlyInsetsTheContentNotTheCardEdge(t *testing.T) {
+	opaqueSurface(t)
 	for _, position := range []theme.BarPosition{theme.BarBottom, theme.BarTop} {
 		name := "bottom bar"
 		if position == theme.BarTop {

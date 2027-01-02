@@ -150,8 +150,8 @@
     <h2 id="group-recording-tray">Recording and tray</h2>
 
     <article class="module-doc" id="module-recording">
-      <h3><code>recording</code> <span class="slot">right column, off by default</span></h3>
-      <p>Recording starts disabled on fresh installs and can be enabled in the layout editor or <code>config.toml</code>. When enabled it shows a red dot only while a supported recorder owned by your user is running: <code>gpu-screen-recorder</code>, <code>wf-recorder</code> or <code>wl-screenrec</code>. Detection scans <code>/proc</code> on the shared two-second system tick when the module is demanded. Left-click sends <code>SIGINT</code> to every matching owned recorder, waits up to 5 seconds for each to finalize, then escalates to <code>SIGKILL</code> only for those still running. Set <code>OBAR_RECORD_CMD</code> to run a custom command instead; the module never starts a recorder by itself.</p>
+      <h3><code>recording</code> <span class="slot">right column, enabled by default</span></h3>
+      <p>Recording is enabled on fresh installs and shows a red dot only while a supported recorder owned by your user is running: <code>gpu-screen-recorder</code>, <code>wf-recorder</code> or <code>wl-screenrec</code>. Detection scans <code>/proc</code> on the shared two-second system tick when the module is demanded. Left-click sends <code>SIGINT</code> to every matching owned recorder, waits up to 5 seconds for each to finalize, then escalates to <code>SIGKILL</code> only for those still running. Set <code>OBAR_RECORD_CMD</code> to run a custom command instead; the module never starts a recorder by itself.</p>
     </article>
 
     <article class="module-doc" id="module-tray">

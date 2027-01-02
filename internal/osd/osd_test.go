@@ -227,6 +227,7 @@ func pixel(pixels []byte, width, x, y int32) (b, g, r, a byte) {
 }
 
 func TestDrawCapsuleTrackAndFill(t *testing.T) {
+	withSurfaceOpacity(t, theme.SurfaceOpacityOpaque)
 	buffer := make([]byte, theme.OSDWidth*theme.OSDHeight*4)
 	width, height, stride := theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4
 
@@ -493,6 +494,7 @@ func TestDrawAmplifiedLevelWarnsOnBarAndText(t *testing.T) {
 }
 
 func TestDrawAmplifiedTrackNeverOverflows(t *testing.T) {
+	withSurfaceOpacity(t, theme.SurfaceOpacityOpaque)
 	width, height := theme.OSDWidth, theme.OSDHeight
 	buffer := make([]byte, width*height*4)
 	Draw(buffer, width, height, width*4, 1, volumeLevel(200, false), nil)
@@ -527,6 +529,7 @@ func TestTriggerKeepsAmplifiedLevelsAndClampsTheEnds(t *testing.T) {
 }
 
 func TestDrawScalesBuffer(t *testing.T) {
+	withSurfaceOpacity(t, theme.SurfaceOpacityOpaque)
 	// An explicit borderRadius exercises the scaled corner path; the default
 	// capsule is sharp.
 	theme.SetBorderRadius(8)

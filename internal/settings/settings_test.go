@@ -71,6 +71,9 @@ func TestLoadMissingFileReturnsDefaults(t *testing.T) {
 	if !values.TimerProgress {
 		t.Fatal("TimerProgress = false, want true default")
 	}
+	if values.SurfaceOpacity != SurfaceOpacityDimmed {
+		t.Fatalf("SurfaceOpacity = %q, want dim default", values.SurfaceOpacity)
+	}
 	if values.DiskPathsSet {
 		t.Fatal("DiskPathsSet = true, want false")
 	}
@@ -537,7 +540,7 @@ func TestSeedDefaultsCreatesMissingAndFillsOnlyAbsentKeys(t *testing.T) {
 	if values.BarPosition != BarPositionTop {
 		t.Fatalf("BarPosition = %q, want top preserved", values.BarPosition)
 	}
-	if values.SurfaceOpacity != SurfaceOpacityOpaque || values.WallpaperDir != wallpaper.DefaultConfigDir() {
+	if values.SurfaceOpacity != SurfaceOpacityDimmed || values.WallpaperDir != wallpaper.DefaultConfigDir() {
 		t.Fatalf("missing keys were not seeded: %+v", values)
 	}
 }
@@ -848,14 +851,14 @@ func TestLoadAndSeedPatchesMissingKeysAndReturnsLoadedValues(t *testing.T) {
 	if !strings.Contains(text, `position = "top"`) {
 		t.Fatalf("LoadAndSeed replaced present value:\n%s", text)
 	}
-	if !strings.Contains(text, `surface_opacity = "opaque"`) || !strings.Contains(text, `[wallpaper]`) {
+	if !strings.Contains(text, `surface_opacity = "dim"`) || !strings.Contains(text, `[wallpaper]`) {
 		t.Fatalf("LoadAndSeed did not patch missing defaults:\n%s", text)
 	}
 	reloaded, err := LoadReload()
 	if err != nil {
 		t.Fatalf("LoadReload() after LoadAndSeed = %v", err)
 	}
-	if reloaded.BarPosition != BarPositionTop || reloaded.SurfaceOpacity != SurfaceOpacityOpaque ||
+	if reloaded.BarPosition != BarPositionTop || reloaded.SurfaceOpacity != SurfaceOpacityDimmed ||
 		reloaded.WallpaperDir != wallpaper.DefaultConfigDir() {
 		t.Fatalf("reloaded values = %+v", reloaded)
 	}
@@ -1093,19 +1096,19 @@ func TestDefaultModulesIsMinimalAndMatchesParsedConfig(t *testing.T) {
 			enabled++
 		}
 	}
-	if enabled != 8 {
-		t.Fatalf("DefaultModules() enables %d modules, want 8", enabled)
+	if enabled != 9 {
+		t.Fatalf("DefaultModules() enables %d modules, want 9", enabled)
 	}
 	want := []Module{
 		{ID: "workspaces", Enabled: true, Section: SectionLeft, Order: 0},
 		{ID: "media", Enabled: true, Section: SectionCenter, Order: 0},
-		{ID: "tray", Enabled: true, Section: SectionRight, Order: 0},
-		{ID: "bluetooth", Enabled: true, Section: SectionRight, Order: 1},
-		{ID: "wifi", Enabled: true, Section: SectionRight, Order: 2},
-		{ID: "volume", Enabled: true, Section: SectionRight, Order: 3},
-		{ID: "battery", Enabled: true, Section: SectionRight, Order: 4},
-		{ID: "clock", Enabled: true, Section: SectionRight, Order: 5},
-		{ID: "recording", Enabled: false, Section: SectionRight, Order: 6},
+		{ID: "recording", Enabled: true, Section: SectionRight, Order: 0},
+		{ID: "tray", Enabled: true, Section: SectionRight, Order: 1},
+		{ID: "bluetooth", Enabled: true, Section: SectionRight, Order: 2},
+		{ID: "wifi", Enabled: true, Section: SectionRight, Order: 3},
+		{ID: "volume", Enabled: true, Section: SectionRight, Order: 4},
+		{ID: "battery", Enabled: true, Section: SectionRight, Order: 5},
+		{ID: "clock", Enabled: true, Section: SectionRight, Order: 6},
 		{ID: "updates", Enabled: false, Section: SectionRight, Order: 7},
 		{ID: "cpu", Enabled: false, Section: SectionRight, Order: 8},
 		{ID: "memory", Enabled: false, Section: SectionRight, Order: 9},
@@ -1129,6 +1132,9 @@ func TestDefaultModulesIsMinimalAndMatchesParsedConfig(t *testing.T) {
 	if values.TrayMode != TrayModeDrawer {
 		t.Fatalf("parsed default TrayMode = %q, want drawer", values.TrayMode)
 	}
+	if values.SurfaceOpacity != SurfaceOpacityDimmed {
+		t.Fatalf("parsed default SurfaceOpacity = %q, want dim", values.SurfaceOpacity)
+	}
 	if len(values.TextModules) != 0 || len(values.LabelModules) != 0 {
 		t.Fatalf("parsed default module display lists = text:%v labels:%v, want empty", values.TextModules, values.LabelModules)
 	}
@@ -1144,7 +1150,7 @@ func TestDefaultConfigTOMLIsSelfExplanatory(t *testing.T) {
 
 [bar]
 position = "bottom"         # "top" or "bottom"
-surface_opacity = "opaque"  # "opaque" or "dim" (translucent)
+surface_opacity = "dim"     # "opaque" or "dim" (translucent)
 border_radius = 0           # Menu corners, 0–16 px (0 = square)
 workspace_style = "numbers" # "numbers" or "pills"
 tray_mode = "drawer"        # "normal" (always visible) or "drawer" (expand on hover)
@@ -1161,7 +1167,7 @@ osd_position = "auto"       # Volume and brightness
 #   ai, github, bluetooth, wifi, volume, battery, clock
 left = ["workspaces"]
 center = ["media"]
-right = ["tray", "bluetooth", "wifi", "volume", "battery", "clock"]
+right = ["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]
 
 # Right-click to show a value or name beside an icon.
 # Supports cpu, memory, disk, ai, updates, github, bluetooth, wifi and battery.

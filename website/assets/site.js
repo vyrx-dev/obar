@@ -273,6 +273,15 @@
         ["\\b\\d+(?:\\.\\d+)?\\b", "n"]
       ]
     },
+    lua: {
+      master: new RegExp("(--\\[\\[[\\s\\S]*?\\]\\]|--[^\\n]*)|(" + STRINGS + ")", "gm"),
+      json: false,
+      inline: [
+        ["\\b(?:and|break|do|else|elseif|end|false|for|function|goto|if|in|local|nil|not|or|repeat|return|then|true|until|while)\\b", "k"],
+        ["\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()", "f"],
+        ["\\b\\d+(?:\\.\\d+)?\\b", "n"]
+      ]
+    },
     go: {
       master: new RegExp("(" + SLASH_COMMENT + "|/\\*[\\s\\S]*?\\*/)|(" + STRINGS + ")", "gm"),
       json: false,
@@ -368,7 +377,8 @@
         trimmed.indexOf("#") === 0 ||
         trimmed.indexOf(";") === 0 ||
         trimmed.indexOf("//") === 0 ||
-        trimmed.indexOf("/*") === 0;
+        trimmed.indexOf("/*") === 0 ||
+        trimmed.indexOf("--") === 0;
 
       if (isComment) {
         out += span("c", token);

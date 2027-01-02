@@ -9,6 +9,13 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
+func opaqueSurface(t *testing.T) {
+	t.Helper()
+	previous := theme.SurfaceOpacity.Load()
+	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
+	t.Cleanup(func() { theme.SurfaceOpacity.Store(previous) })
+}
+
 func sampleToast(id uint32, summary string) Toast {
 	return Toast{ID: id, AppName: "app", Summary: summary, Body: []string{"line one", "line two"}, Urgency: UrgencyNormal, Created: time.Unix(0, 0)}
 }
@@ -394,6 +401,7 @@ func TestProgressIsEasedAndBounded(t *testing.T) {
 }
 
 func TestDrawPaintsRoundedToastAndHover(t *testing.T) {
+	opaqueSurface(t)
 	theme.SetBorderRadius(8)
 	t.Cleanup(func() { theme.SetBorderRadius(-1) })
 	toast := sampleToast(1, "title")
@@ -625,6 +633,7 @@ func TestFormerCloseAreaIsTheBodyHitRect(t *testing.T) {
 }
 
 func TestNoXInkOnActionlessToast(t *testing.T) {
+	opaqueSurface(t)
 	now := time.Unix(0, 0)
 	toast := Toast{ID: 1, Summary: "", Urgency: UrgencyNormal, Created: now}
 	state := buildStripState(nil, 1, theme.BarBottom, []Toast{toast}, 0, map[uint32]time.Time{1: now.Add(-theme.NotifyEnterDuration)})
@@ -756,6 +765,7 @@ func TestOverflowBlurRegionCoversThePill(t *testing.T) {
 }
 
 func TestDrawOverflowPillAt1xAnd2x(t *testing.T) {
+	opaqueSurface(t)
 	faces := drawTestFaces(t)
 	now := time.Unix(0, 0)
 	visible := []Toast{sampleToast(1, "one")}

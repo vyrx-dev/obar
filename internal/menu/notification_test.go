@@ -120,6 +120,7 @@ func TestClosedNotificationMenuOwnsNoSurface(t *testing.T) {
 
 func notificationTestMenu(t *testing.T, items []Item) *Menu {
 	t.Helper()
+	opaqueSurface(t)
 	m := slideTestMenu(t, theme.BarBottom, theme.NotifyHistoryWidth, 300)
 	icon, err := render.LoadFace(theme.NerdFontPattern, 13)
 	if err != nil {

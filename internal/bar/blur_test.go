@@ -7,7 +7,8 @@ import (
 )
 
 func TestBarBlurRegionFollowsTheSurfaceOpacity(t *testing.T) {
-	t.Cleanup(func() { theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque)) })
+	previous := theme.SurfaceOpacity.Load()
+	t.Cleanup(func() { theme.SurfaceOpacity.Store(previous) })
 
 	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
 	if rects := barBlurRegion(1920, 28, 1); rects != nil {

@@ -47,7 +47,7 @@ SKIP_SCHEMES = ("http://", "https://", "mailto:", "tel:", "data:", "javascript:"
 errors: list[str] = []
 warnings: list[str] = []
 
-ALLOWED_CODE_LANGS = {"bash", "toml", "kdl", "ini", "go", "udev", "nix", "plain"}
+ALLOWED_CODE_LANGS = {"bash", "toml", "kdl", "ini", "lua", "go", "udev", "nix", "plain"}
 OBAR_TABLES = {
     "bar": {"position": "enum", "surface_opacity": "enum", "border_radius": "radius",
             "workspace_style": "enum", "tray_mode": "enum"},

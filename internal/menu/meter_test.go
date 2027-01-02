@@ -95,6 +95,7 @@ func TestMeterHeights(t *testing.T) {
 // TestMeterGeometry: one text line carries the label, the countdown and the
 // right-edge percent; the 6 px #333333 track starts 8 px below it.
 func TestMeterGeometry(t *testing.T) {
+	opaqueSurface(t)
 	item := Item{
 		ID:             "usage",
 		Label:          "Rolling (5h)",
@@ -417,6 +418,7 @@ func TestCardPresentationDefaultsAndOverrides(t *testing.T) {
 // TestAIBoxFillAndInset checks the AI card's 12 px inset, #202020 fill and
 // 26 px text indent.
 func TestAIBoxFillAndInset(t *testing.T) {
+	opaqueSurface(t)
 	m := meterTestMenu(t, []Item{
 		{ID: "top", Spacer: true, Height: 14, Box: true, BoxStart: true},
 		{ID: "header", Label: "Acme", Height: 24, Static: true, Box: true},
@@ -476,6 +478,7 @@ func TestInnerGlassStaysTranslucentWhenDimmed(t *testing.T) {
 // TestBoxPaneKeepsTheCardBackground: the TUI box draws only its 1 px border,
 // so the shared #121212 card shows through the interior.
 func TestBoxPaneKeepsTheCardBackground(t *testing.T) {
+	opaqueSurface(t)
 	m := meterTestMenu(t, []Item{
 		{ID: "header", Label: "Acme", Height: 28, Static: true, Box: true, BoxStart: true},
 		{ID: "metric", Label: "Monthly", Meter: true, Level: 50, Height: 36, Box: true, BoxEnd: true},
@@ -608,6 +611,7 @@ func TestMeterSegmentsPaintInOrder(t *testing.T) {
 // TestMeterSegmentsClampOverFull pins that slices summing above 100% fill the
 // track exactly once and never overflow it.
 func TestMeterSegmentsClampOverFull(t *testing.T) {
+	opaqueSurface(t)
 	item := Item{
 		ID:       "storage",
 		Detail:   "175G free",
@@ -680,6 +684,7 @@ func TestMeterSegmentsFallBackToWarningFill(t *testing.T) {
 // uncoloured row reserves the same column, so every folder name shares one
 // left edge.
 func TestLeadingDotAndSlotAlignFolderRows(t *testing.T) {
+	opaqueSurface(t)
 	m := meterTestMenu(t, []Item{
 		{ID: "downloads", Static: true, Height: 24, Label: "Files", LeadingDot: theme.DiskSegmentColors[0]},
 		{ID: "music", Static: true, Height: 24, Label: "Files", LeadingDotSlot: true},
@@ -742,6 +747,7 @@ func TestMeterSegmentsNormalizeHugeAndInvalidShares(t *testing.T) {
 // only once at a partial content fade. Painting the track under it first would
 // make the pixel noticeably lighter.
 func TestMeterSegmentsDoNotDoubleFadeAtPartialOpacity(t *testing.T) {
+	opaqueSurface(t)
 	m := meterTestMenu(t, []Item{segmentMeterItem()}, 460)
 	m.content.Store(500)
 	canvas := drawMeterAtScale(m, 1)
