@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Modules · obar</title>
-<meta name="description" content="All fifteen obar bar modules and the built-in wallpaper picker: what each displays, interactions, controls, backend requirements and fallbacks.">
+<meta name="description" content="All fifteen obar bar modules and the built-in wallpaper picker: screenshots, configuration and required dependencies.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
 <script>
@@ -74,37 +74,27 @@
   <main class="content" id="main">
     <header class="page-head">
       <h1>Modules</h1>
-      <p class="lead">obar ships fifteen bar modules and a built-in wallpaper picker. Each module appears only when its feature is enabled and its backend is available; a missing service hides the module or shows a placeholder instead of crashing the bar.</p>
+      <p class="lead">Enable or move any module in <code>config.toml</code> or by right-clicking empty bar space to open the <a href="configuration.html#layout-editor">layout editor</a>.</p>
       <p class="md-link"><a href="docs.md">View as Markdown</a></p>
     </header>
 
-    <h2 id="anatomy">Bar anatomy</h2>
-    <p>The bar is organised into three sections: left-aligned modules, an optional centered group and a right-aligned chain, with an 8 px outer edge inset (<code>theme.ModuleEdgeInset</code>; workspaces sit flush when first on the left) and a 14 px ink-to-ink gap between modules (<code>theme.ModuleTextGap</code>). Click a module to open its card, right-click supported icon modules to show a value or name beside the icon, middle-click supported modules to switch to text-only labels, and right-click empty space to open the <a href="configuration.html#layout-editor">layout editor</a>.</p>
-
-    <figure class="pond pond-below" id="anatomy-figure" data-width="288">
-      <div class="pond-anchors" style="--shot-w: 712px">
-        <div class="figure-scroll bar-wide" tabindex="0" role="region" aria-label="Native bar anatomy capture, scroll horizontally if needed">
-          <img src="assets/screenshots/bar.png" width="712" height="64" loading="lazy" decoding="async" alt="obar top bar with four workspaces on the left, the playing track Night Drive in the center, and Bluetooth, Wi-Fi, volume, battery and clock on the right, over a blurred alpine wallpaper.">
-        </div>
-        <div class="bar-details">
-          <div class="figure-scroll" tabindex="0" role="region" aria-label="Native left bar detail, scroll horizontally if needed">
-            <img src="assets/screenshots/bar-left.png" width="288" height="64" loading="lazy" decoding="async" alt="Left side of the bar showing four workspace indicators.">
-          </div>
-          <div class="figure-scroll" tabindex="0" role="region" aria-label="Native center bar detail, scroll horizontally if needed">
-            <img src="assets/screenshots/bar-center.png" width="288" height="64" loading="lazy" decoding="async" alt="Center of the bar showing the headphones glyph and Night Drive track title.">
-          </div>
-          <div class="figure-scroll" tabindex="0" role="region" aria-label="Native right bar detail, scroll horizontally if needed">
-            <img src="assets/screenshots/bar-right.png" width="288" height="64" loading="lazy" decoding="async" alt="Right side of the bar showing Bluetooth, Wi-Fi, volume, battery and the clock at 10:24.">
-          </div>
-        </div>
-        <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
-        <dl class="pond-columns">
-          <div style="--x: 4.49%; --note-w: 185px; --note-shift: 0%"><dt>Workspaces</dt><dd>Click to focus or scroll to step through the row.</dd></div>
-          <div style="--x: 50%; --note-w: 190px; --note-shift: -50%"><dt>Media</dt><dd>Click for player controls; right-click to play or pause.</dd></div>
-          <div style="--x: 90.03%; --note-w: 200px; --note-shift: -75%"><dt>System</dt><dd>Bluetooth, Wi-Fi, volume, battery and the clock.</dd></div>
-        </dl>
+    <h2 id="anatomy">The bar</h2>
+    <figure class="shot" id="anatomy-figure" data-width="288">
+      <div class="figure-scroll bar-wide" tabindex="0" role="region" aria-label="obar top bar">
+        <img src="assets/screenshots/bar.png" width="712" height="64" loading="lazy" decoding="async" alt="obar top bar with workspaces on the left, playing media in the center and system controls on the right.">
       </div>
-      <figcaption>Native bar at 1:1 scale, border_radius = 14, with dim surfaces. Workspaces auto-detect Niri, Sway and Wayland <code>ext_workspace_manager_v1</code>.</figcaption>
+      <div class="bar-details">
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="Left section of the bar">
+          <img src="assets/screenshots/bar-left.png" width="288" height="64" loading="lazy" decoding="async" alt="Left section showing four workspace indicators.">
+        </div>
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="Center section of the bar">
+          <img src="assets/screenshots/bar-center.png" width="288" height="64" loading="lazy" decoding="async" alt="Center section showing the current track.">
+        </div>
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="Right section of the bar">
+          <img src="assets/screenshots/bar-right.png" width="288" height="64" loading="lazy" decoding="async" alt="Right section showing Bluetooth, Wi-Fi, volume, battery and clock.">
+        </div>
+      </div>
+      <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
     </figure>
 
     <h2 id="reference">Module index</h2>
@@ -124,183 +114,197 @@
       <li><a href="#module-volume"><code>volume</code></a></li>
       <li><a href="#module-battery"><code>battery</code></a></li>
       <li><a href="#module-clock"><code>clock</code></a></li>
-      <li><a href="#module-wallpaper"><code>wallpaper</code></a> (picker)</li>
+      <li><a href="#module-wallpaper"><code>wallpaper</code></a></li>
     </ul>
 
     <h2 id="group-workspaces-media">Workspaces and media</h2>
 
     <article class="module-doc" id="module-workspaces">
-      <h3><code>workspaces</code> <span class="slot">left by default</span></h3>
-      <p>Workspaces auto-detect the active compositor backend in order: Niri via <code>$NIRI_SOCKET</code>, Sway via <code>$SWAYSOCK</code>, and then generic Wayland <code>ext_workspace_manager_v1</code> on compositors whose version advertises the protocol (for example Sway 1.12+, COSMIC, Labwc, MangoWC and protocol-capable River, Wayfire or Hyprland builds). Left-click an inactive workspace or scroll with a mouse wheel or two-finger touchpad gesture over the row to step through workspaces on that output when the backend supports activation; on <code>ext_workspace_manager_v1</code>, switching requires the compositor to advertise the workspace <code>Activate</code> capability. On Niri and Sway, pill style uses a bright capsule for the focused workspace and a quieter capsule for the active workspace on another monitor, with a red dot for urgency. Because <code>ext_workspace_manager_v1</code> does not expose a distinct focused-workspace flag, the generic backend draws active workspaces in the active state without the bright focused capsule and reports a focused output only on single-output setups. Middle-click the row to switch between numbered and pill styles (pills are the default); the choice persists as <code>bar.workspace_style</code> in <code>config.toml</code>. When no workspace backend is available the row is absent and the rest of the bar is unchanged.</p>
+      <h3><code>workspaces</code> <span class="slot">left · on by default</span></h3>
+      <p>Click or scroll to switch workspaces (on <code>ext_workspace_manager_v1</code>, requires the compositor's <code>Activate</code> capability). Middle-click to switch between <code>"pills"</code> (default) and <code>"numbers"</code>, or set <code>bar.workspace_style</code> in <code>config.toml</code>.</p>
+      <p><strong>Requires:</strong> Niri (<code>$NIRI_SOCKET</code>), Sway (<code>$SWAYSOCK</code>) or a compositor advertising <code>ext_workspace_manager_v1</code>.</p>
     </article>
 
     <article class="module-doc" id="module-media">
-      <h3><code>media</code> <span class="slot">center by default</span></h3>
-      <p>Media reads MPRIS over the session bus and shows the headphones glyph plus the track title, capped at 32 runes. Left-click opens the compact 360×149 card with 64 px cover art, a seekable progress bar, transport controls and a player picker; right-click the bar label toggles play or pause, and middle-click hides the title while keeping the headphones icon, persisted as <code>media.compact</code>. A check marks the saved player selection; choosing Automatic clears the pin, and a disconnected pin falls back to the active player until it returns.</p>
-      <p>Cover art accepts local <code>file://</code> and <code>data:</code> URLs, public HTTPS images including WebP and legacy <code>open.spotify.com/image/...</code> URLs rewritten to Spotify's public CDN, capped at 2 MB. Local/data images are capped at 16 megapixels, while remote HTTPS images are capped at 4 megapixels and 4096 px per side; HTTPS only, with private/loopback/link-local destinations blocked at dial time. Remote failures cool down without retry timers, and unavailable art falls back to a neutral placeholder. A player must publish artist or title to appear. The label hides when no eligible player is present; opening the card with <code>obar --menu media</code> shows <code>no player</code>, and an already-open media card closes if playback disappears.</p>
+      <h3><code>media</code> <span class="slot">center · on by default</span></h3>
+      <p>Click for player controls and cover art, right-click to play/pause, or middle-click for icon-only mode (<code>media.compact = true</code>). Pin a player in the card or via <code>media.player</code>.</p>
+      <p><strong>Requires:</strong> session D-Bus and any MPRIS player (Spotify, browsers, <code>mpd-mpris</code>, <code>mpv-mpris</code>).</p>
       <figure class="shot" id="media-figure" data-width="492">
-        <div class="figure-scroll" tabindex="0" role="region" aria-label="Native media menu capture, scroll horizontally if needed">
-          <img src="assets/screenshots/menu-media.png" width="492" height="193" loading="lazy" decoding="async" alt="Native media menu showing Night Drive by Violet Arc with 64 px cover art, progress bar and transport controls.">
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="Media menu">
+          <img src="assets/screenshots/menu-media.png" width="492" height="193" loading="lazy" decoding="async" alt="Media card showing cover art, track progress and transport controls.">
         </div>
         <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
-        <figcaption>Native media menu at 1:1 scale, border_radius = 14, with dim surfaces.</figcaption>
       </figure>
     </article>
 
     <h2 id="group-recording-tray">Recording and tray</h2>
 
     <article class="module-doc" id="module-recording">
-      <h3><code>recording</code> <span class="slot">right column, enabled by default</span></h3>
-      <p>Recording is enabled on fresh installs and shows a red dot only while a supported recorder owned by your user is running: <code>gpu-screen-recorder</code>, <code>wf-recorder</code> or <code>wl-screenrec</code>. Detection scans <code>/proc</code> on the shared two-second system tick when the module is demanded. Left-click sends <code>SIGINT</code> to every matching owned recorder, waits up to 5 seconds for each to finalize, then escalates to <code>SIGKILL</code> only for those still running. Set <code>OBAR_RECORD_CMD</code> to run a custom command instead; the module never starts a recorder by itself.</p>
+      <h3><code>recording</code> <span class="slot">right · on by default</span></h3>
+      <p>Appears only while a screen recorder is running; click the red dot to stop it cleanly, or set <code>OBAR_RECORD_CMD</code> to run a custom command.</p>
+      <p><strong>Requires:</strong> <code>gpu-screen-recorder</code>, <code>wf-recorder</code> or <code>wl-screenrec</code>.</p>
     </article>
 
     <article class="module-doc" id="module-tray">
-      <h3><code>tray</code> <span class="slot">right by default</span></h3>
-      <p>Tray uses StatusNotifierItem and <code>com.canonical.dbusmenu</code> over the session bus. obar registers with an existing StatusNotifierWatcher, or acquires the watcher name itself and acts as host. Fresh installs start in hover drawer mode (<code>bar.tray_mode = "drawer"</code>) to keep the bar calm; middle-click toggles between the hover drawer and the normal always-visible icon row. Left-click activates an icon or opens its menu when the item sets <code>ItemIsMenu</code>; right-click opens the context menu. Passive items stay hidden unless launched with <code>-tray-show-passive</code>; a missing icon draws a dim placeholder instead of a hole in the chain.</p>
+      <h3><code>tray</code> <span class="slot">right · on by default</span></h3>
+      <p>Starts as a hover drawer (<code>bar.tray_mode = "drawer"</code>); middle-click to switch to an always-visible row (<code>"normal"</code>). Pass <code>-tray-show-passive</code> to include passive icons.</p>
+      <p><strong>Requires:</strong> session D-Bus (StatusNotifierItem + dbusmenu).</p>
     </article>
 
     <h2 id="group-system-usage">System and usage</h2>
 
     <article class="module-doc" id="module-updates">
-      <h3><span id="module-nix"></span><code>updates</code> <span class="slot">left column, enabled by default, labelled last update</span></h3>
-      <p>Fresh installs show the distribution icon alone at the far left. Updates shows whole days since the last real package upgrade and labels itself last update; right-click shows the age beside the distribution icon (<code>modules.labels</code>) and middle-click switches to text mode such as <code>update 8d</code> (<code>modules.text</code>). It auto-detects the distribution upgrade log and draws a Nerd Font distribution logo with a family and generic fallback chain: NixOS generations and <code>flake.lock</code>; Arch family <code>pacman.log</code>; Ubuntu and Debian family APT <code>history.log</code>; Fedora family DNF4/DNF5 history; Void <code>xbps</code> logs; and openSUSE <code>zypp/history</code>. Repository synchronisation never counts as an upgrade.</p>
-      <p>On NixOS it shows the age of the running nixpkgs revision with <code>flake.lock</code> fallback, and the card labels the date source as <code>nixpkgs revision</code>, <code>locked nixpkgs</code> or <code>flake.lock modified</code>, plus kept numbered generation dates. <code>rebuild pending</code> means the locked canonical nixpkgs revision differs from the running revision, not necessarily that it is newer. The CLI aliases are <code>last-update</code> and <code>nix</code>, and legacy config ID <code>nix</code> migrates to <code>updates</code>.</p>
-      <p>Thresholds are ok below 7 days, warning at 7 to 13 days and critical at 14 days or more. One inotify descriptor covers the family sources and the day count rolls over without disk reads; if inotify is unavailable, a 30-minute tick still refreshes. Unknown or unreadable sources show <code>--</code> in the critical tone.</p>
+      <h3><span id="module-nix"></span><code>updates</code> <span class="slot">left · on by default</span></h3>
+      <p>Shows your distro icon and days since the last system upgrade. Right-click to show the age beside the icon (<code>modules.labels</code>) or middle-click for text mode (<code>modules.text</code>).</p>
+      <p><strong>Requires:</strong> no external tools; reads native NixOS, Arch, Debian/Ubuntu, Fedora, Void or openSUSE upgrade logs.</p>
+      <figure class="shot" id="updates-figure" data-width="312">
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="Updates menu">
+          <img src="assets/screenshots/menu-updates.png" width="312" height="228" loading="lazy" decoding="async" alt="Updates card showing NixOS revision date and recent generations.">
+        </div>
+        <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
+      </figure>
     </article>
 
     <article class="module-doc" id="module-cpu">
-      <h3><code>cpu</code> <span class="slot">right column, off by default</span></h3>
-      <p>CPU refreshes from <code>/proc/stat</code> on the shared two-second tick while the module is enabled or its card is open; hiding the module and closing its card stops those probes. Left-click opens the read-only CPU card (<code>obar --menu cpu</code>): a total usage meter, a compact per-core vertical bar strip with up to 32 columns and max-bucketing beyond that, the 1/5/15-minute load averages, sysfs hwmon package temperature when present, and the top five processes. At 92% or above the label stays the same while the glyph and value take the danger tone. Right-click toggles the percentage beside the icon (<code>modules.labels</code>) and middle-click switches to text mode (<code>modules.text</code>); missing metrics show <code>--</code> or <code>cpu --</code>.</p>
+      <h3><code>cpu</code> <span class="slot">right · off by default</span></h3>
+      <p>Enable in the layout editor or add <code>"cpu"</code> to <code>modules.right</code>. Right-click for icon + percentage (<code>modules.labels</code>), middle-click for text-only (<code>modules.text</code>).</p>
+      <p><strong>Requires:</strong> no external tools (reads <code>/proc</code> and sysfs hwmon).</p>
+      <figure class="shot" id="cpu-figure" data-width="312">
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="CPU menu">
+          <img src="assets/screenshots/menu-cpu.png" width="312" height="286" loading="lazy" decoding="async" alt="CPU card showing total load, per-core bars, temperature and top processes.">
+        </div>
+        <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
+      </figure>
     </article>
 
     <article class="module-doc" id="module-memory">
-      <h3><code>memory</code> <span class="slot">right column, off by default</span></h3>
-      <p>Memory uses <code>MemTotal - MemAvailable</code> from <code>/proc/meminfo</code> on the shared tick and shows one decimal GiB; the bar has no colour threshold. Left-click opens the read-only Memory card (<code>obar --menu memory</code> or <code>ram</code>): a RAM meter, a swap bar whenever swap is configured, and the top five memory processes. Right-click toggles the GiB value beside the icon (<code>modules.labels</code>) and middle-click switches to text mode (<code>modules.text</code>). Unreadable memory shows <code>--</code> or <code>mem --</code>, and the card says <code>memory unavailable</code>.</p>
+      <h3><code>memory</code> <span class="slot">right · off by default</span></h3>
+      <p>Enable in the layout editor or add <code>"memory"</code> to <code>modules.right</code>. Right-click for icon + GiB (<code>modules.labels</code>), middle-click for text-only (<code>modules.text</code>).</p>
+      <p><strong>Requires:</strong> no external tools (reads <code>/proc/meminfo</code>).</p>
+      <figure class="shot" id="memory-figure" data-width="312">
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="Memory menu">
+          <img src="assets/screenshots/menu-memory.png" width="312" height="274" loading="lazy" decoding="async" alt="Memory card showing RAM, swap and top memory processes.">
+        </div>
+        <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
+      </figure>
     </article>
 
     <article class="module-doc" id="module-disk">
-      <h3><code>disk</code> <span class="slot">right column, off by default</span></h3>
-      <p>Disk samples the root filesystem <code>/</code> every 30 seconds on the shared tick, not every 2 seconds. Left-click opens the read-only Disk card (<code>obar --menu disk</code>), right-click toggles the used percentage beside the icon (<code>modules.labels</code>), and middle-click switches to text mode (<code>modules.text</code>). A header reads <code>used / total</code> with available space on the right above a segmented <code>/</code> meter: one calm tone per root-pool folder, a neutral other-used slice and a dark remaining track, with an amber or red override when space runs low. Sizes use binary units from <code>K</code> to <code>T</code> with one decimal below 100. <code>available</code> is the space writable by unprivileged users (statfs <code>Bavail</code>), not raw unused blocks.</p>
-      <p><code>disk.paths</code> is the single folder list, seeded with <code>~/Downloads</code>, <code>~/Desktop</code>, <code>~/Music</code>, <code>~/Pictures</code> and <code>~/Videos</code> and accepting up to six configured paths. Entries are sorted largest first; a folder on another filesystem still gets a row without joining the root pool. Btrfs subvolumes of one pool are grouped by backing device, nested paths are counted once, and <code>disk.paths = []</code> hides the folder section and skips the scan.</p>
+      <h3><code>disk</code> <span class="slot">right · off by default</span></h3>
+      <p>Enable in the layout editor or add <code>"disk"</code> to <code>modules.right</code>. Configure up to six folders in <code>disk.paths</code> (or set <code>disk.paths = []</code> to skip folder scanning).</p>
+      <p><strong>Requires:</strong> no external tools.</p>
+      <figure class="shot" id="disk-figure" data-width="312">
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="Disk menu">
+          <img src="assets/screenshots/menu-disk.png" width="312" height="226" loading="lazy" decoding="async" alt="Disk card showing root usage meter and top configured folders.">
+        </div>
+        <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
+      </figure>
     </article>
 
     <article class="module-doc" id="module-ai">
-      <h3><code>ai</code> <span class="slot">right column, off by default</span></h3>
-      <p>AI usage is a read-only client for <code>ai-usagebar usage --json</code>, schema v1, and requires <code>ai-usagebar</code> on <code>PATH</code> with configured accounts. The bar shows the automatic account's shortest positive window as a percentage when labels are enabled (right-click, <code>modules.labels</code>), falling back to the first metric. The glyph, not the number, takes the tone of the account's long-horizon metric, so a monthly limit at 92% reads as critical even when the five-hour window is low. Thresholds are warning at 75% or above and critical at 92% or above; middle-click text mode draws the label without the glyph.</p>
-      <p>AI usage refreshes when the module starts or first gains demand, on a five-minute tick, after system resume, when you open the card, and from the footer refresh control, with one read in flight. Card-open and resume reads share a 60-second floor measured from the last successful read; keeping the card open does not independently trigger a 60-second refresh, and a failed attempt waits for the five-minute tick. obar never reads credentials or calls providers; <code>ai-usagebar</code> handles accounts and network requests. Missing CLI shows <code>ai --</code> and a card message; failed reads keep stale numbers.</p>
+      <h3><code>ai</code> <span class="slot">right · off by default</span></h3>
+      <p>Enable in the layout editor or add <code>"ai"</code> to <code>modules.right</code>. Right-click for icon + percentage, middle-click for text-only.</p>
+      <p><strong>Requires:</strong> <code>ai-usagebar</code> on <code>PATH</code> with accounts set up via <code>ai-usagebar detect</code>.</p>
+      <figure class="shot" id="ai-figure" data-width="492">
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="AI usage menu">
+          <img src="assets/screenshots/menu-ai.png" width="492" height="243" loading="lazy" decoding="async" alt="AI usage card showing rolling and weekly quota bars.">
+        </div>
+        <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
+      </figure>
     </article>
 
     <article class="module-doc" id="module-github">
-      <h3><code>github</code> <span class="slot">right column, off by default</span></h3>
-      <p>GitHub uses authenticated <code>gh api</code> and requires <code>gh</code> on <code>PATH</code> signed in with notification access. It runs one <code>gh api</code> command at a time: notifications poll at a minimum interval of 120 seconds (adopting a longer GitHub <code>X-Poll-Interval</code> when advertised), and Activity refreshes every 30 minutes. Each subprocess is bounded by a 30-second timeout for notifications and 15 seconds for profile and activity reads. obar never reads, passes or logs the token. Right-click toggles the unread notification count beside the icon (<code>modules.labels</code>) and middle-click switches to text mode (<code>modules.text</code>). Zero dims the glyph and number without hiding the slot; a missing CLI, failed <code>gh auth status</code> or <code>-github=false</code> hides the module. A rate-limit response backs off instead of retrying in a loop.</p>
-      <p>The card has three independent tabs: Notifications, PRs &amp; Issues, and Social. Notifications lists threads with per-thread mark-read checks and a mark-all-read control; mark-all-read sends a PUT request, while per-thread mark-read sends PATCH requests so threads are marked read on the account. PRs &amp; Issues and Social clear only their visible feed locally until new events or newer updates arrive, and clearing one tab never touches another. Activity groups pull requests and issues and then stars and followers using one GraphQL query with a 15-second timeout. Clicking a notification row opens one client-validated <code>https://github.com/...</code> URL through <code>xdg-open</code> with a ten-second timeout.</p>
+      <h3><code>github</code> <span class="slot">right · off by default</span></h3>
+      <p>Enable in the layout editor or add <code>"github"</code> to <code>modules.right</code>. Right-click for unread count beside the icon; pass <code>-github=false</code> to disable for a session.</p>
+      <p><strong>Requires:</strong> <code>gh</code> signed in with the <code>notifications</code> scope (<code>gh auth login</code>) and <code>xdg-open</code> to open links.</p>
+      <figure class="shot" id="github-figure" data-width="492">
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="GitHub menu">
+          <img src="assets/screenshots/menu-github.png" width="492" height="303" loading="lazy" decoding="async" alt="GitHub card showing Notifications, PRs and Issues and Social tabs.">
+        </div>
+        <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
+      </figure>
     </article>
 
     <h2 id="group-connectivity-audio">Connectivity and audio</h2>
 
     <article class="module-doc" id="module-bluetooth">
-      <h3><code>bluetooth</code> <span class="slot">right by default</span></h3>
-      <p>Bluetooth reads BlueZ over the system D-Bus and requires <code>bluetoothd</code> and an adapter. Left-click opens the card to switch Bluetooth on or off, pair a device or manage saved devices; right-click toggles the connected device name beside the icon (<code>modules.labels</code>), and middle-click switches to text mode (<code>modules.text</code>). A check marks each connected device, and an unnamed devices row expands nearby devices that report no name. obar handles its own card-scoped pairing prompts and leaves the system's default pairing agent in place; keep the card open while pairing. Scanning refreshes up to every 15 seconds, skipping a refresh when connected audio is active or during a 30-second cooldown. Without BlueZ or an adapter the glyph hides, logs one line, and returns on <code>NameOwnerChanged</code> when BlueZ comes back.</p>
+      <h3><code>bluetooth</code> <span class="slot">right · on by default</span></h3>
+      <p>Click to toggle power, pair or connect devices. Right-click to show the connected device name beside the icon (<code>modules.labels</code>).</p>
+      <p><strong>Requires:</strong> BlueZ (<code>bluetoothd</code>) on the system D-Bus.</p>
+      <figure class="shot" id="bluetooth-figure" data-width="492">
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="Bluetooth menu">
+          <img src="assets/screenshots/menu-bluetooth.png" width="492" height="254" loading="lazy" decoding="async" alt="Bluetooth card showing connected earbuds and available devices.">
+        </div>
+        <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
+      </figure>
     </article>
 
     <article class="module-doc" id="module-wifi">
-      <h3><code>wifi</code> <span class="slot">right by default</span></h3>
-      <p>Wi-Fi reads NetworkManager over D-Bus and requires NetworkManager plus <code>libxkbcommon</code> for its inline WPA, WPA2 and WPA3 password prompt. Wireless strength uses five glyph steps: full at 60% and above, then 50, 40 and 15. A portal or limited connection uses the restricted glyph; disconnected or radio-off uses the off glyph. Right-click toggles the network SSID beside the icon (<code>modules.labels</code>) and middle-click switches to text mode (<code>modules.text</code>); Ethernet always keeps a text label, <code>eth &lt;ifname&gt;</code>. Unsaved WEP and enterprise networks are not configured from the card.</p>
-      <p>Left-click opens the network card. The header carries the radio switch and a rescan button with a spinner while a scan runs. A connected network gets a pinned row with a silver check after the name, a quiet band, IP and signal line, and disconnect and forget actions. Available networks show a saved badge and signal strength; open and saved networks activate directly. Opening the card never changes radio state.</p>
+      <h3><code>wifi</code> <span class="slot">right · on by default</span></h3>
+      <p>Click to scan, connect, enter WPA passwords or forget networks. Right-click to show the SSID beside the icon (<code>modules.labels</code>).</p>
+      <p><strong>Requires:</strong> NetworkManager on the system D-Bus.</p>
       <figure class="shot" id="wifi-figure" data-width="492">
-        <div class="figure-scroll" tabindex="0" role="region" aria-label="Native Wi-Fi menu capture, scroll horizontally if needed">
-          <img src="assets/screenshots/menu-wifi.png" width="492" height="334" loading="lazy" decoding="async" alt="Native Wi-Fi menu card showing the connected network Maple-5G and four available networks.">
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="Wi-Fi menu">
+          <img src="assets/screenshots/menu-wifi.png" width="492" height="334" loading="lazy" decoding="async" alt="Wi-Fi card showing connected and available networks.">
         </div>
         <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
-        <figcaption>Native Wi-Fi menu at 1:1 scale, border_radius = 14, with dim surfaces.</figcaption>
       </figure>
     </article>
 
     <article class="module-doc" id="module-volume">
-      <h3><code>volume</code> <span class="slot">right by default</span></h3>
-      <p>Volume uses PipeWire and WirePlumber through <code>wpctl</code> and <code>pactl</code>, and shares its backend with the OSD and device-switch toasts, so the OSD still works when the module is hidden. The default glyph uses three level ranges (below 33%, 33 to 65%, and 66% or above) plus an independent dedicated mute glyph; middle-click text mode shows <code>vol 42%</code>. Scrolling over the module steps the output level and raises the volume OSD; right-click toggles mute rather than a value label.</p>
-      <p>Left-click opens the card: one output box and one input box side by side, each with a level, mute control, device name and picker page, over a full-width applications box listing active playback streams with per-app level and mute. The current default device carries a silver check after its name with no selection band. Only app rows scroll, and opening the card reads cached snapshots without running a state-changing command.</p>
-      <p>When the default sink or source switches, obar posts an event-driven native replacement toast named <code>Audio output</code> or <code>Audio input</code>. This covers switches made outside the bar through <code>wpctl</code>, <code>pactl</code> or Bluetooth. Missing audio shows <code>vol --</code> or <code>audio unavailable</code>.</p>
-
-      <figure class="pond" id="volume-figure" data-width="472">
-        <div class="pond-stage">
-          <div class="pond-shot">
-            <div class="figure-scroll" tabindex="0" role="region" aria-label="Native Volume menu capture, scroll horizontally if needed">
-              <img src="assets/screenshots/menu-volume.png" width="472" height="288" loading="lazy" decoding="async" alt="Native Volume menu card with output and input device boxes and an applications box listing two streams.">
-            </div>
-          </div>
-          <div class="pond-gap" aria-hidden="true">
-            <span class="pond-leader" style="--y: 27.78%"></span>
-            <span class="pond-leader" style="--y: 51.74%"></span>
-          </div>
-          <dl class="pond-notes">
-            <div class="pond-note" style="--y: 27.78%">
-              <dt>Output / Input</dt>
-              <dd><strong>Output</strong>: speaker or headphone level. <strong>Input</strong>: microphone level.</dd>
-            </div>
-            <div class="pond-note" style="--y: 51.74%">
-              <dt>Applications</dt>
-              <dd>Per-stream volume and mute.</dd>
-            </div>
-          </dl>
+      <h3><code>volume</code> <span class="slot">right · on by default</span></h3>
+      <p>Click for output, input and per-app controls, scroll to adjust volume, right-click to mute, or middle-click for text mode (<code>modules.text</code>).</p>
+      <p><strong>Requires:</strong> PipeWire + WirePlumber (<code>wpctl</code> and <code>pactl</code>).</p>
+      <figure class="shot" id="volume-figure" data-width="472">
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="Volume menu">
+          <img src="assets/screenshots/menu-volume.png" width="472" height="288" loading="lazy" decoding="async" alt="Volume card with output, input and per-application sliders.">
         </div>
         <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
-        <figcaption>Native Volume menu at 1:1 scale, border_radius = 14, with dim surfaces.</figcaption>
       </figure>
     </article>
 
     <h2 id="group-battery-clock">Battery and clock</h2>
 
     <article class="module-doc" id="module-battery">
-      <h3><code>battery</code> <span class="slot">right by default</span></h3>
-      <p>Battery subscribes to UPower <code>PropertiesChanged</code> on the battery device and re-reads only the displayed values: <code>Percentage</code>, <code>State</code>, <code>NativePath</code> and the charge-threshold properties. There is no polling loop. The glyph uses a ten-step array from 0 to 90% plus a full glyph and a charging array; the <code>Charging</code> state takes sage green, while pending charge stays on the normal glyph and foreground, and at 10% or below the danger red wins even while plugged in. Right-click toggles the charge percentage beside the icon (<code>modules.labels</code>) and middle-click switches to text mode such as <code>bat 76%</code> (<code>modules.text</code>). A desktop with no battery has no reading and no charge-limit control. Left-click opens the Battery card.</p>
-
+      <h3><code>battery</code> <span class="slot">right · on by default</span></h3>
+      <p>Click for charge level, power profiles and charge limits. Right-click for icon + percentage (<code>modules.labels</code>), middle-click for text mode. See <a href="battery-power.html">Battery &amp; power</a> for <a id="battery-profiles" href="battery-power.html#profiles">profiles</a>, <a id="battery-threshold" href="battery-power.html#threshold">charge thresholds</a>, <a id="battery-udev" href="battery-power.html#udev">udev rules</a>, <a id="battery-degradation" href="battery-power.html#degradation">fallbacks</a> and <a id="battery-verify" href="battery-power.html#verify">verification</a>.</p>
+      <p><strong>Requires:</strong> UPower; optional <code>powerprofilesctl</code> for power modes.</p>
       <figure class="shot" id="battery-figure" data-width="288">
-        <div class="figure-scroll battery-wide" tabindex="0" role="region" aria-label="Native battery context capture, scroll horizontally if needed">
-          <img src="assets/screenshots/hero-battery.png" width="712" height="214" loading="lazy" decoding="async" alt="obar along the top of a blurred alpine dusk wallpaper with the Battery menu open showing 78 percent charge, Balanced power mode and an 80 percent charge limit.">
+        <div class="figure-scroll battery-wide" tabindex="0" role="region" aria-label="Battery menu in context">
+          <img src="assets/screenshots/hero-battery.png" width="712" height="214" loading="lazy" decoding="async" alt="Top bar with the Battery menu open.">
         </div>
-        <div class="figure-scroll battery-narrow" tabindex="0" role="region" aria-label="Narrow native battery context capture, scroll horizontally if needed">
-          <img class="hero-narrow" src="assets/screenshots/hero-battery-mobile.png" width="288" height="214" loading="lazy" decoding="async" alt="obar right-side controls with the Battery menu open at 78 percent charge, Balanced power mode and an 80 percent charge limit.">
+        <div class="figure-scroll battery-narrow" tabindex="0" role="region" aria-label="Battery menu">
+          <img class="hero-narrow" src="assets/screenshots/hero-battery-mobile.png" width="288" height="214" loading="lazy" decoding="async" alt="Right side of the bar with the Battery menu open.">
         </div>
         <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
-        <figcaption>Native Battery menu in context at 1:1 scale, border_radius = 14, with dim surfaces.</figcaption>
       </figure>
-
-      <p>Charge thresholds, power profiles, udev permissions, boot persistence and exact degradation behavior depend on your hardware and live in <a href="battery-power.html">Battery &amp; power</a>. Those dedicated sections replace the earlier summaries on this page:</p>
-      <ul class="cross-refs">
-        <li id="battery-profiles"><a href="battery-power.html#profiles">Power profiles</a>: <code>powerprofilesctl</code> modes available on this machine.</li>
-        <li id="battery-threshold"><a href="battery-power.html#threshold">Charge threshold</a>: writable sysfs presets or the UPower fallback.</li>
-        <li id="battery-udev"><a href="battery-power.html#udev">udev permissions</a>: grant write access to the threshold attribute.</li>
-        <li id="battery-degradation"><a href="battery-power.html#degradation">Graceful degradation</a>: what the card shows when hardware or services are missing.</li>
-        <li id="battery-verify"><a href="battery-power.html#verify">Verification</a>: commands to inspect sysfs, UPower and PolicyKit on your machine.</li>
-      </ul>
     </article>
 
     <article class="module-doc" id="module-clock">
-      <h3><code>clock</code> <span class="slot">right by default</span></h3>
-      <p>Clock wakes at minute boundaries and after <code>systemd-logind</code> reports a resume, so a late timer still paints the current minute. Left-click opens the month calendar: a Monday-first grid where today is a quiet neutral cell with no bottom rail and bright foreground text. Clicking the month or year title jumps back to today. Right-click opens the Notification Center, and Do Not Disturb lives in the bell and in <code>obar --notify dnd</code>. Because the calendar and Notification Center share one card surface, only one is open at a time.</p>
-      <p>Middle-click the clock or run <code>obar --menu timer</code> to open the timer card. Type a duration up to 24 hours and press Enter or Start: a bare number is minutes, and you can enter values such as <code>1h30m</code> or <code>05:00</code> for minutes and seconds. Reset clears the field and any error. A warm amber 2 px line shrinks toward the left along the edge facing the desktop, at the top of a bottom bar or the bottom of a top bar. Middle-click the clock again to see the exact time, pause, resume or cancel. Deadlines are suspend-aware on <code>CLOCK_BOOTTIME</code>; pausing freezes the line in gray, suspend time counts toward the deadline, and the completion alert stays visible until dismissed even during Do Not Disturb. Set <code>timer.progress = false</code> to hide the line while alarms still work.</p>
+      <h3><code>clock</code> <span class="slot">right · on by default</span></h3>
+      <p>Left-click for the calendar, middle-click for the countdown timer (set <code>timer.progress = false</code> to hide the progress line), or right-click for the Notification Center.</p>
+      <p><strong>Requires:</strong> no external tools.</p>
+      <figure class="shot" id="calendar-figure" data-width="372">
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="Calendar menu">
+          <img src="assets/screenshots/menu-calendar.png" width="372" height="307" loading="lazy" decoding="async" alt="Monthly calendar card.">
+        </div>
+        <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
+      </figure>
+      <figure class="shot" id="timer-figure" data-width="284">
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="Timer menu">
+          <img src="assets/screenshots/menu-timer.png" width="284" height="175" loading="lazy" decoding="async" alt="Countdown timer card with pause and cancel controls.">
+        </div>
+        <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
+      </figure>
     </article>
 
     <h2 id="group-wallpaper">Wallpaper picker</h2>
 
     <article class="module-doc" id="module-wallpaper">
-      <h3><code>wallpaper</code> <span class="slot">built-in picker, not a bar module</span></h3>
-      <p>Wallpaper is a built-in picker outside the fifteen-module count. Middle-click empty bar space or run <code>obar --wall</code> to open the 920×199 five-preview carousel: a borderless full-width search bar above a 208×117 centered focal card flanked by 160×90 side previews. Change wallpapers directly with <code>obar --wall open|next|prev|random|set &lt;index&gt;</code>. Put images in <code>~/Pictures/Wallpapers</code> or launch with <code>obar -wallpaper-dir /path/to/images</code>. Type to filter, scroll with a mouse wheel or a vertical or horizontal two-finger touchpad gesture, click a side preview to center it, then click the center image or press Enter to apply. You can browse without <code>swaybg</code>; install it on <code>PATH</code> to apply and restore wallpapers with <code>swaybg -o &lt;connector&gt; -i &lt;path&gt; -m fill</code>.</p>
-      <p>Without ImageMagick the built-in decoder handles sources up to 8 megapixels, while larger sources are skipped. The scanner reads only direct regular files and skips symlinks, subdirectories and images over 24 megapixels.</p>
-      <details class="disclosure">
-        <summary>Where obar looks for wallpapers</summary>
-        <p>Wallpaper discovery is resolved in-process and scans only the directories it resolves; there is no system-wide wallpaper scan. Precedence:</p>
-        <ul>
-          <li><strong>CLI:</strong> repeatable <code>-wallpaper-dir PATH</code> overrides configuration and the default for that session. Each non-empty path is expanded (<code>~</code> supported) and only existing directories are kept.</li>
-          <li><strong>Configuration:</strong> otherwise a non-empty <code>wallpaper.dir</code> is the single directory that is scanned.</li>
-          <li><strong>Default:</strong> otherwise <code>&lt;Pictures&gt;/Wallpapers</code>, where Pictures resolves from a non-empty <code>$XDG_PICTURES_DIR</code>, then the <code>XDG_PICTURES_DIR</code> assignment in <code>${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs</code>, then <code>~/Pictures</code>. A value that resolves to your home directory disables that Pictures setting and falls through.</li>
-        </ul>
-        <p>Only existing resolved directories are scanned; missing paths are skipped and symlinked duplicates are collapsed.</p>
-      </details>
+      <h3><code>wallpaper</code> <span class="slot">built-in picker</span></h3>
+      <p>Middle-click empty bar space or run <code>obar --wall</code> to search and apply images from <code>wallpaper.dir</code> (defaults to <code>~/Pictures/Wallpapers</code>; override with <code>-wallpaper-dir</code>).</p>
+      <p><strong>Requires:</strong> <code>swaybg</code> to apply wallpapers; optional ImageMagick for faster thumbnails.</p>
     </article>
-
-    <p>Every module is compiled in and wired through four packages. There is no runtime plugin API; the step-by-step path is in <a href="extending.html#why">Extending obar</a>. Right-click a label-capable module to show a value beside its icon (<code>modules.labels</code>) or middle-click any text-capable module to switch to text-only labels (<code>modules.text</code>) in <a href="configuration.html#module-settings">Configuration</a>.</p>
 
     <nav class="pager" aria-label="Previous and next">
       <a class="prev" href="configuration.html">
@@ -317,13 +321,13 @@
   <aside class="toc" aria-label="On this page">
     <p class="toc-label">On this page</p>
     <nav>
-      <a href="#anatomy">Bar anatomy</a>
+      <a href="#anatomy">The bar</a>
       <a href="#reference">Module index</a>
-      <a href="#group-workspaces-media">Workspaces and media</a>
-      <a href="#group-recording-tray">Recording and tray</a>
-      <a href="#group-system-usage">System and usage</a>
-      <a href="#group-connectivity-audio">Connectivity and audio</a>
-      <a href="#group-battery-clock">Battery and clock</a>
+      <a href="#group-workspaces-media">Workspaces &amp; media</a>
+      <a href="#group-recording-tray">Recording &amp; tray</a>
+      <a href="#group-system-usage">System &amp; usage</a>
+      <a href="#group-connectivity-audio">Connectivity &amp; audio</a>
+      <a href="#group-battery-clock">Battery &amp; clock</a>
       <a href="#group-wallpaper">Wallpaper picker</a>
     </nav>
   </aside>

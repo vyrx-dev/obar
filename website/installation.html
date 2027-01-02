@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Installation · obar</title>
-<meta name="description" content="Build obar from source with Go or Nix, start it with your Wayland compositor, and learn the first useful gestures.">
+<meta name="description" content="Install obar from packages, AUR, Nix or source, check optional tools and launch it with your Wayland compositor.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
 <script>
@@ -74,16 +74,14 @@
   <main class="content" id="main">
     <header class="page-head">
       <h1>Installation</h1>
-      <p class="lead">Build <code>obar</code> from a checkout with Go or Nix, start it with your compositor, and learn the first gestures.</p>
+      <p class="lead">Install a prebuilt package or build from source, check optional services, then launch <code>obar</code> from your compositor.</p>
       <p class="md-link"><a href="docs.md">View as Markdown</a></p>
     </header>
 
     <h2 id="requirements">Requirements</h2>
-    <p>Use a Linux Wayland compositor with <code>zwlr_layer_shell_v1</code>. All builds include subsets of Inter and CaskaydiaCove Nerd Font for text and icons. Full system fonts take priority. Building from source needs Go 1.27+ with cgo enabled, a C compiler, <code>pkg-config</code>, and development headers for FreeType, fontconfig and libxkbcommon.</p>
-    <p>Workspaces auto-detect Niri through <code>$NIRI_SOCKET</code>, Sway through <code>$SWAYSOCK</code>, and compositors that expose Wayland's <code>ext_workspace_manager_v1</code> protocol with activation enabled. On compositors without a workspace backend, the workspace row stays hidden while the rest of the bar runs; on multi-display setups, OSD placement then follows the last hovered bar. Niri and Sway have been tested hands-on on real desktops; see the <a href="index.html#planned">alpha testing matrix</a>.</p>
+    <p>Any Linux Wayland compositor with <code>zwlr_layer_shell_v1</code>. Workspaces auto-detect Niri (<code>$NIRI_SOCKET</code>), Sway (<code>$SWAYSOCK</code>) and <code>ext_workspace_manager_v1</code>. Fallback subsets of Inter and CaskaydiaCove Nerd Font are bundled; system fonts take priority when installed.</p>
 
     <h2 id="packages">Package availability</h2>
-    <p>Checked items are ready today; unchecked packaging channels are planned and tracked as releases roll out.</p>
     <div class="test-matrix">
       <div>
         <h3>Available</h3>
@@ -105,135 +103,93 @@
       </div>
     </div>
 
-    <h2 id="releases">Prebuilt packages &amp; AUR</h2>
-    <p>Download prebuilt Linux binaries and packages (<code>.tar.gz</code>, <code>.deb</code>, <code>.rpm</code>, <code>.pkg.tar.zst</code>) with SHA-256 checksums from <a href="https://github.com/vyrx-dev/obar/releases">GitHub Releases <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>.</p>
+    <h2 id="releases">Quick install</h2>
+    <p>Download <code>.tar.gz</code>, <code>.deb</code>, <code>.rpm</code> or <code>.pkg.tar.zst</code> from <a href="https://github.com/vyrx-dev/obar/releases">GitHub Releases <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>, or install via AUR or Nix:</p>
     <div class="code">
       <div class="code-head"><span>bash · Arch Linux (AUR)</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">yay -S obar-bin</code></pre>
     </div>
 
+    <h3 id="nix">Nix flake</h3>
     <div class="code">
-      <div class="code-head"><span>bash · go install</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">CGO_ENABLED=1 go install github.com/vyrx-dev/obar/cmd/obar@latest</code></pre>
+      <div class="code-head"><span>bash · Nix</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">nix profile install github:vyrx-dev/obar</code></pre>
     </div>
 
-    <h2 id="go">Install with Go or build from source</h2>
-    <p>Install the native C development headers for your distribution first, along with Go matching <code>go.mod</code> (1.27+):</p>
-
+    <h2 id="go">Build from source</h2>
+    <p>Needs Go 1.27+ with cgo, a C compiler, <code>pkg-config</code>, FreeType, fontconfig and <code>libxkbcommon</code> headers.</p>
     <div class="code">
       <div class="code-head"><span>bash · Arch Linux</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">sudo pacman -S --needed go base-devel pkgconf freetype2 fontconfig libxkbcommon</code></pre>
     </div>
-
     <div class="code">
       <div class="code-head"><span>bash · Debian / Ubuntu</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">sudo apt install build-essential pkg-config libfreetype-dev libfontconfig-dev fontconfig libxkbcommon-dev</code></pre>
     </div>
-    <p>If your distribution packages an older Go release, install Go 1.27+ from <a href="https://go.dev/dl/">go.dev/dl <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>.</p>
-
+    <p>Install Go 1.27+ from <a href="https://go.dev/dl/">go.dev/dl <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> if your distribution ships an older Go.</p>
     <div class="code">
       <div class="code-head"><span>bash · Fedora</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">sudo dnf install golang gcc pkgconf-pkg-config freetype-devel fontconfig-devel fontconfig libxkbcommon-devel</code></pre>
     </div>
-
     <div class="code">
       <div class="code-head"><span>bash · openSUSE</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">sudo zypper install go gcc pkg-config freetype2-devel fontconfig-devel fontconfig libxkbcommon-devel</code></pre>
     </div>
-
-    <p>Install directly onto your <code>GOBIN</code> / <code>~/go/bin</code> with <code>go install</code>:</p>
     <div class="code">
       <div class="code-head"><span>bash · go install</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">CGO_ENABLED=1 go install github.com/vyrx-dev/obar/cmd/obar@latest</code></pre>
     </div>
-
-    <p>Or clone the repository, compile with cgo enabled and install the binary onto your <code>PATH</code>:</p>
-    <div class="code">
-      <div class="code-head"><span>bash · build from clone</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">git clone https://github.com/vyrx-dev/obar
-cd obar
-CGO_ENABLED=1 go build -o obar ./cmd/obar
-install -Dm755 obar ~/.local/bin/obar</code></pre>
-    </div>
-    <p>Verify the binary with <code>obar -version</code>, then wire compositor autostart under <a href="#launching">Launch obar</a>.</p>
-
-    <h2 id="nix">Install or build with Nix</h2>
-    <p>On NixOS or any x86-64 Linux with Nix flakes enabled, the repository flake packages <code>obar</code> with the pinned Go toolchain, native libraries and <code>fc-match</code>.</p>
-    <div class="code">
-      <div class="code-head"><span>bash · Nix flake</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">nix profile install github:vyrx-dev/obar
-# or build from a local checkout:
-nix build</code></pre>
-    </div>
-    <p>A local <code>nix build</code> writes <code>./result/bin/obar</code>. To work on the code with the pinned development tools instead, enter the development shell:</p>
-    <div class="code">
-      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">nix develop
-CGO_ENABLED=1 go build -o obar ./cmd/obar</code></pre>
-    </div>
+    <p>Ensure <code>GOBIN</code> (or <code>~/go/bin</code>) is on your compositor's <code>PATH</code>.</p>
 
     <h2 id="setup">Check dependencies</h2>
-    <p>Run <code>obar --setup</code> to check enabled modules, fonts, wallpaper tools and links. Use <code>obar --setup --all</code> to include disabled modules such as AI and GitHub. Run the suggested fixes yourself. The report works before launch, leaves your config untouched and exits 0 even when tools are missing.</p>
-    <p>On first launch, obar can show one dismissible reminder for missing dependencies of enabled modules if it owns notifications. It records the check in <code>${XDG_STATE_HOME:-~/.local/state}/obar/setup-notified</code>. Run <code>obar --wiki services</code> for <a href="#services">service requirements</a>.</p>
+    <p>Run <code>obar --setup</code> (or <code>obar --setup --all</code> for disabled modules) to check fonts and optional tools without changing your config.</p>
 
     <h2 id="launching">Launch obar</h2>
-    <p>Start <code>obar</code> from your compositor's autostart path so it inherits <code>WAYLAND_DISPLAY</code>, <code>XDG_RUNTIME_DIR</code> and <code>DBUS_SESSION_BUS_ADDRESS</code> (and <code>NIRI_SOCKET</code> or <code>SWAYSOCK</code> when applicable).</p>
-
-    <p>Start the bar from the checkout:</p>
-    <div class="code">
-      <div class="code-head"><span>bash · start obar</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">./obar</code></pre>
-    </div>
+    <p>Start <code>obar</code> from your compositor so it inherits your Wayland and D-Bus session.</p>
 
     <h3 id="niri">Niri</h3>
-    <p>Add one line to your Niri config. <code>spawn-at-startup</code> runs the process after the compositor is ready.</p>
     <div class="code">
       <div class="code-head"><span>kdl · ~/.config/niri/config.kdl</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-kdl">spawn-at-startup "obar"</code></pre>
     </div>
 
     <h3 id="other-compositors">Hyprland and Sway</h3>
-    <p>Use the equivalent autostart hook in your compositor config. Hyprland 0.55 and later uses Lua in <code>~/.config/hypr/hyprland.lua</code>; Sway uses <code>exec</code>.</p>
     <div class="code">
-      <div class="code-head"><span>lua · ~/.config/hypr/hyprland.lua</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <div class="code-head"><span>lua · ~/.config/hypr/hyprland.lua (0.55+)</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-lua">hl.on("hyprland.start", function()
     hl.exec_cmd("obar")
 end)</code></pre>
     </div>
-    <p>Hyprland earlier than 0.55 reads <code>hyprland.conf</code> instead and uses <code>exec-once = obar</code>.</p>
+    <p>On Hyprland before 0.55, use <code>exec-once = obar</code> in <code>hyprland.conf</code>.</p>
     <div class="code">
       <div class="code-head"><span>bash · ~/.config/sway/config</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">exec obar</code></pre>
     </div>
 
-    <h2 id="first-steps">First interactions</h2>
-    <ol>
-      <li>Click the clock for the calendar, middle-click it for the timer, or right-click it for the Notification Center.</li>
-      <li>Right-click an empty space on the bar to open the <a href="configuration.html#layout-editor">layout editor</a> and enable extra modules. Middle-click empty space to open the wallpaper picker.</li>
-      <li>Right-click a supported icon module to show a value beside its icon, or middle-click it for text-only mode. Scroll vertically or horizontally over the workspace row to step, double-click empty space to toggle between translucent and opaque surfaces, or drag empty space between the top and bottom edges.</li>
-    </ol>
-    <p>Bind a command such as <code>obar --menu wifi</code> to a key in your compositor; run <code>obar --menu</code> for all card names, or see <a href="commands.html#ipc">Commands</a> for every one-shot command.</p>
+    <h2 id="first-steps">First steps</h2>
+    <ul>
+      <li>Right-click empty bar space to open the <a href="configuration.html#layout-editor">layout editor</a>; middle-click empty space for the wallpaper picker.</li>
+      <li>Double-click empty bar space to switch between translucent and opaque; drag empty space between the top and bottom edges.</li>
+      <li>Click the clock for the calendar, middle-click for the timer, or right-click for Notification Center.</li>
+    </ul>
 
-    <h2 id="services">Runtime tools by feature</h2>
-    <p>Install only what you use. A missing optional service hides its module or shows a placeholder instead of crashing the bar.</p>
+    <h2 id="services">Optional runtime tools</h2>
+    <p>Install only what you use. Missing tools hide their module or show a placeholder.</p>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Feature</th><th>What it needs</th></tr></thead>
+        <thead><tr><th>Feature</th><th>Requires</th></tr></thead>
         <tbody>
-          <tr><td>Audio and OSD</td><td>PipeWire and WirePlumber. <code>wpctl</code> controls levels; <code>pactl</code> and PipeWire's PulseAudio service provide devices, app streams and change events.</td></tr>
-          <tr><td>Media and tray</td><td>A session bus and an MPRIS player. Tray applications must support StatusNotifierItem and dbusmenu.</td></tr>
-          <tr><td>Network and Bluetooth</td><td>NetworkManager for networking and BlueZ for Bluetooth.</td></tr>
-          <tr><td>Power and battery</td><td>UPower for charge state and <code>powerprofilesctl</code> for power modes. Charge limits depend on hardware; see <a href="battery-power.html">Battery &amp; power</a>.</td></tr>
-          <tr><td>Wallpapers</td><td>Put images in <code>~/Pictures/Wallpapers</code>. ImageMagick speeds up previews; install <code>swaybg</code> to apply wallpapers.</td></tr>
-          <tr><td>GitHub</td><td>Install <code>gh</code> and run <code>gh auth login</code> with notification access.</td></tr>
-          <tr><td>AI usage</td><td>Run <code>ai-usagebar detect</code> to find accounts and verify them with <code>ai-usagebar usage --json</code>.</td></tr>
-          <tr><td>Recording</td><td>One of <code>gpu-screen-recorder</code>, <code>wf-recorder</code> or <code>wl-screenrec</code>. obar detects it and stops it natively on click; set <code>OBAR_RECORD_CMD</code> to override the click action.</td></tr>
-          <tr><td>Links</td><td><code>xdg-open</code> from <code>xdg-utils</code> opens documentation and support links.</td></tr>
+          <tr><td>Audio &amp; OSD</td><td>PipeWire + WirePlumber (<code>wpctl</code>, <code>pactl</code>)</td></tr>
+          <tr><td>Media &amp; tray</td><td>Session D-Bus, any MPRIS player, StatusNotifierItem apps</td></tr>
+          <tr><td>Wi-Fi &amp; Bluetooth</td><td>NetworkManager, BlueZ</td></tr>
+          <tr><td>Battery &amp; power</td><td>UPower; optional <code>powerprofilesctl</code> for power modes</td></tr>
+          <tr><td>Wallpapers</td><td><code>swaybg</code> to apply; optional ImageMagick for faster thumbnails</td></tr>
+          <tr><td>Recording</td><td><code>gpu-screen-recorder</code>, <code>wf-recorder</code> or <code>wl-screenrec</code></td></tr>
+          <tr><td>GitHub &amp; AI</td><td><code>gh</code> (<code>gh auth login</code>), <code>ai-usagebar</code> (<code>ai-usagebar detect</code>)</td></tr>
+          <tr><td>Links</td><td><code>xdg-open</code> (<code>xdg-utils</code>)</td></tr>
         </tbody>
       </table>
     </div>
-    <p><strong>NixOS:</strong> enable services such as <code>services.upower.enable</code> and <code>networking.networkmanager.enable</code> in your system configuration, and add command line tools to <code>environment.systemPackages</code> or your user profile.</p>
-    <p>To let obar own notifications, stop any other notification daemon. Only one process can own <code>org.freedesktop.Notifications</code> at a time; see <a href="notifications-osd.html#daemon">Notifications &amp; OSD</a>.</p>
 
     <nav class="pager" aria-label="Next page">
       <a class="next" href="configuration.html">
@@ -247,16 +203,13 @@ end)</code></pre>
     <p class="toc-label">On this page</p>
     <nav>
       <a href="#requirements">Requirements</a>
-      <a href="#packages">Package availability</a>
-      <a href="#releases">Prebuilt packages &amp; AUR</a>
-      <a href="#go">Install with Go or build from source</a>
-      <a href="#nix">Install or build with Nix</a>
+      <a href="#packages">Packages</a>
+      <a href="#releases">Quick install</a>
+      <a href="#go">Build from source</a>
       <a href="#setup">Check dependencies</a>
       <a href="#launching">Launch obar</a>
-      <a class="sub" href="#niri">Niri</a>
-      <a class="sub" href="#other-compositors">Hyprland and Sway</a>
-      <a href="#first-steps">First interactions</a>
-      <a href="#services">Runtime tools</a>
+      <a href="#first-steps">First steps</a>
+      <a href="#services">Optional tools</a>
     </nav>
   </aside>
 </div>

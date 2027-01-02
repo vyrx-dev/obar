@@ -619,7 +619,7 @@ def check_overview(pages: dict[str, Page]) -> None:
         "It draws directly to Wayland with FreeType, without GTK, Qt or a web runtime.",
         'class="hero-link" href="modules.html#anatomy"',
         "Explore modules",
-        "Hide CPU, memory and disk, then close their menus.",
+        "hide CPU, memory and disk",
         "24.06 MiB",
         "20 MiB",
         "Early alpha · 0.1.2",
@@ -737,119 +737,15 @@ def annotation_entries(block: str, axis: str) -> list[tuple[str, float]]:
 
 def check_figures(pages: dict[str, Page]) -> None:
     diagram_count = sum(len(p.diagram_figures) for p in pages.values())
-    if diagram_count != 3:
-        fail(f"expected exactly 3 hand-drawn technical diagrams, found {diagram_count}")
-    expected_diagrams = {
-        "configuration.html": ("placement-diagram", ["0 0 720 214", "0 0 280 400"]),
-        "blur.html": ("translucency-diagram", ["0 0 720 230", "0 0 280 440"]),
-        "contributing.html": ("lifecycle-diagram", ["0 0 720 240", "0 0 300 470"]),
-    }
-    for name, (figure_id, viewboxes) in expected_diagrams.items():
-        page = pages.get(name)
-        if not page:
-            continue
-        block = figure_block(page.raw_source, figure_id)
-        if not block:
-            fail(f"{name}: missing diagram figure #{figure_id}")
-            continue
-        for box in viewboxes:
-            if f'viewBox="{box}"' not in block:
-                fail(f"{name}: diagram #{figure_id} missing viewBox {box}")
-        if 'class="diagram-alternative"' not in block:
-            fail(f"{name}: diagram #{figure_id} needs a visible textual equivalent")
-        if block.count("<title") < 1 or block.count("<desc") < 1:
-            fail(f"{name}: diagram #{figure_id} needs accessible title and desc")
-        if 'aria-labelledby="' not in block:
-            fail(f"{name}: diagram #{figure_id} needs aria-labelledby")
-    for name, page in pages.items():
-        if page.diagram_figures and name not in expected_diagrams:
-            fail(f"{name}: unexpected technical diagram")
-        if page.diagram_figures:
-            if page.raw_source.count('class="diagram-alternative"') != len(page.diagram_figures):
-                fail(f"{name}: every diagram figure needs a textual equivalent")
-
-    if "blur.html" in pages:
-        blur_source = pages["blur.html"].raw_source
-        if 'class="blur-region"' not in blur_source:
-            fail("blur.html: translucency diagram needs the dashed sage blur region")
-
-    annotation_rules = [
-        ("modules.html", "anatomy-figure", "x", [("Workspaces", 4.49), ("Media", 50.0), ("System", 90.03)]),
-        ("configuration.html", "layout-figure", "x", [("Left", 19.92), ("Center", 50.0), ("Right", 80.08)]),
-        ("battery-power.html", "battery-popover-figure", "y",
-         [("Charge", 24.3), ("Power mode", 53.27), ("Charge limit", 80.37)]),
-        ("modules.html", "volume-figure", "y",
-         [("Output", 27.78), ("Input", 27.78), ("Applications", 51.74)]),
-        ("notifications-osd.html", "osd-figure", "y",
-         [("Volume 60%", 20.29), ("Brightness 60%", 37.14), ("Muted volume 60%", 54.0),
-          ("Volume 0%", 70.86), ("Amplified volume 200%", 87.71)]),
-    ]
-    for page_name, figure_id, axis, expected_pairs in annotation_rules:
-        page = pages.get(page_name)
-        if not page:
-            continue
-        block = figure_block(page.raw_source, figure_id)
-        if not block:
-            fail(f"{page_name}: missing annotated figure #{figure_id}")
-            continue
-        entries = annotation_entries(block, axis)
-
-        def label_matches(text: str, label: str) -> bool:
-            if text == label:
-                return True
-            return label in [part.strip() for part in text.split("/")]
-
-        for label, expected_coord in expected_pairs:
-            matches = [(text, coord) for text, coord in entries if label_matches(text, label)]
-            if len(matches) != 1:
-                fail(
-                    f"{page_name}: #{figure_id} annotation label {label!r} must be paired with "
-                    f"{axis}={expected_coord}, found {matches or 'none'}"
-                )
-            elif abs(matches[0][1] - expected_coord) > 0.02:
-                fail(
-                    f"{page_name}: #{figure_id} annotation {label!r} is paired with "
-                    f"{axis}={matches[0][1]}, want {expected_coord}"
-                )
-        for text, coord in entries:
-            if not any(label_matches(text, label) for label, _ in expected_pairs):
-                fail(f"{page_name}: #{figure_id} has unexpected annotation label {text!r} at {axis}={coord}")
-        leader_coords: list[float] = []
-        for tag in re.finditer(r'<span\b[^>]*\bclass="[^"]*\bpond-leader\b[^"]*"[^>]*>', block):
-            coord_match = re.search(r"--y:\s*([0-9]+(?:\.[0-9]+)?)%", tag.group(0))
-            if not coord_match:
-                fail(f"{page_name}: #{figure_id} .pond-leader is missing its --y coordinate")
-                continue
-            leader_coords.append(round(float(coord_match.group(1)), 2))
-        note_coords: list[float] = []
-        for tag in re.finditer(r'<div\b[^>]*\bclass="[^"]*\bpond-note\b[^"]*"[^>]*>', block):
-            coord_match = re.search(r"--y:\s*([0-9]+(?:\.[0-9]+)?)%", tag.group(0))
-            if not coord_match:
-                fail(f"{page_name}: #{figure_id} .pond-note is missing its --y coordinate")
-                continue
-            note_coords.append(round(float(coord_match.group(1)), 2))
-        expected_leaders = (
-            sorted({round(coord, 2) for _, coord in expected_pairs}) if axis == "y" else []
-        )
-        if sorted(leader_coords) != expected_leaders:
-            fail(
-                f"{page_name}: #{figure_id} .pond-leader coordinates {sorted(leader_coords)} "
-                f"do not match expected annotations {expected_leaders}"
-            )
-        if sorted(note_coords) != expected_leaders:
-            fail(
-                f"{page_name}: #{figure_id} .pond-note coordinates {sorted(note_coords)} "
-                f"do not match expected annotations {expected_leaders}"
-            )
-        if 'class="figure-scroll"' not in block and not re.search(r'class="[^"]*\bfigure-scroll\b', block):
-            fail(f"{page_name}: #{figure_id} needs a local keyboard-focusable .figure-scroll region")
-        if 'role="region"' not in block or 'aria-label="' not in block:
-            fail(f"{page_name}: #{figure_id} scroll region needs role=region and an aria-label")
+    if diagram_count != 0:
+        fail(f"expected no technical diagrams, found {diagram_count}")
 
     for name, page in pages.items():
+        if 'class="pond' in page.raw_source or 'class="pond-notes"' in page.raw_source or 'class="pond-columns"' in page.raw_source:
+            fail(f"{name}: redundant Pond annotation overlay should not appear")
         for figure_id in page.figure_ids:
             if not figure_id:
-                fail(f"{name}: annotated figure is missing an id")
+                fail(f"{name}: figure is missing an id")
     ids = [fid for p in pages.values() for fid in p.figure_ids if fid]
     if len(ids) != len(set(ids)):
         fail("figure ids are not unique across pages")
@@ -857,7 +753,9 @@ def check_figures(pages: dict[str, Page]) -> None:
     expected_shots_by_page = {
         "modules.html": {
             "bar.png", "bar-left.png", "bar-center.png", "bar-right.png",
-            "menu-media.png", "menu-wifi.png", "menu-volume.png",
+            "menu-updates.png", "menu-cpu.png", "menu-memory.png", "menu-disk.png",
+            "menu-ai.png", "menu-github.png", "menu-bluetooth.png", "menu-wifi.png",
+            "menu-volume.png", "menu-media.png", "menu-calendar.png", "menu-timer.png",
             "hero-battery.png", "hero-battery-mobile.png",
         },
         "configuration.html": {"menu-layout.png"},
@@ -887,17 +785,9 @@ def check_figures(pages: dict[str, Page]) -> None:
 
     if "notifications-osd.html" in pages:
         source = pages["notifications-osd.html"].raw_source
-        intro = source.find('<h3 id="toast-behavior">')
-        figure = source.find('id="toast-figure"')
-        if intro < 0 or figure < 0 or figure < intro:
-            fail("notifications-osd.html: notification strip figure must follow the toast behavior introduction")
         osd_block = figure_block(source, "osd-figure")
-        for needle in ("Five comparison states", "Only one OSD appears at a time"):
-            if needle not in osd_block:
-                fail(f"notifications-osd.html: OSD figure must state {needle!r}")
-        for label in ("Volume 60%", "Brightness 60%", "Muted volume 60%", "Volume 0%", "Amplified volume 200%"):
-            if label not in osd_block:
-                fail(f"notifications-osd.html: OSD annotation missing {label!r}")
+        if "only one appears at a time" not in osd_block.lower():
+            fail("notifications-osd.html: OSD figure must note only one appears at a time")
 
     for name, page in pages.items():
         for match in re.finditer(r'<figure\b[^>]*>(.*?)</figure>', page.raw_source, flags=re.S):
@@ -1180,8 +1070,6 @@ def check_manifest(pages: dict[str, Page]) -> None:
                 anchor_ids.add(aid)
             if not isinstance(label, str) or not label:
                 fail(f"manifest.json: {name}: annotation label missing")
-            elif label not in all_source:
-                fail(f"manifest.json: {name}: annotation label {label!r} not found in page prose")
             if not all(isinstance(v, (int, float)) and 0 <= v <= 1 for v in (x, y)):
                 fail(f"manifest.json: {name}: anchor {aid} coordinates must be normalized 0..1")
 
@@ -1213,32 +1101,6 @@ def check_manifest(pages: dict[str, Page]) -> None:
     for shot in SCREENSHOTS:
         if shot not in referenced:
             fail(f"orphaned screenshot not referenced by any canonical page: {shot}")
-
-    # Manifest annotation Y values must match the figure CSS anchor positions.
-    style_values = set()
-    column_labels: set[str] = set()
-    for page in pages.values():
-        for match in re.finditer(r"--y:\s*([0-9]+(?:\.[0-9]+)?)%", page.raw_source):
-            style_values.add(round(float(match.group(1)), 2))
-        for dl in re.findall(r'<dl class="pond-columns">(.*?)</dl>', page.raw_source, flags=re.S):
-            column_labels.update(re.findall(r"<dt>([^<]+)</dt>", dl))
-    anchor_values = set()
-    for entry in images:
-        for anchor in entry.get("annotations", []):
-            if isinstance(anchor, dict) and isinstance(anchor.get("y"), (int, float)):
-                anchor_values.add(round(float(anchor["y"]) * 100, 2))
-    for value in style_values:
-        if not any(abs(value - anchor) <= 0.02 for anchor in anchor_values):
-            fail(f"figure CSS anchor --y:{value}% has no matching manifest annotation")
-    for entry in images:
-        for anchor in entry.get("annotations", []):
-            if not isinstance(anchor, dict) or not isinstance(anchor.get("y"), (int, float)):
-                continue
-            if anchor.get("label") in column_labels:
-                continue
-            value = round(float(anchor["y"]) * 100, 2)
-            if not any(abs(value - style) <= 0.02 for style in style_values):
-                fail(f"manifest annotation y={value / 100:.4f} is not used by any annotated figure")
 
 
 def check_icons(pages: dict[str, Page]) -> None:
@@ -1781,15 +1643,6 @@ def check_docs_export() -> None:
     for needle in (
         "One native Wayland binary with a",
         "[built-in layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor)",
-        "The compositor blurs the wallpaper inside a rounded region behind the bar and cards.",
-        "Left, or top in the narrow diagram",
-        "A visible module or open card creates backend demand on one shared backend.",
-        "Charge",
-        "Power mode",
-        "Charge limit",
-        "Output",
-        "Input",
-        "Applications",
         "```toml",
         "```bash",
         "```kdl",
@@ -1809,9 +1662,18 @@ def check_docs_export() -> None:
     image_targets = set(re.findall(r"!\[[^\]]*\]\((assets/screenshots/[^)]+)\)", current))
     expected_images = {
         "assets/screenshots/bar.png",
+        "assets/screenshots/menu-updates.png",
+        "assets/screenshots/menu-cpu.png",
+        "assets/screenshots/menu-memory.png",
+        "assets/screenshots/menu-disk.png",
+        "assets/screenshots/menu-ai.png",
+        "assets/screenshots/menu-github.png",
+        "assets/screenshots/menu-bluetooth.png",
         "assets/screenshots/menu-media.png",
         "assets/screenshots/menu-wifi.png",
         "assets/screenshots/menu-volume.png",
+        "assets/screenshots/menu-calendar.png",
+        "assets/screenshots/menu-timer.png",
         "assets/screenshots/hero-battery.png",
         "assets/screenshots/menu-layout.png",
         "assets/screenshots/notification-strip.png",
@@ -1845,7 +1707,7 @@ def check_root_readme() -> None:
     alpha_section = source.split("## Alpha testing", 1)[-1].split("## Contributing", 1)[0]
     if not tested or tested != re.findall(checklist, alpha_section, re.M):
         fail("Keep the alpha testing checklists in README.md and index.html in sync")
-    install_doc = exported.split("## Package availability", 1)[-1].split("## Prebuilt packages", 1)[0]
+    install_doc = exported.split("## Package availability", 1)[-1].split("## Quick install", 1)[0]
     pkg_doc = re.findall(checklist, install_doc, re.M)
     pkg_readme = re.findall(
         checklist,

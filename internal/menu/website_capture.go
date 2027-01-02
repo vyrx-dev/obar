@@ -3,6 +3,8 @@
 package menu
 
 import (
+	"time"
+
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/websitecapture"
@@ -103,6 +105,59 @@ func RenderWebsiteCard(width, maxHeight, scale int32, faces *render.FaceSet, anc
 		Width:   m.cardWidth,
 		Height:  m.height,
 		Rows:    rows,
+	}
+	m.mu.Unlock()
+	return card
+}
+
+// RenderWebsiteCalendar renders a settled month page for the fixed capture
+// clock through the production calendar draw path. The production clock menu
+// keeps theme.MenuMaxCardHeight and the shared bar inset; configure runs before
+// layout so the caller applies the same options as cmd/obar.
+func RenderWebsiteCalendar(now time.Time, scale int32, faces *render.FaceSet, anchor Anchor, configure func(*Menu)) *WebsiteCard {
+	if scale < 1 {
+		scale = 1
+	}
+	m := &Menu{
+		cardWidth:       theme.CalendarMenuWidth,
+		iconColumn:      theme.MenuIconColumn,
+		maxHeight:       theme.MenuMaxCardHeight,
+		scale:           scale,
+		faces:           faces,
+		placement:       theme.BarPlacement{Position: theme.BarTop, Height: theme.BarHeight},
+		background:      theme.MenuBackground,
+		anchor:          anchor,
+		hover:           -1,
+		calendarHover:   -1,
+		actionHoverSlot: 0,
+		calendar:        &calendarState{month: calendarMonthStart(now)},
+		open:            true,
+	}
+	m.progress.Store(1000)
+	m.content.Store(1000)
+	if configure != nil {
+		configure(m)
+	}
+
+	m.mu.Lock()
+	m.height = m.clampedCardHeightLocked(Header{}, nil)
+	m.surfaceW, m.surfaceH = m.cardWidth, m.height
+	m.padX.Store(0)
+	m.padY.Store(0)
+	m.clampScrollLocked()
+	m.publishDrawStateLocked()
+
+	surface := websitecapture.NewSurface(m.cardWidth, m.height, scale)
+	func() {
+		previous := calendarNow
+		calendarNow = func() time.Time { return now }
+		defer func() { calendarNow = previous }()
+		m.draw(surface.Pix, surface.Width, surface.Height, surface.Stride(), scale)
+	}()
+	card := &WebsiteCard{
+		Surface: surface,
+		Width:   m.cardWidth,
+		Height:  m.height,
 	}
 	m.mu.Unlock()
 	return card

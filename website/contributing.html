@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Contributing · obar</title>
-<meta name="description" content="Contributing to obar: ways to help, documentation, architecture, package map, engineering invariants, verification gates, benchmark evidence, testing and licensing.">
+<meta name="description" content="Build obar locally, run verification gates and follow the project invariants when contributing.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
 <script>
@@ -74,258 +74,55 @@
   <main class="content" id="main">
     <header class="page-head">
       <h1>Contributing</h1>
-      <p class="lead">Report a bug, test obar on your desktop or help us reduce memory and CPU use.</p>
+      <p class="lead">Bug fixes, compositor reports, docs improvements and resource optimizations are welcome. Discuss new features in <a href="https://github.com/vyrx-dev/obar/discussions/categories/ideas">Ideas <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> first.</p>
       <p class="md-link"><a href="docs.md">View as Markdown</a></p>
     </header>
 
-    <h2 id="help">Ways to contribute</h2>
-    <p>We’re focusing on fixes, compatibility and resource use. No new features are planned. Share proposals in <a href="https://github.com/vyrx-dev/obar/discussions/categories/ideas">Ideas <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> before writing code.</p>
-    <ul>
-      <li>Report a bug with the compositor, version, affected module and whether it survives an opaque and dim toggle. See <a href="troubleshooting.html#report">Reporting an issue</a>.</li>
-      <li>Improve this documentation or the wiki so the next reader has an easier time.</li>
-      <li>Review a pull request for hidden timers, unbounded work, theme drift or missing cleanup.</li>
-      <li>Fix a bug, add a regression test or measure idle use before and after an optimization.</li>
+    <h2 id="invariants">Core invariants</h2>
+    <ul id="architecture">
+      <li><strong>Single theme source:</strong> keep colours, radii, spacing and durations in <code>internal/theme/theme.go</code>.</li>
+      <li><strong>Event-driven idle:</strong> use D-Bus signals, inotify, <code>poll(2)</code> or compositor events. No per-module polling loops; closed cards, hidden OSDs and empty notification strips hold zero timers and zero buffers; unchanged snapshots skip repaints.</li>
+      <li id="packages"><strong>Wayland thread safety:</strong> hold <code>Client.WlLock()</code> around Wayland requests and proxy lookups; keep <code>ReadMsg()</code> outside the lock; serialize FreeType calls on <code>ftMu</code>.</li>
+      <li><strong>Fail quietly:</strong> a missing optional service hides its module or shows a placeholder and logs once.</li>
+      <li id="skills"><strong>Bounded I/O:</strong> pass <code>exec.CommandContext</code> timeouts on subprocesses, cap <code>config.toml</code> at 1 MiB and IPC lines at 4096 bytes.</li>
     </ul>
+    <p>See <a id="extending" href="extending.html">Extending obar</a> for module wiring (<a id="extending-anatomy" href="extending.html#anatomy">anatomy</a>, <a id="extending-renderer" href="extending.html#renderer">renderer</a>, <a id="extending-schema" href="extending.html#schema">schema</a>, <a id="extending-bar" href="extending.html#bar">bar</a>, <a id="extending-input" href="extending.html#input">input</a>, <a id="extending-backend" href="extending.html#backend">backend</a>, <a id="extending-tests" href="extending.html#tests">tests</a>, <a id="extending-checklist" href="extending.html#checklist">checklist</a>).</p>
 
-    <h2 id="documentation">Improve the documentation</h2>
-    <p>The website is plain semantic HTML5, one stylesheet and one small vanilla script under <code>website/</code>. There is no framework, build step or third-party request. Update the canonical page you are changing, keep configuration examples aligned with the real defaults in <code>internal/settings</code>, then regenerate the Markdown export and run the website checks.</p>
-    <div class="code">
-      <div class="code-head"><span>bash · website checks</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">python3 website/tools/export_docs.py
-python3 website/tools/export_docs.py --check
-python3 website/tools/check.py
-node --check website/assets/site.js
-git diff --check</code></pre>
-    </div>
-    <p>See <code>website/README.md</code> for the page structure, native screenshots and validation steps.</p>
-
-    <h2 id="architecture">When work happens</h2>
-    <figure class="diagram" id="lifecycle-diagram">
-      <div class="diagram-wide">
-        <svg viewBox="0 0 720 240" role="img" aria-labelledby="lifecycle-title lifecycle-desc">
-          <title id="lifecycle-title">obar's demand-driven lifecycle</title>
-          <desc id="lifecycle-desc">A visible bar module or an open card creates backend demand on one shared backend, which paints a native repaint only when the snapshot changes. An unchanged snapshot skips the repaint, and a closed card holds zero timers and buffers.</desc>
-          <g class="sketch">
-            <path d="M58 52 C82 51.7 118 52.3 142 52 C143.2 52 144 53 144 54.2 L143.6 72.5 C143.6 73.5 142.8 74.2 141.6 74.2 L59.4 74 C58.2 74 58 73.2 58 72 L58.3 54 C58.3 53 58.8 52 59.5 52"/>
-            <path d="M67 59 L87 59 L107 59 M67 66 L95 66 L123 66" class="sage-stroke"/>
-            <path d="M82 164 C94 163.7 116 164.3 128 164 C129 164 130 165 130 166 L129.6 194 C129.6 195 128.8 195.5 128 195.5 L83.5 195.2 C82.7 195.2 82 194.5 82 193.6 L82.3 166 C82.3 165 82.8 164 83.4 164"/>
-            <path d="M91 173 L119 173 M91 182 L112 182" class="sage-stroke"/>
-            <circle cx="350" cy="116" r="13"/>
-            <circle cx="350" cy="116" r="3.4" class="filled-node"/>
-            <path d="M614 98 C644 97.7 676 98.3 688 98 C689.4 98 690 99 690 100.4 L689.6 132.5 C689.6 133.8 688.7 134.4 687.5 134.4 L615.5 134 C614.2 134 614 133.2 614 132 L614.3 100 C614.3 98.8 614.8 98 615.6 98"/>
-            <path d="M624 108 L658 108 M624 118 L670 118 M624 126 L650 126" class="sage-stroke"/>
-          </g>
-          <g class="sage-stroke">
-            <path d="M164 72 C216 82 262 98 328 111"/>
-            <path d="M316 103 L330 111 L317 120" fill="none"/>
-            <path d="M166 174 C220 162 266 140 328 124"/>
-            <path d="M316 115 L330 124 L317 132" fill="none"/>
-            <path d="M366 116 C430 116.3 510 115.7 585 116"/>
-            <path d="M570 108 L585 116 L570 125" fill="none"/>
-          </g>
-          <text class="diagram-label" x="100" y="34" text-anchor="middle">Visible module</text>
-          <text class="diagram-label" x="106" y="222" text-anchor="middle">Open card</text>
-          <text class="diagram-label" x="350" y="84" text-anchor="middle">Shared backend</text>
-          <text class="diagram-label" x="350" y="164" text-anchor="middle">backend demand</text>
-          <text class="diagram-label" x="650" y="78" text-anchor="middle">Native repaint</text>
-          <text class="diagram-label" x="545" y="150" text-anchor="middle">unchanged snapshot: skip repaint</text>
-          <text class="diagram-label" x="500" y="198" text-anchor="middle">closed card: zero timers and buffers</text>
-        </svg>
-      </div>
-      <div class="diagram-narrow">
-        <svg viewBox="0 0 300 470" role="img" aria-labelledby="lifecycle-narrow-title lifecycle-narrow-desc">
-          <title id="lifecycle-narrow-title">obar's demand-driven lifecycle</title>
-          <desc id="lifecycle-narrow-desc">Vertical lifecycle: visible module or open card creates backend demand, the shared backend paints a native repaint only when the snapshot changes, and a closed card holds zero timers and buffers.</desc>
-          <g class="sketch">
-            <path d="M78 30 C108 29.7 162 30.3 190 30 C191.4 30 192 31 192 32.2 L191.6 52.5 C191.6 53.5 190.8 54.2 189.6 54.2 L79.4 54 C78.2 54 78 53.2 78 52 L78.3 32 C78.3 31 78.8 30 79.5 30"/>
-            <path d="M88 38 L110 38 L132 38 M88 46 L118 46" class="sage-stroke"/>
-            <path d="M108 92 C128 91.6 162 92.4 182 92 C183 92 184 93 184 94 L183.6 132 C183.6 133 182.8 133.5 182 133.5 L109.5 133.2 C108.7 133.2 108 132.5 108 131.6 L108.3 94 C108.3 93 108.8 92 109.5 92"/>
-            <path d="M119 102 L171 102 M119 113 L155 113" class="sage-stroke"/>
-            <circle cx="150" cy="200" r="13"/>
-            <circle cx="150" cy="200" r="3.4" class="filled-node"/>
-            <path d="M90 342 C128 341.7 180 342.3 210 342 C211.4 342 212 343 212 344.4 L211.6 382.5 C211.6 383.8 210.7 384.4 209.5 384.4 L91.5 384 C90.2 384 90 383.2 90 382 L90.3 344 C90.3 342.8 90.8 342 91.6 342"/>
-            <path d="M103 354 L150 354 M103 365 L178 365 M103 375 L160 375" class="sage-stroke"/>
-          </g>
-          <g class="sage-stroke">
-            <path d="M100 54 C56 82 64 150 136 194"/>
-            <path d="M116 178 L136 194 L120 200" fill="none"/>
-            <path d="M150 134 C150 150 150 166 150 186"/>
-            <path d="M142 176 L150 188 L158 176" fill="none"/>
-            <path d="M150 214 C150 254 150 294 150 328"/>
-            <path d="M142 318 L150 330 L158 318" fill="none"/>
-          </g>
-          <text class="diagram-label" x="150" y="20" text-anchor="middle">Visible module</text>
-          <text class="diagram-label" x="150" y="80" text-anchor="middle">Open card</text>
-          <text class="diagram-label" x="170" y="198">Shared backend</text>
-          <text class="diagram-label" x="170" y="220">backend demand</text>
-          <text class="diagram-label" x="150" y="412" text-anchor="middle">Native repaint</text>
-          <text class="diagram-label" x="150" y="438" text-anchor="middle">unchanged snapshot: skip repaint</text>
-          <text class="diagram-label" x="150" y="460" text-anchor="middle">closed card: zero timers and buffers</text>
-        </svg>
-      </div>
-      <p class="diagram-alternative">A visible module or open card creates backend demand on one shared backend. Only changed snapshots repaint; an unchanged snapshot skips the repaint, and a closed card holds zero timers and buffers.</p>
-      <figcaption>Demand-driven module lifecycle. The volume OSD shares the audio backend, so hiding the volume module keeps audio demand alive for the OSD.</figcaption>
-    </figure>
-    <p>Backend demand comes from both visible layout modules and open cards. A closed menu releases its card-scoped backend, and an unchanged snapshot skips the Wayland commit entirely. The shared audio backend keeps answering the volume OSD even when the volume module is hidden, because the OSD is still a visible consumer.</p>
-
-    <h2 id="packages">Package map</h2>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Path</th><th>Responsibility</th></tr></thead>
-        <tbody>
-          <tr><td><code>cmd/obar/</code></td><td>Entry point, CLI flags, IPC server, event loop, module and card wiring.</td></tr>
-          <tr><td><code>internal/ipc/</code></td><td>Unix socket transport with bounded lines, deadlines and one-shot commands.</td></tr>
-          <tr><td><code>internal/wl/</code></td><td>Wayland client, <code>wl_shm</code> buffers, <code>LayerSurface</code>, seat and pointer routing, <code>RoundedBlurRects</code>, blur capability gating and <code>ext_workspace_manager_v1</code> tracking.</td></tr>
-          <tr><td><code>internal/wl/proto/</code></td><td>Committed generated bindings for <code>zwlr_layer_shell_v1</code>, <code>ext_background_effect_v1</code> and <code>ext_workspace_v1</code>.</td></tr>
-          <tr><td><code>internal/render/</code></td><td>Canvas, FreeType and fontconfig text, supersampled rounded rects and strokes, easing, ellipsis.</td></tr>
-          <tr><td><code>internal/theme/</code></td><td>Palette, radii, spacing, motion and surface opacity.</td></tr>
-          <tr><td><code>internal/bar/</code></td><td>Per-output bar surface, three-section layout, atomic hit boxes, drag and double-click gestures.</td></tr>
-          <tr><td><code>internal/modules/</code></td><td>One renderer file per bar module.</td></tr>
-          <tr><td><code>internal/menu/</code></td><td>Popup surface, row-list cards, calendar, layout editor and wallpaper carousel.</td></tr>
-          <tr><td><code>internal/carousel/</code></td><td>Shared wallpaper carousel motion, geometry and slot selection (filename filtering lives in <code>internal/menu/wallpaper.go</code>).</td></tr>
-          <tr><td><code>internal/timer/</code></td><td>Suspend-aware countdown timer state and duration parser.</td></tr>
-          <tr><td><code>internal/osd/</code></td><td>Lazy brightness and volume capsule, burst coalescing, auto-hide and blur regions.</td></tr>
-          <tr><td><code>internal/notify/</code></td><td><code>org.freedesktop.Notifications</code> daemon, bounded toast model and per-output strips.</td></tr>
-          <tr><td><code>internal/settings/</code></td><td>Atomic, size-bounded reader and writer for <code>config.toml</code> with comment-preserving TOML patches, inotify reload and legacy <code>layout.json</code> import.</td></tr>
-          <tr><td><code>internal/workspaces/</code> and <code>internal/workspaces/auto/</code></td><td>Shared multi-compositor workspace snapshot interface and auto-detection across Niri, Sway and <code>ext_workspace_manager_v1</code>.</td></tr>
-          <tr><td><code>internal/niri/</code> and <code>internal/sway/</code></td><td>Niri <code>$NIRI_SOCKET</code> JSON event stream and Sway <code>$SWAYSOCK</code> i3-IPC binary client.</td></tr>
-          <tr><td><code>internal/clock/</code></td><td>Minute-boundary timer and logind resume watch.</td></tr>
-          <tr><td><code>internal/system/</code></td><td>Shared two-second tick for <code>/proc/stat</code>, memory, thirty-second disk and the recording scan.</td></tr>
-          <tr><td><code>internal/lastupdate/</code> and <code>internal/nixupdate/</code></td><td>Universal last-upgrade age across tracked distributions, plus NixOS flake lock and system profile tracking.</td></tr>
-          <tr><td><code>internal/network/</code> and <code>internal/bluetooth/</code></td><td>NetworkManager Wi-Fi scan, connect and forget; BlueZ adapter and device state with a card-scoped pairing agent.</td></tr>
-          <tr><td><code>internal/brightness/</code>, <code>internal/battery/</code>, <code>internal/audio/</code>, <code>internal/powerprofile/</code></td><td>Sysfs backlight watch, UPower and charge thresholds, PipeWire control and events, power profile CLI wrapper.</td></tr>
-          <tr><td><code>internal/mpris/</code>, <code>internal/artwork/</code>, <code>internal/github/</code>, <code>internal/aiusage/</code></td><td>Player discovery and metadata, shared local/data/secure-HTTPS cover decoding with WebP and bounded caches, <code>gh api</code> client with ETag and backoff, <code>ai-usagebar</code> client.</td></tr>
-          <tr><td><code>internal/tray/</code>, <code>internal/wallpaper/</code>, <code>internal/svgicon/</code></td><td>StatusNotifierItem watcher and host, wallpaper scan and <code>swaybg</code> manager, shared SVG rasteriser.</td></tr>
-          <tr><td><code>scripts/measure-idle.sh</code> and <code>scripts/render-website.sh</code></td><td>Idle resource measurement and deterministic website capture generation.</td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <p>The compiled-in module walkthrough now lives on its own page: <a id="extending" href="extending.html#why">Extending obar</a>. Old section anchors from this page resolve to the matching sections there:</p>
-    <ul class="cross-refs">
-      <li id="extending-anatomy"><a href="extending.html#anatomy">Anatomy of a module</a></li>
-      <li id="extending-renderer"><a href="extending.html#renderer">1. Renderer</a></li>
-      <li id="extending-schema"><a href="extending.html#schema">2. Schema</a></li>
-      <li id="extending-bar"><a href="extending.html#bar">3. Bar wiring</a></li>
-      <li id="extending-input"><a href="extending.html#input">4. Input and cards</a></li>
-      <li id="extending-backend"><a href="extending.html#backend">5. Event contract</a></li>
-      <li id="extending-tests"><a href="extending.html#tests">6. Tests</a></li>
-      <li id="extending-checklist"><a href="extending.html#checklist">Short checklist</a></li>
-    </ul>
-
-    <h2 id="invariants">Engineering invariants</h2>
-    <h3 id="theme-invariant">The theme is the only visual source</h3>
-    <p>Never hardcode colours, radii, paddings or durations in renderers, cards or modules. Tokens live in <code>internal/theme/theme.go</code>. The only runtime configuration overrides for chrome are <code>bar.border_radius</code> and <code>bar.surface_opacity</code> in <code>config.toml</code>. There is no theme file and no configuration DSL; adding one would be a design change, not a feature patch.</p>
-    <h3 id="event-invariant">Event-driven idle</h3>
-    <p>Use D-Bus signals, inotify, <code>poll(2)</code> or compositor events. Never add a per-module polling loop or an idle timer. If periodic sampling is unavoidable, ride the shared two-second tick in <code>internal/system</code>. Closed cards, hidden OSDs and empty notification strips must hold zero timers and zero buffers. An unchanged snapshot must skip the Wayland commit entirely; hidden modules release optional backends unless another visible consumer or open card still needs them.</p>
-    <h3 id="wayland-invariant">Wayland thread safety</h3>
-    <p><code>go-wayland</code>'s client context is not goroutine-safe. Hold <code>Client.WlLock()</code> around every request, proxy lookup and buffer-state mutation. Keep <code>ReadMsg()</code> outside the lock so a blocking socket read cannot deadlock a handler or the main loop. FreeType calls serialize on <code>ftMu</code>.</p>
-    <h3 id="resilience-invariant">Fail quietly, once</h3>
-    <p>A missing optional service hides the module or draws a placeholder and logs once through <code>sync.Once</code> or <code>sync.Map</code>. A failing backend must never crash the bar. A service that returns later is picked up through its normal event, for example BlueZ through <code>NameOwnerChanged</code>.</p>
-    <h3 id="bounds-invariant">Bounds and subprocesses</h3>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Surface</th><th>Bound</th></tr></thead>
-        <tbody>
-          <tr><td>IPC socket</td><td><code>obar-$WAYLAND_DISPLAY.sock</code>: 4096-byte line cap, at most 16 concurrent handlers, read and write deadlines.</td></tr>
-          <tr><td><code>config.toml</code></td><td>1 MiB read and write cap, surgical comment-preserving TOML patches, temp file plus <code>fsync</code>, rename and parent-directory sync, serialized by <code>updateMu</code>.</td></tr>
-          <tr><td>Legacy <code>layout.json</code></td><td>1 MiB read cap during one-time import when <code>config.toml</code> is missing; the legacy file is left intact.</td></tr>
-          <tr><td>Subprocesses</td><td>Always <code>exec.CommandContext</code> with a timeout or deadline; never poll through a shell.</td></tr>
-          <tr><td>External URLs</td><td>Only validated <code>https://github.com/...</code> URLs, the fixed documentation URL <code>https://vyrx-dev.github.io/obar/</code> and the fixed Ko-fi URL <code>https://ko-fi.com/vyrxx</code> reach <code>xdg-open</code> through one bounded helper. CLI browser flags take no URL argument.</td></tr>
-          <tr><td>Image tools</td><td>Absolute paths to ImageMagick, bounded concurrent decodes, tray icon cache capped at 128.</td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <h2 id="build">Build and test locally</h2>
-    <p>Install the native build packages for your distribution (Go 1.27+ with cgo, a C compiler, <code>pkg-config</code>, FreeType, fontconfig and <code>libxkbcommon</code> headers) listed on the <a href="installation.html#go">Installation</a> page. Running the full test suite also uses <code>dbus-daemon</code> for private session-bus tests, optional <code>golangci-lint</code> v2 for linting, and <code>python3</code> plus <code>node</code> for the website checks.</p>
-    <div class="code">
-      <div class="code-head"><span>bash · standard Linux</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">git clone https://github.com/vyrx-dev/obar
-cd obar
-CGO_ENABLED=1 go build -o obar ./cmd/obar
-./obar -version
-CGO_ENABLED=1 go test -race -count=1 ./...</code></pre>
-    </div>
-    <p>If your environment uses a deep <code>TMPDIR</code> path, prefix <code>TMPDIR=/tmp</code> so Unix socket fixtures stay within Linux's 108-byte socket path limit. On NixOS or Linux with Nix flakes, enter <code>nix develop</code> instead to get the pinned Go 1.27 toolchain, C headers, Wayland protocol tools and fonts (<code>dbus-daemon</code> and <code>golangci-lint</code> still come from your environment).</p>
-
-    <h2 id="skills">Development guides</h2>
-    <p>Keep changes small, match the surrounding code and follow the package map and invariants above. Run the verification gates below before opening a pull request.</p>
-
-    <h2 id="verification">Verification gates</h2>
-    <p>Run these before opening a pull request. On standard Linux, run them directly once the dependencies above are installed; on Nix, enter <code>nix develop</code> or prefix each command with <code>nix develop --command</code>.</p>
-    <div class="code">
+    <h2 id="build">Build and verify</h2>
+    <div class="code" id="verification">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">gofmt -l cmd internal
 CGO_ENABLED=1 go vet ./...
-CGO_ENABLED=1 go vet -tags websitecapture ./...
-CGO_ENABLED=1 go build ./...
-CGO_ENABLED=1 go build -tags websitecapture ./...
+CGO_ENABLED=1 go build -tags nethttpomithttp2 ./...
 TMPDIR=/tmp CGO_ENABLED=1 go test -race -count=1 ./...
-golangci-lint run ./...
-golangci-lint run --build-tags websitecapture ./...
+golangci-lint run ./...</code></pre>
+    </div>
+    <p id="testing">Tests must be hermetic (private <code>dbus-daemon</code> or fake CLI shims in <code>t.TempDir()</code>, never host services). On NixOS, run inside <code>nix develop</code>. Run <code>./scripts/measure-idle.sh</code> after rendering or background changes (target under 25 MiB idle PSS).</p>
 
+    <h2 id="documentation">Website checks</h2>
+    <p>The docs under <code>website/</code> are plain HTML, CSS and vanilla JS. After editing any page, regenerate <code>docs.md</code> and run the checks:</p>
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">python3 website/tools/export_docs.py
 python3 website/tools/export_docs.py --check
 python3 website/tools/check.py
 node --check website/assets/site.js</code></pre>
     </div>
-    <p>To verify real idle memory and CPU usage on your own desktop, stop any running <code>obar</code> and run the single self-contained benchmark script. It compiles into a temporary directory, isolates <code>XDG_CONFIG_HOME</code>/<code>XDG_CACHE_HOME</code>/<code>XDG_DATA_HOME</code> so your config is untouched, runs the settle and 60-second idle window, and cleans up automatically:</p>
-    <div class="code">
-      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">./scripts/measure-idle.sh</code></pre>
-    </div>
-    <p>Pass <code>--bin /path/to/obar</code> to measure an already-installed binary without compiling (or run inside <code>nix develop</code> on NixOS). The script reports first-frame latency, PSS and RSS, process-wide CPU ticks and percent, context switches, thread count, file descriptors and binary size. Idle ticks must not repaint when displayed state is unchanged, including disabled system modules; opening and closing a card ten times must leave RSS flat after the one-time buffer floor with no leaked descriptors or lingering layer surfaces; a hidden OSD and an empty notification strip must hold zero buffers and zero timers.</p>
 
-    <h2 id="benchmarks">Measured resource evidence</h2>
-    <p>These numbers come from separate measured runs on a quiet host with isolated XDG config and cache directories. Treat rows as context for one revision and workload, not as a controlled head-to-head benchmark; do not combine rows from unrelated runs.</p>
+    <h2 id="benchmarks">Measurements</h2>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Recorded run</th><th>Condition</th><th>Idle PSS</th><th>CPU</th><th>Notes</th></tr></thead>
+        <thead><tr><th>Run</th><th>Condition</th><th>Idle PSS</th></tr></thead>
         <tbody>
-          <tr><td><code>v0.1.0-rc</code></td><td><code>obar</code> warm idle 60 s (full bar on Niri)</td><td>24.16 MiB</td><td>0.38%</td><td>23 ticks, 21 threads, 17.24 MB binary (12 MB stripped); earlier historical row</td></tr>
-          <tr><td><code>v0.1.0</code> final RC</td><td><code>obar</code> warm idle 60 s, IPC and wallpaper restore (Niri)</td><td>24.06 MiB</td><td>not recorded</td><td>12 MB stripped</td></tr>
-          <tr><td>Workspace tests</td><td><code>obar</code> headless Sway 1.12, native Sway IPC (minimal default layout)</td><td>19.72 MiB</td><td>not recorded</td><td>isolated headless smoke with active workspace switching</td></tr>
-          <tr><td>Workspace tests</td><td><code>obar</code> headless Sway 1.12, <code>ext_workspace_manager_v1</code> (minimal default layout)</td><td>19.63 MiB</td><td>not recorded</td><td>isolated headless smoke with <code>SWAYSOCK</code> unset</td></tr>
+          <tr><td><code>v0.1.0</code> final RC</td><td>Full bar, warm idle 60 s (Niri)</td><td>24.06 MiB</td></tr>
+          <tr><td>Headless Sway 1.12</td><td>Default layout, native Sway IPC</td><td>19.72 MiB</td></tr>
+          <tr><td>Headless Sway 1.12</td><td>Default layout, <code>ext_workspace_manager_v1</code></td><td>19.63 MiB</td></tr>
         </tbody>
       </table>
     </div>
-    <p>The target is under 25 MiB idle PSS for <code>obar</code>. The headless Sway tests used the minimal default layout. Your desktop may use more memory.</p>
 
-    <h2 id="testing">Testing rules</h2>
-    <ul>
-      <li><strong>No host side effects.</strong> Tests never talk to the real session or system bus, the real <code>gh</code>, the real <code>ai-usagebar</code>, a real screen recorder, or apply wallpapers through <code>swaybg</code>.</li>
-      <li><strong>Private D-Bus.</strong> The <code>internal/mpris</code>, <code>internal/bluetooth</code>, <code>internal/tray</code> and <code>internal/notify</code> packages spin up an isolated <code>dbus-daemon</code> per test and set <code>DBUS_SESSION_BUS_ADDRESS</code>. Reuse that pattern.</li>
-      <li><strong>Fake CLI shims.</strong> For <code>internal/github</code>, <code>internal/aiusage</code> and <code>internal/wallpaper</code>, write an executable script into <code>t.TempDir()</code>, prepend it to <code>PATH</code> and feed golden JSON or image fixtures.</li>
-      <li><strong>Short socket paths.</strong> Linux <code>sun_path</code> is capped at 108 bytes. Use <code>testutil.ShortTempDir(t)</code> from <code>internal/testutil</code> for IPC, <code>$NIRI_SOCKET</code>, <code>$SWAYSOCK</code> and private D-Bus sockets.</li>
-      <li><strong>Deterministic rendering.</strong> Test the canvas, <code>wl.RoundedBlurRects</code>, OSD, notifications and menu directly on in-memory <code>[]byte</code> buffers. Assert both opaque and dimmed regions at scale 1 and 2.</li>
-      <li><strong>Race safety.</strong> Tests run under <code>-race</code>. Guard shared fake state with atomics or a mutex and stop every timer and goroutine in <code>t.Cleanup</code>.</li>
-    </ul>
-    <p>For live visual checks use the live session only. Never launch a nested compositor or a second Niri instance, do not overwrite the running binary or the user's <code>config.toml</code>, and use a temporary <code>XDG_CONFIG_HOME</code>. Capture crops into <code>/tmp</code>, not the repository, and restore the original bar process in a trap if you stopped it.</p>
-
-    <h2 id="licensing">Licensing and attribution</h2>
-    <p>obar is MIT licensed. The root <code>LICENSE</code> carries obar's own notice: <code>Copyright (c) 2026 vyrx-dev</code>.</p>
-    <ul>
-      <li>Adapted third-party code keeps its own verbatim license under <code>LICENSES/</code> and is indexed in <code>NOTICE</code>. Never fold an upstream notice into the root <code>LICENSE</code>.</li>
-      <li>The low-level Wayland plumbing (<code>internal/wl</code>) and canvas and FreeType plumbing (<code>internal/render</code>) are adapted from <strong>wlbar</strong> v1.5.1, MIT, Copyright (c) 2026 Daniel Vigh: <code>LICENSES/wlbar-MIT.txt</code>.</li>
-      <li>The generated layer-shell binding retains the <code>wlr-layer-shell-unstable-v1</code> permission notice: <code>LICENSES/wlr-layer-shell-unstable-v1.txt</code>.</li>
-      <li>The generated background-effect binding retains the <code>ext-background-effect-v1</code> MIT notice: <code>LICENSES/ext-background-effect-v1-MIT.txt</code>.</li>
-      <li>The generated workspace binding retains the <code>ext-workspace-v1</code> permission notice: <code>LICENSES/ext-workspace-v1.txt</code>.</li>
-      <li>The vendored <code>xdg-output-unstable-v1</code> XML and generated binding retain the permission notice in <code>LICENSES/xdg-output-unstable-v1.txt</code>.</li>
-      <li>The documentation website ships no bundled fonts; it uses the installed system sans and mono stacks.</li>
-      <li>Third-party Go modules are listed in <code>go.mod</code> and their own licenses apply to their packages.</li>
-      <li>Never copy GPL-3.0 code into the repository. GPL-3.0 projects may be read as architectural references only.</li>
-    </ul>
-    <p>If a change adds a runtime tool or Go module, update <code>DEPENDENCIES.md</code> as well. If it adapts code, add the license text and a <code>NOTICE</code> entry in the same change.</p>
-
-    <h2 id="workflow">Pull request workflow</h2>
-    <p>AI assistance is welcome. If you used it, name the tool and model when known, explain what it helped with and say how you tested the result. Otherwise, write “None” in the disclosure. Review every change and be ready to explain it.</p>
-    <ol>
-      <li><strong>Work on a feature or fix branch.</strong> Keep the change focused and use plain imperative commit messages without generated-by or co-author trailers.</li>
-      <li><strong>Update the record.</strong> Keep <code>DEPENDENCIES.md</code> current, add or update tests next to the code, and update the README or documentation when user-visible behavior changes.</li>
-      <li><strong>Run the gates.</strong> Run formatting, vet, build, race tests and lint, plus the website checks for documentation edits, and measure idle if the change can wake the process.</li>
-      <li><strong>Open a pull request.</strong> Describe the user-visible behavior and the invariant it respects, and link the issue if there is one. Reviewers look for hidden timers, unbounded work and theme drift before style.</li>
-    </ol>
-    <p>Documentation corrections, real-desktop compositor reports, hermetic tests for existing backends, missing-glyph fallbacks and small card accessibility fixes are welcome. New feature proposals belong in <a href="https://github.com/vyrx-dev/obar/discussions/categories/ideas">Ideas <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> before opening a pull request.</p>
+    <h2 id="licensing">Licensing and PRs</h2>
+    <p id="workflow">obar is MIT licensed; third-party notices live in <code>LICENSES/</code> and <code>NOTICE</code> (never copy GPL-3.0 code). Work on a feature branch, use plain imperative commits and include an <code>## AI assistance</code> section in your PR description (or write “None”).</p>
 
     <nav class="pager" aria-label="Previous page">
       <a class="prev" href="extending.html">
@@ -338,19 +135,11 @@ node --check website/assets/site.js</code></pre>
   <aside class="toc" aria-label="On this page">
     <p class="toc-label">On this page</p>
     <nav>
-      <a href="#help">Ways to contribute</a>
-      <a href="#documentation">Improve the documentation</a>
-      <a href="#architecture">Architecture</a>
-      <a href="#packages">Package map</a>
-      <a href="#extending">Extending obar</a>
-      <a href="#invariants">Engineering invariants</a>
-      <a href="#build">Build and test locally</a>
-      <a href="#skills">Development guides</a>
-      <a href="#verification">Verification gates</a>
-      <a href="#benchmarks">Measured resource evidence</a>
-      <a href="#testing">Testing rules</a>
-      <a href="#licensing">Licensing</a>
-      <a href="#workflow">Pull request workflow</a>
+      <a href="#invariants">Core invariants</a>
+      <a href="#build">Build &amp; verify</a>
+      <a href="#documentation">Website checks</a>
+      <a href="#benchmarks">Measurements</a>
+      <a href="#licensing">Licensing &amp; PRs</a>
     </nav>
   </aside>
 </div>

@@ -98,7 +98,7 @@
         It draws directly to Wayland with FreeType, without GTK, Qt or a web runtime.
       </p>
 
-      <p class="alpha-note"><strong>Early alpha · 0.1.2</strong> Configuration, commands and IPC may change. There’s no guarantee of backward compatibility before 1.0. <a href="#planned">See testing status</a>.</p>
+      <p class="alpha-note"><strong>Early alpha · 0.1.2</strong> Configuration, commands and IPC may change before 1.0. <a href="#planned">Testing status</a>.</p>
 
       <div class="btn-row">
         <a class="hero-link" href="modules.html#anatomy">
@@ -126,20 +126,23 @@
       </video>
 
       <figcaption>
-        One native Wayland binary with a <a href="configuration.html#layout-editor">built-in layout editor</a>, live system readings and AI usage cards. Save new folder paths in <code>config.toml</code> to update the open Disk card. Right-click the clock to revisit notifications.
+        One native Wayland binary with a <a href="configuration.html#layout-editor">built-in layout editor</a>, interactive cards, notifications and OSD.
       </figcaption>
     </figure>
 
     <section id="resources" class="overview-section">
       <h2>What stays running?</h2>
-      <p>Hide CPU, memory and disk, then close their menus. obar stops those checks until you need them again. The volume indicator still works when you hide the speaker icon.</p>
-      <p>In separate idle tests, obar used <strong>24.06 MiB</strong> of proportional memory with the full bar on Niri, and under <strong>20 MiB</strong> on headless Sway with the minimal default layout. Memory use varies with your display, settings and workload.</p>
-      <p><a href="contributing.html#benchmarks">See the measurements</a></p>
+      <ul>
+        <li><strong>Single binary:</strong> bar, cards, layout editor, wallpaper picker, notification daemon and OSD in one Go executable.</li>
+        <li><strong>Event-driven:</strong> hide CPU, memory and disk and close their menus, and obar stops those checks until you open them again. The volume OSD still works when the speaker icon is hidden.</li>
+        <li><strong>Hot-reload TOML:</strong> edit <code>~/.config/obar/config.toml</code> or drag modules right inside the bar.</li>
+        <li><strong>Low memory:</strong> measured at <strong>24.06 MiB</strong> warm idle PSS with the full bar on Niri, and under <strong>20 MiB</strong> on headless Sway with the default layout (<a href="contributing.html#benchmarks">measurements</a>).</li>
+      </ul>
     </section>
 
     <section id="planned" class="overview-section">
       <h2>Alpha testing</h2>
-      <p>Niri and Sway have been tested hands-on on real desktops. All other compositors are untested on real desktops. Checks mark hands-on desktop tests with the current source.</p>
+      <p>Niri and Sway have been tested hands-on on real desktops. Other compositors and display scales are still being verified.</p>
       <div class="test-matrix">
         <div>
           <h3>Compositors</h3>
@@ -167,14 +170,12 @@
           </ul>
         </div>
       </div>
-      <p>If a menu opens in the wrong place or a workspace doesn’t update, <a href="troubleshooting.html#report">report the issue</a> with your compositor version, resolution and scale. If you’ve found a fix, please <a href="contributing.html#workflow">open a pull request</a>.</p>
-      <h3>Project scope</h3>
-      <p>No new features are planned. We’re making the existing bar more reliable and keeping memory and CPU use low. If something important is missing, start a discussion in <a href="https://github.com/vyrx-dev/obar/discussions/categories/ideas">Ideas <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> or upvote an existing one. We may revisit popular ideas that fit a lightweight bar.</p>
+      <p>No new features are planned. Focus is on reliability and low resource use; share suggestions in <a href="https://github.com/vyrx-dev/obar/discussions/categories/ideas">Ideas <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>.</p>
     </section>
 
     <section id="supporters" class="overview-section" aria-labelledby="supporters-title">
       <h2 id="supporters-title">Support obar</h2>
-      <p>If something feels confusing, slow or broken, I’d love to hear about it. A bug report, a small fix or a clearer explanation in the wiki all help.</p>
+      <p>If something feels confusing, slow or broken, I’d love to hear about it. A bug report, a small fix or a clearer explanation in the docs all help.</p>
       <p><a href="https://github.com/vyrx-dev/obar/issues">Report a bug <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> · <a href="contributing.html#documentation">Improve the docs</a><span class="md-skip"> · </span><button class="text-link" type="button" data-sponsor-open>Other ways to help</button></p>
       <p>Thanks for giving obar a little space on your desktop. :)</p>
     </section>
