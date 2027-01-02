@@ -119,7 +119,7 @@ func openFace(path string, index int, sizePx float64, data string) (*Face, error
 		face:   face,
 		mem:    mem,
 		memLen: memLen,
-		cache:  make(map[rune]*glyph, 128),
+		cache:  make(map[rune]*glyph),
 	}
 	runtime.SetFinalizer(f, func(fc *Face) {
 		ftMu.Lock()

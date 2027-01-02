@@ -21,6 +21,7 @@
           wayland
         ];
         env.CGO_ENABLED = 1;
+        tags = [ "nethttpomithttp2" ];
         ldflags = [ "-s" "-w" "-X" "main.version=${finalAttrs.version}" ];
         postInstall = ''
           install -Dm644 LICENSE "$out/share/licenses/obar/LICENSE"

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -1001,6 +1002,15 @@ func resolveWallpaperRoots(flags []string, configuredDir string) []string {
 	return wallpaper.Resolve(nil)
 }
 
+// applyDefaultGOMAXPROCS caps the bar daemon to two scheduler Ps unless the
+// user set GOMAXPROCS explicitly, trimming idle thread and PSS overhead. It
+// runs only from main, so test binaries are never restricted.
+func applyDefaultGOMAXPROCS(env string, current int, set func(int) int) {
+	if env == "" && current > 2 {
+		set(2)
+	}
+}
+
 func main() {
 	startedAt := time.Now()
 
@@ -1166,6 +1176,8 @@ func main() {
 		log.Fatalf("obar: -position must be top or bottom, got %q", *position)
 	}
 
+	applyDefaultGOMAXPROCS(os.Getenv("GOMAXPROCS"), runtime.GOMAXPROCS(0), runtime.GOMAXPROCS)
+
 	instanceSocket, instancePathErr := commandSocketPath()
 	if instancePathErr != nil {
 		log.Printf("obar: session lock: %v", instancePathErr)
@@ -1249,11 +1261,11 @@ func main() {
 	defer client.Close()
 
 	// The OSD is one lazy overlay layer per output; nothing is created at
-	// startup and the group owns no timer until it shows. facesFor is filled
-	// in below, before the first output or capsule can be created.
-	var facesFor func(scale int32) (*render.FaceSet, error)
+	// startup and the group owns no timer until it shows. fonts loads the bar
+	// faces on first use and keeps card-only faces for later cards.
+	fonts := newFontLoader(render.LoadFace)
 	osdGroup := osd.NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, level osd.Level) (osd.Surface, error) {
-		faces, err := facesFor(info.Scale)
+		faces, err := fonts.facesFor(info.Scale)
 		if err != nil {
 			return nil, err
 		}
@@ -1713,7 +1725,7 @@ func main() {
 		notifyHistoryMenu.SetItems(header, items)
 	}
 	syncAllNotifications := func() {
-		syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+		syncNotifications(notifyManager, notifyServer, notifyGroup, bars, fonts.notifyFacesFor)
 		refreshNotifyCenter()
 	}
 	localNotify := localNotifier{add: notifyManager.Add, sync: syncAllNotifications}
@@ -2549,7 +2561,7 @@ func main() {
 		wallpaperFiles = nil
 		m := wallpaperMenus[b]
 		if m == nil {
-			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, nil,
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), fonts.cardFacesFor(b.Scale()), pointer, keyboard, nil,
 				func() {
 					select {
 					case menuCloses <- struct{}{}:
@@ -2863,7 +2875,7 @@ func main() {
 		closeMenus()
 		m := layoutMenus[b]
 		if m == nil {
-			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, nil,
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), fonts.cardFacesFor(b.Scale()), pointer, keyboard, nil,
 				func() {
 					select {
 					case menuCloses <- struct{}{}:
@@ -2986,7 +2998,7 @@ func main() {
 		menuEpoch.Add(1)
 		m := wifiMenus[b]
 		if m == nil {
-			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), fonts.cardFacesFor(b.Scale()), pointer, keyboard,
 				handleWiFiSelect,
 				func() {
 					// The card closed itself (outside click, Escape, row
@@ -3131,7 +3143,7 @@ func main() {
 		menuEpoch.Add(1)
 		m := bluetoothMenus[b]
 		if m == nil {
-			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), fonts.cardFacesFor(b.Scale()), pointer, keyboard,
 				func(item menu.Item) {
 					select {
 					case bluetoothSelects <- item:
@@ -3258,7 +3270,7 @@ func main() {
 		closeMenus()
 		m := diskMenus[b]
 		if m == nil {
-			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, nil,
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), fonts.cardFacesFor(b.Scale()), pointer, keyboard, nil,
 				func() {
 					select {
 					case menuCloses <- struct{}{}:
@@ -3302,7 +3314,7 @@ func main() {
 		m := volumeMenus[b]
 		if m == nil {
 			card := volume
-			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), fonts.cardFacesFor(b.Scale()), pointer, keyboard,
 				func(item menu.Item) {
 					action := card.resolve(item)
 					switch action.kind {
@@ -3340,7 +3352,7 @@ func main() {
 		// restore the page's width on every open before it positions itself.
 		prepareVolumeOpen(m, volumePage)
 		m.ResetScroll()
-		header, items := volume.build(volumePage, b.Placement().Position, b.Scale(), b.Faces())
+		header, items := volume.build(volumePage, b.Placement().Position, b.Scale(), fonts.cardFacesFor(b.Scale()))
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleVolume))
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: volume menu: %v", err)
@@ -3356,7 +3368,7 @@ func main() {
 		if volumeMenu == nil || !volumeMenu.IsOpen() || volumeMenuBar == nil {
 			return
 		}
-		header, items := volume.build(volumePage, volumeMenuBar.Placement().Position, volumeMenuBar.Scale(), volumeMenuBar.Faces())
+		header, items := volume.build(volumePage, volumeMenuBar.Placement().Position, volumeMenuBar.Scale(), fonts.cardFacesFor(volumeMenuBar.Scale()))
 		volumeMenu.SetItems(header, items)
 	}
 	handleVolumeClick := func(b *bar.Bar) {
@@ -3498,7 +3510,7 @@ func main() {
 		menuEpoch.Add(1)
 		m := mediaMenus[b]
 		if m == nil {
-			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), fonts.cardFacesFor(b.Scale()), pointer, keyboard,
 				handleMediaSelect,
 				func() {
 					select {
@@ -3656,7 +3668,7 @@ func main() {
 		menuEpoch.Add(1)
 		m := cpuMenus[b]
 		if m == nil {
-			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, nil,
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), fonts.cardFacesFor(b.Scale()), pointer, keyboard, nil,
 				func() {
 					select {
 					case menuCloses <- struct{}{}:
@@ -3700,7 +3712,7 @@ func main() {
 		closeMenus()
 		m := calendarMenus[b]
 		if m == nil {
-			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, nil, func() {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), fonts.cardFacesFor(b.Scale()), pointer, keyboard, nil, func() {
 				select {
 				case menuCloses <- struct{}{}:
 				default:
@@ -3772,7 +3784,7 @@ func main() {
 		memoryMenuEpoch++
 		m := memoryMenus[b]
 		if m == nil {
-			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, nil,
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), fonts.cardFacesFor(b.Scale()), pointer, keyboard, nil,
 				func() {
 					select {
 					case menuCloses <- struct{}{}:
@@ -3865,7 +3877,7 @@ func main() {
 		menuEpoch.Add(1)
 		m := aiMenus[b]
 		if m == nil {
-			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), fonts.cardFacesFor(b.Scale()), pointer, keyboard,
 				handleAISelect,
 				func() {
 					// The card closed itself; the main loop drops its
@@ -3909,7 +3921,7 @@ func main() {
 		}
 		closeMenus()
 		if m == nil {
-			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), fonts.cardFacesFor(b.Scale()), pointer, keyboard,
 				func(item menu.Item) {
 					select {
 					case notifyCenterActions <- notifyCenterAction{id: item.ID}:
@@ -3958,7 +3970,7 @@ func main() {
 			return
 		}
 		now := time.Now()
-		header, items := updateMenuItems(updateClient.Detail(now), now, updateMenuBar.Faces())
+		header, items := updateMenuItems(updateClient.Detail(now), now, fonts.cardFacesFor(updateMenuBar.Scale()))
 		updateMenu.SetItems(header, items)
 	}
 	openUpdateMenu := func(b *bar.Bar) error {
@@ -3971,7 +3983,7 @@ func main() {
 		menuEpoch.Add(1)
 		m := updateMenus[b]
 		if m == nil {
-			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), fonts.cardFacesFor(b.Scale()), pointer, keyboard,
 				nil,
 				func() {
 					// The card closed itself; the main loop drops its
@@ -3988,7 +4000,7 @@ func main() {
 			updateMenus[b] = m
 		}
 		now := time.Now()
-		header, items := updateMenuItems(updateClient.Detail(now), now, b.Faces())
+		header, items := updateMenuItems(updateClient.Detail(now), now, fonts.cardFacesFor(b.Scale()))
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleUpdates))
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: update menu: %v", err)
@@ -4236,7 +4248,7 @@ func main() {
 		githubTab = githubTabNotifications
 		m := githubMenus[b]
 		if m == nil {
-			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), fonts.cardFacesFor(b.Scale()), pointer, keyboard,
 				handleGitHubSelect,
 				func() {
 					select {
@@ -4597,7 +4609,7 @@ func main() {
 		menuEpoch.Add(1)
 		m := batteryMenus[b]
 		if m == nil {
-			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), fonts.cardFacesFor(b.Scale()), pointer, keyboard,
 				func(item menu.Item) {
 					action := resolveBatteryAction(item)
 					if action.kind == batteryActionNone {
@@ -4811,7 +4823,7 @@ func main() {
 		timerHintActive.Store(false)
 		m := timerMenus[b]
 		if m == nil {
-			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), fonts.cardFacesFor(b.Scale()), pointer, keyboard,
 				func(item menu.Item) {
 					// Reset clears the field and any stale hint without closing
 					// the card or touching a running timer. Start submits the
@@ -4879,7 +4891,6 @@ func main() {
 		}
 		return value.Count, value.OK, value.Visible
 	}
-	facesByScale := make(map[int32]*render.FaceSet)
 
 	var firstFrameOnce sync.Once
 	var unnamedOutputOnce sync.Once
@@ -4916,101 +4927,6 @@ func main() {
 		})
 	}
 
-	facesFor = func(scale int32) (*render.FaceSet, error) {
-		if faces, ok := facesByScale[scale]; ok {
-			return faces, nil
-		}
-		// FreeType cleanup is a finalizer on each *Face, so shared slots
-		// also share a single teardown.
-		type faceKey struct {
-			pattern string
-			pixels  int32
-		}
-		loaded := make(map[faceKey]*render.Face)
-		load := func(pattern string, size int32) (*render.Face, error) {
-			key := faceKey{pattern, size * scale}
-			if face := loaded[key]; face != nil {
-				return face, nil
-			}
-			face, err := render.LoadFace(pattern, float64(key.pixels))
-			if err == nil {
-				loaded[key] = face
-			}
-			return face, err
-		}
-		primary, err := load(theme.WorkspaceFontPattern, theme.FontSize)
-		if err != nil {
-			return nil, fmt.Errorf("load workspace font: %w", err)
-		}
-		bold, err := load(theme.ModuleFontPattern, theme.FontSize)
-		if err != nil {
-			log.Printf("obar: clock font: %v (using regular weight)", err)
-			bold = nil
-		}
-		faces := &render.FaceSet{Primary: primary, Bold: bold}
-		fallback, err := load(theme.NerdFontPattern, theme.FontSize)
-		if err != nil {
-			log.Printf("obar: nerd font fallback: %v (the update glyph will be blank)", err)
-		} else {
-			faces.Fallback = fallback
-			if large, err := load(theme.NerdFontPattern, 16); err == nil {
-				faces.Large = large
-			}
-		}
-		// The six module glyphs share a 13 px icon face; the values stay on
-		// the 12 px bold face.
-		if icon, err := load(theme.NerdFontPattern, theme.ModuleIconSize); err == nil {
-			faces.Icon = icon
-		} else {
-			log.Printf("obar: module icon font: %v (using the 12 px fallback)", err)
-		}
-		// The media card sets its track text apart from the bar: a 13 px title,
-		// an 11 px album line and 10 px times. A failed load leaves the field
-		// nil and the card falls back to the 12 px face.
-		if title, err := load(theme.ModuleFontPattern, 13); err == nil {
-			faces.Title = title
-		} else {
-			log.Printf("obar: media title font: %v (using 12 px)", err)
-		}
-		if title, err := load(theme.WorkspaceFontPattern, 13); err == nil {
-			faces.TitleRegular = title
-		} else {
-			log.Printf("obar: 13 px regular font: %v (using 12 px)", err)
-		}
-		if small, err := load(theme.WorkspaceFontPattern, 11); err == nil {
-			faces.Small = small
-		} else {
-			log.Printf("obar: media album font: %v (using 12 px)", err)
-		}
-		if tiny, err := load(theme.WorkspaceFontPattern, 10); err == nil {
-			faces.Tiny = tiny
-		} else {
-			log.Printf("obar: media time font: %v (using 12 px)", err)
-		}
-		if action, err := load(theme.NerdFontPattern, 14); err == nil {
-			faces.Action = action
-		} else {
-			log.Printf("obar: card action font: %v (using 13 px)", err)
-		}
-		if event, err := load(theme.NerdFontPattern, 12); err == nil {
-			faces.EventIcon = event
-		} else {
-			log.Printf("obar: event icon font: %v (using 13 px)", err)
-		}
-		if chevron, err := load(theme.NerdFontPattern, theme.TrayChevronSize); err == nil {
-			faces.Chevron = chevron
-		} else {
-			log.Printf("obar: tray chevron font: %v (using 13 px)", err)
-		}
-		if placeholder, err := load(theme.NerdFontPattern, 24); err == nil {
-			faces.Placeholder = placeholder
-		} else {
-			log.Printf("obar: media placeholder font: %v (using 16 px)", err)
-		}
-		facesByScale[scale] = faces
-		return faces, nil
-	}
-
 	addBar := func(output *wl.Output) error {
 		if _, exists := bars[output]; exists {
 			return nil
@@ -5020,7 +4936,7 @@ func main() {
 		if scale < 1 {
 			scale = 1
 		}
-		faces, err := facesFor(scale)
+		faces, err := fonts.facesFor(scale)
 		if err != nil {
 			return err
 		}
@@ -6356,7 +6272,7 @@ func main() {
 			m := trayMenus[result.bar]
 			if m == nil {
 				m = menu.New(client, result.bar.Output(), result.bar.Scale(), result.bar.Placement(),
-					result.bar.Faces(), pointer, keyboard, handleTraySelect,
+					fonts.cardFacesFor(result.bar.Scale()), pointer, keyboard, handleTraySelect,
 					func() {
 						select {
 						case menuCloses <- struct{}{}:
@@ -6440,7 +6356,7 @@ func main() {
 			} else {
 				volumePage = action.page
 			}
-			header, items := volume.build(volumePage, volumeMenuBar.Placement().Position, volumeMenuBar.Scale(), volumeMenuBar.Faces())
+			header, items := volume.build(volumePage, volumeMenuBar.Placement().Position, volumeMenuBar.Scale(), fonts.cardFacesFor(volumeMenuBar.Scale()))
 			volumeMenu.SetPage(header, items, volumeWidth(volumePage))
 		case result := <-mediaPositions:
 			if result.generation != mediaPositionGeneration || mediaMenu == nil || !mediaMenu.IsOpen() {

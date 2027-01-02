@@ -21,6 +21,7 @@ builds:
       - v1
     flags:
       - -trimpath
+    tags: [nethttpomithttp2]
     ldflags:
       - -s -w -X main.version={{.Version}}
     hooks:
