@@ -21,7 +21,7 @@ body:
     attributes:
       label: OBAR version or commit
       description: Output of `obar --version`, or the commit SHA if built from source.
-      placeholder: obar 0.1.1 / abc1234
+      placeholder: obar 0.1.2 / abc1234
     validations:
       required: true
   - type: input

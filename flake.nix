@@ -9,7 +9,7 @@
       pkgs = import nixpkgs { inherit system; };
       obar = (pkgs.buildGoModule.override { go = pkgs.go_1_27; }) (finalAttrs: {
         pname = "obar";
-        version = "0.1.1";
+        version = "0.1.2";
         src = ./.;
         vendorHash = "sha256-keQczICBSB4olUSf7bPUcGWdDBfe9ZFeBEBc6Zin61M=";
         subPackages = [ "cmd/obar" ];

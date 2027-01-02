@@ -189,11 +189,18 @@ func TestUPowerActivatableCountsAsOK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("PATH", dir)
 	t.Setenv("DBUS_SYSTEM_BUS_ADDRESS", strings.TrimSpace(address))
 	layout := []settings.Module{{ID: "battery", Enabled: true}}
 	rows := checkModules(layout, false, lastupdate.FamilyArch, Clients{})
-	if len(rows) < 1 || rows[0].Name != "UPower" || rows[0].Status != "ok" {
+	if len(rows) < 2 || rows[0].Name != "UPower" || rows[0].Status != "ok" {
 		t.Fatalf("activatable UPower should report ok, got %+v", rows)
+	}
+	if rows[1].Name != "powerprofilesctl" || rows[1].Status != "missing (optional)" {
+		t.Fatalf("missing powerprofilesctl should report optional, got %+v", rows[1])
+	}
+	if n := Missing(layout); n != 0 {
+		t.Fatalf("optional powerprofilesctl should not count as missing, got %d", n)
 	}
 }
 

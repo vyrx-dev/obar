@@ -2,7 +2,7 @@
 
 A standalone Wayland status bar written in Go. obar draws directly to shared memory (`wl_shm`) with FreeType and uses `zwlr_layer_shell_v1` for the bar, interactive cards, notifications and OSD, with no GTK, Qt or web runtime.
 
-> **Early alpha (0.1.1):** Configuration, CLI flags and IPC may change between releases. Backward compatibility is not guaranteed before 1.0.
+> **Early alpha (0.1.2):** Configuration, CLI flags and IPC may change between releases. Backward compatibility is not guaranteed before 1.0.
 
 [Documentation](https://vyrx-dev.github.io/obar/) · [Installation](https://vyrx-dev.github.io/obar/installation.html) · [Configuration](https://vyrx-dev.github.io/obar/configuration.html) · [Modules](https://vyrx-dev.github.io/obar/modules.html) · [Contributing](https://vyrx-dev.github.io/obar/contributing.html) · [Discussions](https://github.com/vyrx-dev/obar/discussions)
 
