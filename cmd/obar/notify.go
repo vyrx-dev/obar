@@ -9,6 +9,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/notify"
+	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
@@ -22,16 +23,24 @@ const (
 
 // notificationTargets lists every output's strip target. Every output shows
 // the same stack, so a toast is visible whichever screen the owner watches.
-func notificationTargets(bars map[*wl.Output]*bar.Bar) []notify.Target {
+// notifyFaces is nil when nothing is visible, so an idle session keeps the bar
+// FaceSet and never loads the notification-only title face.
+func notificationTargets(bars map[*wl.Output]*bar.Bar, notifyFaces func(int32) *render.FaceSet) []notify.Target {
 	targets := make([]notify.Target, 0, len(bars))
 	for output, b := range bars {
 		if b == nil {
 			continue
 		}
+		faces := b.Faces()
+		if notifyFaces != nil {
+			if extended := notifyFaces(b.Scale()); extended != nil {
+				faces = extended
+			}
+		}
 		targets = append(targets, notify.Target{
 			Output: output,
 			Info:   output.Snapshot(),
-			Faces:  b.Faces(),
+			Faces:  faces,
 		})
 	}
 	return targets
@@ -51,11 +60,16 @@ func notificationScale(bars map[*wl.Output]*bar.Bar) int32 {
 
 // syncNotifications runs the one deadline sweep, emits any queued D-Bus
 // signals from the main loop and rebuilds the visible strips.
-func syncNotifications(manager *notify.Manager, server *notify.Server, group *notify.Group, bars map[*wl.Output]*bar.Bar) {
+func syncNotifications(manager *notify.Manager, server *notify.Server, group *notify.Group, bars map[*wl.Output]*bar.Bar, notifyFaces func(int32) *render.FaceSet) {
 	now := time.Now()
 	manager.Sweep(now)
 	server.EmitSignals(manager.TakeSignals())
-	group.SyncWithOverflow(notificationTargets(bars), manager.Display(), manager.HiddenCount(), now)
+	visible := manager.Display()
+	var facesFor func(int32) *render.FaceSet
+	if len(visible) > 0 {
+		facesFor = notifyFaces
+	}
+	group.SyncWithOverflow(notificationTargets(bars, facesFor), visible, manager.HiddenCount(), now)
 }
 
 // applyNotificationEvent turns one hover or click into model work. The hover

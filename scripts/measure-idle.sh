@@ -8,6 +8,9 @@
 #   1. Builds ./cmd/obar into a temporary directory (or uses OBAR_BIN if set).
 #   2. Isolates XDG_CONFIG_HOME, XDG_CACHE_HOME and XDG_DATA_HOME in a temp
 #      directory so your real ~/.config/obar and ~/.cache/obar are untouched.
+#      It also points obar at an empty temp wallpaper directory unless
+#      OBAR_BENCH_ARGS already selects one, so a large ~/Pictures/Wallpapers
+#      tree never leaks ImageMagick scan work into the idle window.
 #   3. Refuses to run if another obar process is already live so your running
 #      session is never disturbed.
 #   4. Waits for first-frame-us + settle period, then measures a 60-second
@@ -19,30 +22,37 @@
 #   OBAR_BIN=/path/to/obar    Measure an existing binary instead of building.
 #   OBAR_BENCH_SETTLE=12      Seconds to wait after first frame (default: 12).
 #   OBAR_BENCH_INTERVAL=60    Idle measurement window in seconds (default: 60).
-#   OBAR_BENCH_ARGS=""        Extra flags passed to obar (e.g. "-position top").
+#   OBAR_BENCH_ARGS=""        Whitespace-separated extra flags passed to obar
+#                             (e.g. "-position top"). Use --wallpaper-dir PATH
+#                             instead when a path contains spaces; --wallpaper-dir
+#                             takes precedence over OBAR_BENCH_ARGS.
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/measure-idle.sh [--bin PATH] [--settle SEC] [--interval SEC] [--help]
+Usage: ./scripts/measure-idle.sh [--bin PATH] [--settle SEC] [--interval SEC] [--wallpaper-dir PATH] [--help]
 
 Self-contained idle memory and CPU benchmark for obar.
 Automatically builds obar into a temporary directory (unless --bin or OBAR_BIN
-is provided), isolates XDG config/cache/data so ~/.config/obar is untouched,
-measures a 60-second idle window, prints a readable summary plus key=value
-metrics, and cleans up on exit.
+is provided), isolates XDG config/cache/data and the wallpaper directory so
+~/.config/obar and ~/Pictures/Wallpapers are untouched, measures a 60-second
+idle window, prints a readable summary plus key=value metrics, and cleans up on
+exit.
 
 Options:
-  --bin PATH       Measure an already-built obar binary instead of compiling
-  --settle SEC     Settle time after first frame in seconds (default: 12)
-  --interval SEC   Idle measurement window in seconds (default: 60)
-  -h, --help       Show this help text
+  --bin PATH            Measure an already-built obar binary instead of compiling
+  --settle SEC          Settle time after first frame in seconds (default: 12)
+  --interval SEC        Idle measurement window in seconds (default: 60)
+  --wallpaper-dir PATH  Wallpaper directory to scan instead of the empty temp dir
+                        (takes precedence over OBAR_BENCH_ARGS; supports spaces)
+  -h, --help            Show this help text
 EOF
 }
 
 bin_override=${OBAR_BIN:-}
 interval_seconds=${OBAR_BENCH_INTERVAL:-60}
 settle_seconds=${OBAR_BENCH_SETTLE:-12}
+wallpaper_dir=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -59,6 +69,11 @@ while [ "$#" -gt 0 ]; do
     --interval)
       [ "$#" -ge 2 ] || { echo "measure-idle: --interval requires seconds" >&2; exit 2; }
       interval_seconds=$2
+      shift 2
+      ;;
+    --wallpaper-dir)
+      [ "$#" -ge 2 ] || { echo "measure-idle: --wallpaper-dir requires a path" >&2; exit 2; }
+      wallpaper_dir=$2
       shift 2
       ;;
     -h|--help)
@@ -139,13 +154,13 @@ else
     echo "Building isolated obar binary..." >&2
     (
       cd "$repo_root"
-      CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o "$obar_bin" ./cmd/obar
+      CGO_ENABLED=1 go build -tags nethttpomithttp2 -trimpath -ldflags="-s -w" -o "$obar_bin" ./cmd/obar
     )
   elif [ -f "$repo_root/flake.nix" ] && command -v nix >/dev/null 2>&1 && [ -z "${IN_NIX_SHELL:-}" ]; then
     echo "Building isolated obar binary via nix develop..." >&2
     (
       cd "$repo_root"
-      nix develop "$repo_root" --command env CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o "$obar_bin" ./cmd/obar
+      nix develop "$repo_root" --command env CGO_ENABLED=1 go build -tags nethttpomithttp2 -trimpath -ldflags="-s -w" -o "$obar_bin" ./cmd/obar
     )
   else
     missing=$(missing_build_deps)
@@ -154,15 +169,54 @@ else
   fi
 fi
 
-mkdir -p "$tmp_dir/config" "$tmp_dir/cache" "$tmp_dir/data" "$tmp_dir/state"
+mkdir -p "$tmp_dir/config" "$tmp_dir/cache" "$tmp_dir/data" "$tmp_dir/state" "$tmp_dir/wallpapers"
+
+# has_wallpaper_dir_arg reports whether the extra obar arguments already select
+# a wallpaper directory, in either the single-dash or double-dash form.
+has_wallpaper_dir_arg() {
+  local arg
+  for arg in "$@"; do
+    case "$arg" in
+      -wallpaper-dir|--wallpaper-dir|-wallpaper-dir=*|--wallpaper-dir=*) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# strip_wallpaper_dir_args copies every argument except -wallpaper-dir /
+# --wallpaper-dir (and their values) into stripped_args so an explicit
+# --wallpaper-dir CLI override replaces any OBAR_BENCH_ARGS wallpaper flag
+# instead of accumulating both directories in obar.
+strip_wallpaper_dir_args() {
+  stripped_args=()
+  local skip_next=0 arg
+  for arg in "$@"; do
+    if [ "$skip_next" -eq 1 ]; then
+      skip_next=0
+      continue
+    fi
+    case "$arg" in
+      -wallpaper-dir|--wallpaper-dir) skip_next=1 ;;
+      -wallpaper-dir=*|--wallpaper-dir=*) ;;
+      *) stripped_args+=("$arg") ;;
+    esac
+  done
+}
 
 # Launch with completely isolated XDG state so user config/cache/state are never touched.
 read -r -a extra_args <<< "${OBAR_BENCH_ARGS:-}"
+obar_args=("${extra_args[@]}")
+if [ -n "$wallpaper_dir" ]; then
+  strip_wallpaper_dir_args "${extra_args[@]}"
+  obar_args=("${stripped_args[@]}" -wallpaper-dir "$wallpaper_dir")
+elif [ "${#extra_args[@]}" -eq 0 ] || ! has_wallpaper_dir_arg "${extra_args[@]}"; then
+  obar_args=(-wallpaper-dir "$tmp_dir/wallpapers" "${extra_args[@]}")
+fi
 XDG_CONFIG_HOME="$tmp_dir/config" \
 XDG_CACHE_HOME="$tmp_dir/cache" \
 XDG_DATA_HOME="$tmp_dir/data" \
 XDG_STATE_HOME="$tmp_dir/state" \
-  "$obar_bin" "${extra_args[@]}" >"$log" 2>&1 &
+  "$obar_bin" "${obar_args[@]}" >"$log" 2>&1 &
 pid=$!
 
 first_frame_us=""
