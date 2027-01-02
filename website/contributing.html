@@ -79,13 +79,12 @@
     </header>
 
     <h2 id="invariants">Core invariants</h2>
-    <span id="architecture"></span><span id="packages"></span><span id="skills"></span>
-    <ul>
+    <ul id="architecture">
       <li><strong>Single theme source:</strong> keep colours, radii, spacing and durations in <code>internal/theme/theme.go</code>.</li>
       <li><strong>Event-driven idle:</strong> use D-Bus signals, inotify, <code>poll(2)</code> or compositor events. No per-module polling loops; closed cards, hidden OSDs and empty notification strips hold zero timers and zero buffers; unchanged snapshots skip repaints.</li>
-      <li><strong>Wayland thread safety:</strong> hold <code>Client.WlLock()</code> around Wayland requests and proxy lookups; keep <code>ReadMsg()</code> outside the lock; serialize FreeType calls on <code>ftMu</code>.</li>
+      <li id="packages"><strong>Wayland thread safety:</strong> hold <code>Client.WlLock()</code> around Wayland requests and proxy lookups; keep <code>ReadMsg()</code> outside the lock; serialize FreeType calls on <code>ftMu</code>.</li>
       <li><strong>Fail quietly:</strong> a missing optional service hides its module or shows a placeholder and logs once.</li>
-      <li><strong>Bounded I/O:</strong> pass <code>exec.CommandContext</code> timeouts on subprocesses, cap <code>config.toml</code> at 1 MiB and IPC lines at 4096 bytes.</li>
+      <li id="skills"><strong>Bounded I/O:</strong> pass <code>exec.CommandContext</code> timeouts on subprocesses, cap <code>config.toml</code> at 1 MiB and IPC lines at 4096 bytes.</li>
     </ul>
     <p>See <a id="extending" href="extending.html">Extending obar</a> for module wiring (<a id="extending-anatomy" href="extending.html#anatomy">anatomy</a>, <a id="extending-renderer" href="extending.html#renderer">renderer</a>, <a id="extending-schema" href="extending.html#schema">schema</a>, <a id="extending-bar" href="extending.html#bar">bar</a>, <a id="extending-input" href="extending.html#input">input</a>, <a id="extending-backend" href="extending.html#backend">backend</a>, <a id="extending-tests" href="extending.html#tests">tests</a>, <a id="extending-checklist" href="extending.html#checklist">checklist</a>).</p>
 

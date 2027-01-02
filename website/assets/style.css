@@ -1219,6 +1219,16 @@ figcaption {
 }
 
 @container content (max-width: 711px) {
+  .bar-wide {
+    display: none;
+  }
+
+  .bar-details {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+
   .battery-wide {
     display: none;
   }

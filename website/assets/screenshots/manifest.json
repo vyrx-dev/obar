@@ -209,7 +209,7 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "2572eeb3dc1365b423c07ccffa8c0938bc387ec97f458bd648807a979bfe27a8"
+      "sha256": "0515e1fa4f8c12fff21a7a1c2532983826f367dd4e979334b72a966da70eeb52"
     },
     {
       "file": "menu-cpu.png",
@@ -260,7 +260,7 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "9a9906e087098eb9ff50ec37e1080220121d3cf00d008b703f96698f69abe83a"
+      "sha256": "f7ad340a89be73c423ebf68936ae61d9750ceab461eae7226ddc084921e4e775"
     },
     {
       "file": "menu-layout.png",

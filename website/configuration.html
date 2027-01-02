@@ -182,7 +182,7 @@ osd_position = "top"</code></pre>
     <p id="dim-mode"><code>bar.surface_opacity = "dim"</code> lowers only the base fill to 0.85 while keeping text and icons crisp. Compositor blur rules live in <a href="blur.html">Blur &amp; transparency</a> (<a id="namespaces" href="blur.html#namespaces">namespaces</a>, <a id="niri" href="blur.html#niri">Niri</a>, <a id="hyprland" href="blur.html#hyprland">Hyprland</a>).</p>
 
     <h2 id="live-reload">Reload and defaults</h2>
-    <p>Saving <code>config.toml</code> reloads immediately. There are no <code>transparent</code>, <code>opacity</code> or <code>blur</code> TOML keys, and no public <code>--reload</code> or <code>--quit</code> commands. Delete <code>config.toml</code> and restart to regenerate defaults.</p>
+    <p>Saving <code>config.toml</code> reloads immediately. There are no <code>transparent</code>, <code>opacity</code> or <code>blur</code> TOML keys, and no public <code>--reload</code> or <code>--quit</code> commands. To reset to defaults, back up and remove <code>config.toml</code> (plus any legacy <code>layout.json</code> so it is not re-imported), then restart obar from your compositor.</p>
 
     <h2 id="example">Default config.toml</h2>
     <details class="defaults" id="top-level">

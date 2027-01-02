@@ -124,6 +124,8 @@ sudo pacman -S --needed go base-devel pkgconf freetype2 fontconfig libxkbcommon
 sudo apt install build-essential pkg-config libfreetype-dev libfontconfig-dev fontconfig libxkbcommon-dev
 ```
 
+Install Go 1.27+ from [go.dev/dl](https://go.dev/dl/) if your distribution ships an older Go.
+
 ```bash
 sudo dnf install golang gcc pkgconf-pkg-config freetype-devel fontconfig-devel fontconfig libxkbcommon-devel
 ```
@@ -135,6 +137,8 @@ sudo zypper install go gcc pkg-config freetype2-devel fontconfig-devel fontconfi
 ```bash
 CGO_ENABLED=1 go install github.com/vyrx-dev/obar/cmd/obar@latest
 ```
+
+Ensure `GOBIN` (or `~/go/bin`) is on your compositor's `PATH`.
 
 ## Check dependencies
 
@@ -279,7 +283,7 @@ Place enabled IDs from the [module list](https://vyrx-dev.github.io/obar/modules
 
 ## Reload and defaults
 
-Saving `config.toml` reloads immediately. There are no `transparent`, `opacity` or `blur` TOML keys, and no public `--reload` or `--quit` commands. Delete `config.toml` and restart to regenerate defaults.
+Saving `config.toml` reloads immediately. There are no `transparent`, `opacity` or `blur` TOML keys, and no public `--reload` or `--quit` commands. To reset to defaults, back up and remove `config.toml` (plus any legacy `layout.json` so it is not re-imported), then restart obar from your compositor.
 
 ## Default config.toml
 
@@ -366,7 +370,7 @@ Enable or move any module in `config.toml` or by right-clicking empty bar space 
 
 ### `workspaces` left · on by default
 
-Click or scroll to switch workspaces. Middle-click to switch between `"pills"` (default) and `"numbers"`, or set `bar.workspace_style` in `config.toml`.
+Click or scroll to switch workspaces (on `ext_workspace_manager_v1`, requires the compositor's `Activate` capability). Middle-click to switch between `"pills"` (default) and `"numbers"`, or set `bar.workspace_style` in `config.toml`.
 
 **Requires:** Niri (`$NIRI_SOCKET`), Sway (`$SWAYSOCK`) or a compositor advertising `ext_workspace_manager_v1`.
 
@@ -557,6 +561,9 @@ obar --notify history      # open Notification Center
 obar --notify dismiss-all  # close active toasts
 obar --notify restore      # restore latest dismissed toast
 obar --notify dnd toggle   # on | off | toggle
+```
+
+```bash
 obar --wall open           # open | next | prev | random | set <index>
 obar --wall next
 obar --osd brightness 75   # display brightness reading (0..100)
@@ -650,7 +657,7 @@ Built-in `org.freedesktop.Notifications` daemon plus a transient brightness and 
 
 ## Notifications
 
-Stop any other notification daemon so obar can own `org.freedesktop.Notifications`. Up to four toasts show at once (hover pauses expiry; critical toasts stay until dismissed).
+Stop any other notification daemon so obar can own `org.freedesktop.Notifications`. Up to four toasts show at once (hover pauses expiry; critical toasts stay until dismissed by default unless a client sets a positive timeout).
 
 ![Two settled notifications below the top bar.](assets/screenshots/notification-strip.png)
 
@@ -820,13 +827,15 @@ Passive tray items are hidden by default; start with `-tray-show-passive` to inc
 
 ## Multiple outputs
 
-IPC commands target the focused output from the workspace backend, falling back to the last output your pointer entered.
+Menu and notification-history commands target the focused output reported by the workspace backend, falling back to the last output your pointer entered. `obar --bar` applies across all outputs, and wallpaper changes apply across all outputs.
 
 ## Reset configuration
 
+Back up and remove `config.toml` (and any legacy `layout.json` so it is not re-imported), then restart obar from your compositor:
+
 ```bash
-rm "${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml"
-pkill -x obar && obar &
+cfg="${XDG_CONFIG_HOME:-$HOME/.config}/obar"
+rm -f "$cfg/config.toml" "$cfg/layout.json"
 ```
 
 ## Report a bug

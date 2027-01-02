@@ -126,6 +126,7 @@
       <div class="code-head"><span>bash · Debian / Ubuntu</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">sudo apt install build-essential pkg-config libfreetype-dev libfontconfig-dev fontconfig libxkbcommon-dev</code></pre>
     </div>
+    <p>Install Go 1.27+ from <a href="https://go.dev/dl/">go.dev/dl <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> if your distribution ships an older Go.</p>
     <div class="code">
       <div class="code-head"><span>bash · Fedora</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">sudo dnf install golang gcc pkgconf-pkg-config freetype-devel fontconfig-devel fontconfig libxkbcommon-devel</code></pre>
@@ -138,6 +139,7 @@
       <div class="code-head"><span>bash · go install</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">CGO_ENABLED=1 go install github.com/vyrx-dev/obar/cmd/obar@latest</code></pre>
     </div>
+    <p>Ensure <code>GOBIN</code> (or <code>~/go/bin</code>) is on your compositor's <code>PATH</code>.</p>
 
     <h2 id="setup">Check dependencies</h2>
     <p>Run <code>obar --setup</code> (or <code>obar --setup --all</code> for disabled modules) to check fonts and optional tools without changing your config.</p>

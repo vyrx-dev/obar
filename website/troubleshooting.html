@@ -131,13 +131,14 @@ ai-usagebar usage --json | head -c 400</code></pre>
     <p>Passive tray items are hidden by default; start with <code>-tray-show-passive</code> to include them. Check active items with <code>busctl --user list | grep StatusNotifier</code>.</p>
 
     <h2 id="outputs">Multiple outputs</h2>
-    <p>IPC commands target the focused output from the workspace backend, falling back to the last output your pointer entered.</p>
+    <p>Menu and notification-history commands target the focused output reported by the workspace backend, falling back to the last output your pointer entered. <code>obar --bar</code> applies across all outputs, and wallpaper changes apply across all outputs.</p>
 
     <h2 id="reset">Reset configuration</h2>
+    <p>Back up and remove <code>config.toml</code> (and any legacy <code>layout.json</code> so it is not re-imported), then restart obar from your compositor:</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">rm "${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml"
-pkill -x obar &amp;&amp; obar &amp;</code></pre>
+      <pre><code class="language-bash">cfg="${XDG_CONFIG_HOME:-$HOME/.config}/obar"
+rm -f "$cfg/config.toml" "$cfg/layout.json"</code></pre>
     </div>
 
     <h2 id="report">Report a bug</h2>

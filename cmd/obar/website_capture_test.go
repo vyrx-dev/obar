@@ -444,32 +444,32 @@ func websiteGitHubCard(faces *render.FaceSet, now time.Time) *menu.WebsiteCard {
 	threads := []github.Thread{
 		{
 			ID:          "1001",
-			Repo:        "acme/waybar-tools",
+			Repo:        "acme/wayland-tools",
 			Reason:      "review_requested",
 			Title:       "Add calendar palette tokens",
 			SubjectType: "PullRequest",
 			UpdatedAt:   now.Add(-12 * time.Minute),
-			URL:         "https://github.com/acme/waybar-tools/pull/42",
+			URL:         "https://github.com/acme/wayland-tools/pull/42",
 			Unread:      true,
 		},
 		{
 			ID:          "1002",
-			Repo:        "acme/waybar-tools",
+			Repo:        "acme/wayland-tools",
 			Reason:      "mention",
 			Title:       "Document the capture pipeline",
 			SubjectType: "Issue",
 			UpdatedAt:   now.Add(-2 * time.Hour),
-			URL:         "https://github.com/acme/waybar-tools/issues/17",
+			URL:         "https://github.com/acme/wayland-tools/issues/17",
 			Unread:      true,
 		},
 		{
 			ID:          "1003",
-			Repo:        "acme/waybar-tools",
+			Repo:        "acme/wayland-tools",
 			Reason:      "ci_activity",
 			Title:       "Nightly icons build",
 			SubjectType: "CheckSuite",
 			UpdatedAt:   now.Add(-5 * time.Hour),
-			URL:         "https://github.com/acme/waybar-tools/actions/runs/9",
+			URL:         "https://github.com/acme/wayland-tools/actions/runs/9",
 			Unread:      true,
 		},
 	}
@@ -843,7 +843,12 @@ func TestWebsiteCaptures(t *testing.T) {
 	writer.save(t, "menu-bluetooth.png", "menu-bluetooth", bluetoothBase, bluetoothW, bluetoothH, calmOrigin, nil)
 
 	calendarCard := websiteCalendarCard(faces, now)
-	calendarBase, calendarW, calendarH, _ := composeMenuScene(writer.scene, faces, now, 372, calmOrigin, calendarCard, cardAnchor(settings.SectionRight))
+	calendarW := int32(372)
+	calendarH := int32(theme.BarHeight) + calendarCard.Height + 16
+	calendarBase := writer.scene.Crop(calmOrigin, calendarW, calendarH)
+	calendarBar := bar.RenderWebsiteBarWithOptions(calendarW, websiteCaptureScale, faces, now, bar.WebsiteBarOptions{OmitCenter: true})
+	calendarBar.Surface.Composite(calendarBase, 0, 0)
+	calendarCard.Surface.Composite(calendarBase, calendarCard.Left(cardAnchor(settings.SectionRight), calendarW), theme.BarHeight)
 	writer.save(t, "menu-calendar.png", "menu-calendar", calendarBase, calendarW, calendarH, calmOrigin, nil)
 
 	timerCard := websiteTimerCard(faces)
