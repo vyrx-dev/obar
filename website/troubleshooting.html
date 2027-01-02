@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Troubleshooting · obar</title>
-<meta name="description" content="Symptom-first diagnostics for obar: missing modules, fonts, workspaces, notification ownership, blur halos, charge limits, GitHub, AI usage, tray icons, multiple outputs and resetting configuration.">
+<meta name="description" content="Quick fixes for common obar issues: fonts, workspaces, notifications, blur halos, charge limits, GitHub and AI usage.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
 <script>
@@ -74,143 +74,74 @@
   <main class="content" id="main">
     <header class="page-head">
       <h1>Troubleshooting</h1>
-      <p class="lead">Start with the symptom that matches, run the diagnostic command and apply the concrete fix. If the bar is missing entirely, first confirm the binary and session and check that another bar is not already occupying the edge.</p>
+      <p class="lead">Start with <code>obar --setup --all</code> to check fonts, D-Bus services and optional tools.</p>
       <p class="md-link"><a href="docs.md">View as Markdown</a></p>
     </header>
 
-    <h2 id="missing-modules">The bar or a module is missing</h2>
-    <p>Fresh installs start with a minimal layout: <code>updates</code> then <code>workspaces</code> on the left, <code>media</code> in the center, and <code>recording</code>, <code>tray</code>, <code>bluetooth</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code> and <code>clock</code> on the right. The other five right-column modules (<code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code> and <code>github</code>) start off and can be turned on in the <a href="configuration.html#layout-editor">layout editor</a> or listed in <code>modules.left</code>, <code>modules.center</code> or <code>modules.right</code> in <code>config.toml</code>. Confirm the binary and session environment, and stop any other status bar; obar does not share a reserved strip with it. If the bar is not visible at all, inspect your compositor's layer list for a surface named <code>obar</code>.</p>
+    <h2 id="missing-modules">Bar or module missing</h2>
+    <p>Fresh installs keep <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code> and <code>github</code> off by default. Right-click empty bar space to turn them on in the <a href="configuration.html#layout-editor">layout editor</a>. Stop any other bar occupying the same edge.</p>
+
+    <h2 id="fonts">Missing glyphs or wrong fonts</h2>
+    <p>obar embeds subsets of Inter and CaskaydiaCove Nerd Font. Install full system fonts for extra scripts, or set <code>OBAR_INTER_FONT_DIR</code> / <code>OBAR_NERD_FONT_DIR</code> before launch.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">obar -version
-echo "$WAYLAND_DISPLAY"
-echo "$DBUS_SESSION_BUS_ADDRESS"
-niri msg layers</code></pre>
-    </div>
-    <p>A hidden module can still open its card over IPC, and closing that card releases any backend used only by the card. <code>workspaces</code>, <code>recording</code> and <code>tray</code> do not open standalone cards; <code>tray</code> opens a per-item menu instead, while modules such as <code>disk</code> open their own card with <code>obar --menu disk</code>. If a card is missing content, check that the module is enabled in config and that its backend or configured paths are available.</p>
-
-    <h2 id="fonts">Boxes instead of glyphs, or text looks wrong</h2>
-    <p>Run <code>obar --setup</code> to see the font source. The bundled subsets cover Latin UI text and built-in icons. Install full fonts for additional characters in titles or notifications.</p>
-    <div class="code">
-      <div class="code-head"><span>bash · font checks</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">fc-match "Inter"
-fc-match "CaskaydiaCove Nerd Font"
-fc-list | grep -i "CaskaydiaCove Nerd Font" | head
-fc-list | grep -i "Inter" | head</code></pre>
-    </div>
-    <p>obar rejects substitutions such as DejaVu Sans for Inter or CaskaydiaCove Nerd Font. To use specific files, set <code>OBAR_INTER_FONT_DIR</code> or <code>OBAR_NERD_FONT_DIR</code> to their directory before launch.</p>
-
-    <h2 id="workspaces">Workspaces are missing</h2>
-    <p>The workspace module auto-detects the active backend in order: Niri via <code>$NIRI_SOCKET</code>, Sway via <code>$SWAYSOCK</code>, and then generic Wayland <code>ext_workspace_manager_v1</code> on compositors whose version advertises the protocol (for example Sway 1.12+, COSMIC, Labwc, MangoWC and protocol-capable River, Wayfire or Hyprland builds). If none of those is present, the row is simply absent and the rest of the bar is unchanged.</p>
-    <div class="code">
-      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">echo "NIRI_SOCKET=$NIRI_SOCKET"
-echo "SWAYSOCK=$SWAYSOCK"
-niri msg workspaces 2&gt;/dev/null || swaymsg -t get_workspaces 2&gt;/dev/null
-wayland-info 2&gt;/dev/null | grep -F ext_workspace_manager_v1</code></pre>
-    </div>
-    <p>On Niri or Sway, if the socket variable is empty, obar probably started outside the compositor environment. Launch obar from your compositor startup config (<code>spawn-at-startup</code> in Niri, <code>exec obar</code> in Sway) or export the variable before launching. On other compositors, confirm that your compositor version advertises <code>ext_workspace_manager_v1</code> in its Wayland registry. Note that <code>ext_workspace_manager_v1</code> only allows click or scroll switching when the compositor advertises the workspace <code>Activate</code> capability, renders active workspaces without a separate focused-workspace state, and reports a focused output only on single-output setups.</p>
-
-    <h2 id="notify-conflict">Notifications do not appear</h2>
-    <p>obar owns <code>org.freedesktop.Notifications</code>. If another daemon already owns the name, obar waits without queueing rather than stealing the name or duplicating notifications. Check who owns the name and stop the other daemon.</p>
-    <div class="code">
-      <div class="code-head"><span>bash · who owns the name?</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">busctl --user status org.freedesktop.Notifications
-busctl --user list | grep -F org.freedesktop.Notifications
-systemctl --user list-units --type=service --state=running</code></pre>
-    </div>
-    <p>Stop the other daemon and restart obar, or remove it from session autostart, then test with a generic client:</p>
-    <div class="code">
-      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">notify-send "obar" "notification path is working"
-obar --notify history</code></pre>
-    </div>
-    <p>If notifications arrive but stay hidden, check Do Not Disturb in the Notification Center bell or run <code>obar --notify dnd</code>.</p>
-
-    <h2 id="blur-halo">Blur halo, blurry menus, or a frosted full screen</h2>
-    <p>This is almost always a layer rule that is too broad, or compositor-level opacity. Blur only <code>obar</code>, <code>obar-menu</code>, <code>obar-osd</code> and <code>obar-notify</code>. A pattern such as <code>^obar</code> also matches <code>obar-menu-catcher</code>, the invisible full-screen click catcher, and <code>obar-drag-preview</code>, the drag ghost.</p>
-    <div class="code">
-      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">niri msg layers
-grep -n "layer-rule\|namespace\|blur\|xray" ~/.config/niri/config.kdl</code></pre>
-    </div>
-    <p>Compare your rule with the exact KDL in <a href="blur.html#niri">Blur &amp; transparency: Niri</a> and anchor each namespace with <code>$</code>. Remove any compositor <code>opacity</code> rule on the bar; it fades text, icons and borders, ignores obar's per-shape regions and can reintroduce a corner halo. Use the dim surface setting (the default) or the double-click toggle instead. In opaque mode obar submits an empty blur region, so a halo that remains while opaque means a catch-all rule is blurring the layer. See the full <a href="blur.html">Blur &amp; transparency</a> guide.</p>
-
-    <h2 id="charge-limit">Charge limit shows two choices, or says permission denied</h2>
-    <p>There are two different controls and they look different on purpose. A two-choice control means the UPower path is active: <code>EnableChargeThreshold(bool)</code> is an on or off switch and the hardware owns the cap. The actual hardware limit is hardware-dependent; a known reported limit such as 80% is shown alongside 100%, and an unreported limit uses the neutral <code>limit</code> and <code>full</code> labels. It is not always 80% and 100%. To get the three sysfs presets (60% max lifespan, 80% balanced, 100% full charge), your user needs write access to the sysfs attribute.</p>
-    <div class="code">
-      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">upower --version
-cat /sys/class/power_supply/BAT0/charge_control_end_threshold
-ls -l /sys/class/power_supply/BAT0/charge_control_end_threshold
-test -w /sys/class/power_supply/BAT0/charge_control_end_threshold &amp;&amp; echo writable</code></pre>
-    </div>
-    <p>If the file is not writable, apply the udev rule in <a href="battery-power.html#udev">Battery &amp; power: udev permissions</a> and trigger the device again. If the file does not exist, the laptop does not expose a software threshold and UPower's method is the only available control, or none at all. A <code>charge limit needs permission</code> row means the UPower call reached PolicyKit and was denied, or the sysfs write failed with a permission error; check that you are in the active local session, that a polkit agent is running and that your user is in the owning group. Below UPower 1.90.5 the boolean method is unavailable and sysfs is the only path. See <a href="battery-power.html#degradation">graceful degradation</a> for the full table and <a href="battery-power.html#threshold">charge threshold</a> for both backends.</p>
-
-    <h2 id="github">GitHub module is empty or rate-limited</h2>
-    <p>Check <code>obar --setup --all</code> for the install command. Run <code>gh auth login</code> if you are signed out.</p>
-    <p>The module appears only when <code>gh</code> is installed, authenticated and able to read notifications. It is hidden, not shown as zero, when the CLI is missing or <code>gh auth status</code> fails.</p>
-    <div class="code">
-      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">command -v gh
-gh auth status
-gh auth refresh -h github.com -s notifications
-gh api rate_limit</code></pre>
-    </div>
-    <p>The notifications endpoint needs the <code>notifications</code> scope. Re-authenticate with it if <code>gh auth status</code> lists a token without that scope, and check that the bar did not start with <code>-github=false</code>. A zero count dims the module but keeps it visible, which is normal. When GitHub returns a rate-limit response obar backs off instead of retrying in a loop; wait for the reset shown by <code>gh api rate_limit</code> and reopen the card. obar runs one <code>gh api</code> command at a time and never reads, passes or logs the token. In the card, mark-all-read sends a PUT request and per-thread mark-read sends PATCH; clearing the work or social feed operates locally until new events arrive.</p>
-
-    <h2 id="ai">AI usage module is hidden</h2>
-    <p>Run <code>obar --setup --all</code> for installation instructions. If no accounts are configured, run <code>ai-usagebar detect</code> and check <code>ai-usagebar vendors</code>.</p>
-    <p>The module is a read-only client for <code>ai-usagebar usage --json</code>. If the binary is not on the <code>PATH</code> of the bar's process, the module shows <code>ai --</code> or is hidden and the card says the CLI is unavailable. obar itself reads no credentials.</p>
-    <div class="code">
-      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">command -v ai-usagebar
-ai-usagebar usage --json | head -c 400</code></pre>
-    </div>
-    <p>If the command works in your shell but not in the bar, the autostart environment is the problem. A compositor launched from a display manager may not see a user-local <code>~/.local/bin</code>; use an absolute path or extend <code>PATH</code> in the session. The CLI owns provider credentials and network access. Its 60-second cache and 300-second vendor poll floor set the refresh guardrails, so opening the card and pressing refresh cannot force a faster upstream read.</p>
-
-    <h2 id="tray">Tray icons are missing or passive</h2>
-    <p>obar is a StatusNotifierItem host and watcher. If no watcher exists it acquires the name and acts as host; if another watcher exists it registers with that one and acts only as host. With neither role working, no icons appear and the rest of the bar is unchanged.</p>
-    <div class="code">
-      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">busctl --user list | grep -F StatusNotifierWatcher
-busctl --user list | grep -F StatusNotifierItem
-niri msg layers</code></pre>
-    </div>
-    <p>Passive tray items are hidden by default; restart obar with <code>-tray-show-passive</code> to show them. If two watchers fight over the name, stop the other one; obar does not try to take a name that is already owned. A tray item that supplies only an SVG is rasterised in-process, so missing <code>rsvg-convert</code> is not the cause; a missing image still draws a dim placeholder rather than disappearing.</p>
-
-    <h2 id="outputs">Multiple outputs</h2>
-    <p><code>obar</code> draws one bar on every connected output, handles hot-plug and unplug automatically, and opens cards on the output you click. Menu and notification-history IPC commands (<code>obar --menu</code> and <code>obar --notify history</code>) target the focused output reported by the active workspace backend, falling back to the last output the pointer entered and then the first connected output alphabetically. <code>obar --osd brightness</code> checks workspace focus and pointer history in the same order, and falls back only when a single output is connected. On multi-monitor setups without workspace focus reporting, move the pointer over an obar bar once so obar knows which output is active. Wallpaper changes always apply across all outputs.</p>
-
-    <h2 id="reset">Reset the configuration</h2>
-    <p>Delete the config file and restart the bar. At startup obar creates a fresh commented <code>config.toml</code> with the default minimal module columns and supported settings. A running bar keeps its live state when the file is deleted until it restarts.</p>
-    <div class="code">
-      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">cfg="${XDG_CONFIG_HOME:-$HOME/.config}/obar"
-rm "$cfg/config.toml"
-pkill -x obar
-obar &amp;</code></pre>
-    </div>
-    <p>If a legacy <code>$cfg/layout.json</code> is still present, removing only <code>config.toml</code> re-imports that legacy file into the new <code>config.toml</code> on the next start, while keeping the legacy file intact. For factory defaults remove or move both files. To reset without restarting, save an empty <code>config.toml</code> or remove specific non-layout tables and keys: external edits reload automatically and defaults apply to the live bar. To restore the default module layout, remove all four of <code>modules.left</code>, <code>modules.center</code>, <code>modules.right</code> and <code>modules.hidden</code> together (removing only one column disables its modules instead of restoring defaults). Missing defaults are seeded on startup. Interactive saves patch the relevant group of settings while preserving unrelated keys and comments, so back up the file first if you want to keep edits.</p>
-    <p>If an external edit does not apply, check the TOML and the log line starting <code>obar: settings reload:</code>. Malformed TOML or an invalid known setting such as <code>border_radius = 20</code> is rejected and the previous live state is kept until the file is corrected; there is no <code>--reload</code> or <code>--quit</code> command. A <code>-position</code> flag also keeps overriding <code>bar.position</code> on screen for that session.</p>
-
-    <h2 id="report">Reporting an issue</h2>
-    <p>If none of the above fits, collect these outputs for a bug report. They provide session context without exposing notification contents or tokens.</p>
-    <div class="code">
-      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">obar -version
-echo "$WAYLAND_DISPLAY"
-echo "$XDG_RUNTIME_DIR"
-echo "$DBUS_SESSION_BUS_ADDRESS"
-echo "$NIRI_SOCKET"
-echo "$SWAYSOCK"
-niri msg layers 2&gt;/dev/null || swaymsg -t get_outputs 2&gt;/dev/null
-upower --version
-powerprofilesctl get 2&gt;/dev/null
-fc-match Inter
+      <pre><code class="language-bash">obar --setup
+fc-match "Inter"
 fc-match "CaskaydiaCove Nerd Font"</code></pre>
     </div>
-    <p>Include the compositor and version, whether the issue survives an opaque and dim toggle, and which module is affected. Do not paste <code>gh</code> tokens, notification bodies or <code>~/.config/gh/hosts.yml</code>. Open an issue at <a href="https://github.com/vyrx-dev/obar/issues">github.com/vyrx-dev/obar/issues <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>.</p>
+
+    <h2 id="workspaces">Workspaces missing</h2>
+    <p>Launch obar from your compositor so it inherits <code>$NIRI_SOCKET</code> or <code>$SWAYSOCK</code>. On other compositors, check that <code>ext_workspace_manager_v1</code> is advertised:</p>
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">echo "NIRI_SOCKET=$NIRI_SOCKET SWAYSOCK=$SWAYSOCK"
+wayland-info 2&gt;/dev/null | grep -F ext_workspace_manager_v1</code></pre>
+    </div>
+
+    <h2 id="notify-conflict">Notifications do not appear</h2>
+    <p>Only one process can own <code>org.freedesktop.Notifications</code>. Stop any other notification daemon (such as <code>mako</code>, <code>dunst</code> or <code>swaync</code>) and restart obar, or check Do Not Disturb with <code>obar --notify dnd</code>.</p>
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">busctl --user status org.freedesktop.Notifications</code></pre>
+    </div>
+
+    <h2 id="blur-halo">Blur halo or frosted full screen</h2>
+    <p>Anchor your compositor blur rules to the four exact namespaces (<code>^obar$</code>, <code>^obar-menu$</code>, <code>^obar-osd$</code>, <code>^obar-notify$</code>) so <code>obar-menu-catcher</code> is never blurred, and remove any compositor <code>opacity</code> rule. See <a href="blur.html">Blur &amp; transparency</a>.</p>
+
+    <h2 id="charge-limit">Charge limit permission denied</h2>
+    <p>Writable sysfs gives <code>60% | 80% | 100%</code>; UPower fallback gives a boolean toggle. Add the udev rule in <a href="battery-power.html#udev">Battery &amp; power</a> if <code>charge_control_end_threshold</code> is not group-writable.</p>
+
+    <h2 id="github">GitHub module hidden</h2>
+    <p>Requires an authenticated <code>gh</code> CLI with the <code>notifications</code> scope (and not started with <code>-github=false</code>):</p>
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">gh auth status
+gh auth refresh -h github.com -s notifications</code></pre>
+    </div>
+
+    <h2 id="ai">AI usage unavailable</h2>
+    <p>Requires <code>ai-usagebar</code> on the compositor session's <code>PATH</code> with configured accounts:</p>
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">ai-usagebar detect
+ai-usagebar usage --json | head -c 400</code></pre>
+    </div>
+
+    <h2 id="tray">Tray icons missing</h2>
+    <p>Passive tray items are hidden by default; start with <code>-tray-show-passive</code> to include them. Check active items with <code>busctl --user list | grep StatusNotifier</code>.</p>
+
+    <h2 id="outputs">Multiple outputs</h2>
+    <p>IPC commands target the focused output from the workspace backend, falling back to the last output your pointer entered.</p>
+
+    <h2 id="reset">Reset configuration</h2>
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">rm "${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml"
+pkill -x obar &amp;&amp; obar &amp;</code></pre>
+    </div>
+
+    <h2 id="report">Report a bug</h2>
+    <p>Include <code>obar -version</code>, your compositor version, display resolution/scale and <code>obar --setup</code> output when filing an issue on <a href="https://github.com/vyrx-dev/obar/issues">GitHub <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>.</p>
 
     <nav class="pager" aria-label="Previous and next">
       <a class="prev" href="battery-power.html">
@@ -227,18 +158,17 @@ fc-match "CaskaydiaCove Nerd Font"</code></pre>
   <aside class="toc" aria-label="On this page">
     <p class="toc-label">On this page</p>
     <nav>
-      <a href="#missing-modules">Missing bar or module</a>
-      <a href="#fonts">Fonts and glyphs</a>
-      <a href="#workspaces">Workspaces missing</a>
+      <a href="#missing-modules">Missing bar/module</a>
+      <a href="#fonts">Fonts</a>
+      <a href="#workspaces">Workspaces</a>
       <a href="#notify-conflict">Notifications</a>
       <a href="#blur-halo">Blur halo</a>
       <a href="#charge-limit">Charge limit</a>
-      <a href="#github">GitHub module</a>
-      <a href="#ai">AI usage module</a>
-      <a href="#tray">Tray icons</a>
-      <a href="#outputs">Multiple outputs</a>
-      <a href="#reset">Reset configuration</a>
-      <a href="#report">Reporting an issue</a>
+      <a href="#github">GitHub</a>
+      <a href="#ai">AI usage</a>
+      <a href="#tray">Tray</a>
+      <a href="#reset">Reset config</a>
+      <a href="#report">Report a bug</a>
     </nav>
   </aside>
 </div>

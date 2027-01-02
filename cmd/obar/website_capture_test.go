@@ -16,17 +16,24 @@ import (
 	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/webp"
 
+	"github.com/vyrx-dev/obar/internal/aiusage"
 	"github.com/vyrx-dev/obar/internal/audio"
 	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/battery"
+	"github.com/vyrx-dev/obar/internal/bluetooth"
+	"github.com/vyrx-dev/obar/internal/github"
+	"github.com/vyrx-dev/obar/internal/lastupdate"
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/mpris"
 	"github.com/vyrx-dev/obar/internal/network"
+	"github.com/vyrx-dev/obar/internal/nixupdate"
 	"github.com/vyrx-dev/obar/internal/notify"
 	"github.com/vyrx-dev/obar/internal/osd"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/settings"
+	"github.com/vyrx-dev/obar/internal/system"
 	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/timer"
 	"github.com/vyrx-dev/obar/internal/websitecapture"
 )
 
@@ -292,6 +299,250 @@ func websiteMediaCard(faces *render.FaceSet) *menu.WebsiteCard {
 	return menu.RenderWebsiteCard(theme.MediaMenuWidth, theme.MenuMaxCardHeight, websiteCaptureScale,
 		faces, cardAnchor(settings.SectionCenter), header, items, func(m *menu.Menu) {
 			m.SetBackground(theme.BarBackground)
+		})
+}
+
+func websiteUpdatesCard(faces *render.FaceSet, now time.Time) *menu.WebsiteCard {
+	lastUpdate := now.Add(-3 * 24 * time.Hour)
+	nixDetail := nixupdate.Detail{
+		Status:          nixupdate.Status{Days: 3},
+		Release:         "26.11",
+		RunningRev:      "a1b2c3d",
+		LockedRev:       "a1b2c3d",
+		Generation:      4,
+		GenerationCount: 4,
+		LastRebuild:     lastUpdate,
+		LastUpdate:      lastUpdate,
+		Generations: []nixupdate.Generation{
+			{Number: 4, Date: now.Add(-3 * 24 * time.Hour), Current: true},
+			{Number: 3, Date: now.Add(-10 * 24 * time.Hour)},
+			{Number: 2, Date: now.Add(-24 * 24 * time.Hour)},
+			{Number: 1, Date: now.Add(-45 * 24 * time.Hour)},
+		},
+	}
+	detail := lastupdate.Detail{
+		Status: lastupdate.Status{
+			Days:       3,
+			LastUpdate: lastUpdate,
+			Distro:     lastupdate.Distro{ID: "nixos", Family: lastupdate.FamilyNixOS, DisplayName: "NixOS"},
+		},
+		Nix: &nixDetail,
+	}
+	header, items := updateMenuItems(detail, now, faces)
+	return menu.RenderWebsiteCard(theme.NixMenuWidth, theme.NixMenuMaxHeight, websiteCaptureScale,
+		faces, cardAnchor(settings.SectionLeft), header, items, func(m *menu.Menu) {
+			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxFill(theme.MenuBoxFill)
+		})
+}
+
+func websiteCPUCard(faces *render.FaceSet) *menu.WebsiteCard {
+	procs := []system.ProcCPU{
+		{Name: "aster", Percent: 4},
+		{Name: "field-notes", Percent: 3},
+		{Name: "lumen-render", Percent: 2},
+		{Name: "maple-sync", Percent: 2},
+		{Name: "orbital", Percent: 1},
+	}
+	items := cpuMenuItems(
+		system.Snapshot{CPUPercent: 14, CPUOK: true},
+		[]int{9, 22, 7, 34, 12, 18, 6, 15},
+		[3]float64{0.42, 0.38, 0.31}, true,
+		54, true,
+		procs, false,
+	)
+	return menu.RenderWebsiteCard(theme.CPUMenuWidth, theme.CPUMenuMaxHeight, websiteCaptureScale,
+		faces, cardAnchor(settings.SectionRight), menu.Header{}, items, func(m *menu.Menu) {
+			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxFill(theme.MenuBoxFill)
+		})
+}
+
+func websiteMemoryCard(faces *render.FaceSet) *menu.WebsiteCard {
+	const gib = uint64(1 << 30)
+	detail := system.MemoryDetail{
+		TotalBytes:     32 * gib,
+		UsedBytes:      8160437862,
+		Percent:        24,
+		SwapTotalBytes: 8 * gib,
+		SwapUsedBytes:  1288490189,
+		SwapPercent:    15,
+		Top: []system.ProcMem{
+			{Name: "aster", Bytes: 1932735283},
+			{Name: "field-notes", Bytes: 1288490189},
+			{Name: "lumen-render", Bytes: 985661440},
+			{Name: "maple-sync", Bytes: 536870912},
+			{Name: "orbital", Bytes: 335544320},
+		},
+	}
+	header, items := memoryMenuItems(detail, true)
+	return menu.RenderWebsiteCard(theme.MemoryMenuWidth, theme.MemoryMenuMaxHeight, websiteCaptureScale,
+		faces, cardAnchor(settings.SectionRight), header, items, func(m *menu.Menu) {
+			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxFill(theme.MenuBoxFill)
+		})
+}
+
+func websiteDiskCard(faces *render.FaceSet) *menu.WebsiteCard {
+	const gib = uint64(1 << 30)
+	root := system.DiskMount{
+		Source:     "fixture-root",
+		Mount:      "/",
+		FSType:     "ext4",
+		TotalBytes: 460 * gib,
+		UsedBytes:  142 * gib,
+		AvailBytes: 318 * gib,
+		Percent:    31,
+	}
+	folders := []system.DiskFolder{
+		{Name: "Downloads", Path: "/home/fixture/Downloads", ResolvedPath: "/home/fixture/Downloads", Bytes: 42 * gib, Source: "fixture-root"},
+		{Name: "Pictures", Path: "/home/fixture/Pictures", ResolvedPath: "/home/fixture/Pictures", Bytes: 38 * gib, Source: "fixture-root"},
+		{Name: "Projects", Path: "/home/fixture/Projects", ResolvedPath: "/home/fixture/Projects", Bytes: 31 * gib, Source: "fixture-root"},
+		{Name: "Videos", Path: "/home/fixture/Videos", ResolvedPath: "/home/fixture/Videos", Bytes: 22 * gib, Source: "fixture-root"},
+	}
+	header, items := diskMenuItems([]system.DiskMount{root}, nil, folders, false)
+	return menu.RenderWebsiteCard(theme.DiskMenuWidth, theme.DiskMenuMaxHeight, websiteCaptureScale,
+		faces, cardAnchor(settings.SectionRight), header, items, func(m *menu.Menu) {
+			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxFill(theme.MenuBoxFill)
+		})
+}
+
+func websiteAICard(faces *render.FaceSet, now time.Time) *menu.WebsiteCard {
+	fetchedAt := now.Add(-2 * time.Minute)
+	rollingReset := now.Add(2*time.Hour + 13*time.Minute)
+	weeklyReset := now.Add(4*24*time.Hour + 6*time.Hour)
+	rollingWindow := int64(5 * time.Hour / time.Second)
+	weeklyWindow := int64(7 * 24 * time.Hour / time.Second)
+	report := aiusage.Report{
+		SchemaVersion: 1,
+		Entries: []aiusage.Entry{{
+			ID:          "alder@fixture",
+			DisplayName: "Alder",
+			Name:        "Alder",
+			Brand:       "alder",
+			Plan:        "Studio",
+			Status:      "ready",
+			FetchedAt:   &fetchedAt,
+			Metrics: []aiusage.Metric{
+				{Label: "rolling", Percent: 18, ResetAt: &rollingReset, WindowSecs: &rollingWindow},
+				{Label: "weekly", Percent: 42, ResetAt: &weeklyReset, WindowSecs: &weeklyWindow},
+			},
+		}},
+	}
+	header, items := aiMenuItems(aiCardView{report: report, now: now})
+	return menu.RenderWebsiteCard(theme.AIMenuWidth, theme.AIMenuMaxHeight, websiteCaptureScale,
+		faces, cardAnchor(settings.SectionRight), header, items, func(m *menu.Menu) {
+			m.SetBarInset(0)
+			m.SetTextIndent(26)
+			m.SetBoxInset(12)
+			m.SetBoxFill(theme.MenuBoxFill)
+		})
+}
+
+func websiteGitHubCard(faces *render.FaceSet, now time.Time) *menu.WebsiteCard {
+	threads := []github.Thread{
+		{
+			ID:          "1001",
+			Repo:        "acme/waybar-tools",
+			Reason:      "review_requested",
+			Title:       "Add calendar palette tokens",
+			SubjectType: "PullRequest",
+			UpdatedAt:   now.Add(-12 * time.Minute),
+			URL:         "https://github.com/acme/waybar-tools/pull/42",
+			Unread:      true,
+		},
+		{
+			ID:          "1002",
+			Repo:        "acme/waybar-tools",
+			Reason:      "mention",
+			Title:       "Document the capture pipeline",
+			SubjectType: "Issue",
+			UpdatedAt:   now.Add(-2 * time.Hour),
+			URL:         "https://github.com/acme/waybar-tools/issues/17",
+			Unread:      true,
+		},
+		{
+			ID:          "1003",
+			Repo:        "acme/waybar-tools",
+			Reason:      "ci_activity",
+			Title:       "Nightly icons build",
+			SubjectType: "CheckSuite",
+			UpdatedAt:   now.Add(-5 * time.Hour),
+			URL:         "https://github.com/acme/waybar-tools/actions/runs/9",
+			Unread:      true,
+		},
+	}
+	view := githubCardView{
+		threads:       threads,
+		threadsOK:     true,
+		now:           now,
+		tab:           githubTabNotifications,
+		enabled:       true,
+		available:     true,
+		authenticated: true,
+	}
+	header, items := githubMenuItems(view)
+	return menu.RenderWebsiteCard(theme.GitHubMenuWidth, theme.GitHubMenuMaxHeight, websiteCaptureScale,
+		faces, cardAnchor(settings.SectionRight), header, items, func(m *menu.Menu) {
+			m.SetBarInset(theme.MenuBarSideInset)
+		})
+}
+
+func websiteBluetoothCard(faces *render.FaceSet) *menu.WebsiteCard {
+	snapshot := bluetooth.Snapshot{
+		Present:     true,
+		Powered:     true,
+		Name:        "hci0",
+		AdapterPath: "/org/bluez/hci0",
+		Devices: []bluetooth.Device{
+			{
+				Path: "/org/bluez/hci0/dev_A1_A2_A3_A4_A5_A6", Address: "A1:A2:A3:A4:A5:A6",
+				Name: "Aerie Earbuds", Named: true, Icon: "audio-earbuds",
+				Paired: true, Bonded: true, Connected: true,
+				Battery: 86, HasBattery: true,
+			},
+			{
+				Path: "/org/bluez/hci0/dev_B1_B2_B3_B4_B5_B6", Address: "B1:B2:B3:B4:B5:B6",
+				Name: "Maple Keyboard", Named: true, Icon: "input-keyboard",
+				RSSI: -58, HasRSSI: true,
+			},
+			{
+				Path: "/org/bluez/hci0/dev_C1_C2_C3_C4_C5_C6", Address: "C1:C2:C3:C4:C5:C6",
+				Name: "Lumen Speaker", Named: true, Icon: "audio-speaker",
+				RSSI: -64, HasRSSI: true,
+			},
+		},
+	}
+	header, items := bluetoothMenuItems(snapshot, nil, "", false, true)
+	return menu.RenderWebsiteCard(theme.BluetoothMenuWidth, theme.BluetoothMenuMaxHeight, websiteCaptureScale,
+		faces, cardAnchor(settings.SectionRight), header, items, func(m *menu.Menu) {
+			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxFill(theme.MenuBoxFill)
+		})
+}
+
+func websiteCalendarCard(faces *render.FaceSet, now time.Time) *menu.WebsiteCard {
+	return menu.RenderWebsiteCalendar(now, websiteCaptureScale,
+		faces, cardAnchor(settings.SectionRight), func(m *menu.Menu) {
+			m.SetBarInset(theme.MenuBarSideInset)
+		})
+}
+
+func websiteTimerCard(faces *render.FaceSet) *menu.WebsiteCard {
+	snapshot := timer.Snapshot{
+		State:           timer.StateRunning,
+		Mode:            timer.ModeStandard,
+		Phase:           timer.PhaseFocus,
+		Total:           25 * time.Minute,
+		Remaining:       18*time.Minute + 42*time.Second,
+		ProgressPercent: 25.2,
+		ClockText:       "18:42",
+	}
+	items := timerMenuItems(snapshot, "")
+	return menu.RenderWebsiteCard(theme.TimerMenuWidth, theme.TimerMenuMaxHeight, websiteCaptureScale,
+		faces, cardAnchor(settings.SectionRight), menu.Header{}, items, func(m *menu.Menu) {
+			m.SetBarInset(theme.MenuBarSideInset)
 		})
 }
 
@@ -561,6 +812,43 @@ func TestWebsiteCaptures(t *testing.T) {
 	mediaCardFixture := websiteMediaCard(faces)
 	mediaBase, mediaW, mediaH, _ := composeMenuScene(writer.scene, faces, now, 492, calmOrigin, mediaCardFixture, mediaAnchor)
 	writer.save(t, "menu-media.png", "menu-media", mediaBase, mediaW, mediaH, calmOrigin, nil)
+
+	// System, update, AI, GitHub, Bluetooth, calendar and timer cards.
+	updatesCard := websiteUpdatesCard(faces, now)
+	updatesBase, updatesW, updatesH, _ := composeMenuScene(writer.scene, faces, now, 312, calmOrigin, updatesCard, cardAnchor(settings.SectionLeft))
+	writer.save(t, "menu-updates.png", "menu-updates", updatesBase, updatesW, updatesH, calmOrigin, nil)
+
+	cpuCard := websiteCPUCard(faces)
+	cpuBase, cpuW, cpuH, _ := composeMenuScene(writer.scene, faces, now, 312, calmOrigin, cpuCard, cardAnchor(settings.SectionRight))
+	writer.save(t, "menu-cpu.png", "menu-cpu", cpuBase, cpuW, cpuH, calmOrigin, nil)
+
+	memoryCard := websiteMemoryCard(faces)
+	memoryBase, memoryW, memoryH, _ := composeMenuScene(writer.scene, faces, now, 312, calmOrigin, memoryCard, cardAnchor(settings.SectionRight))
+	writer.save(t, "menu-memory.png", "menu-memory", memoryBase, memoryW, memoryH, calmOrigin, nil)
+
+	diskCard := websiteDiskCard(faces)
+	diskBase, diskW, diskH, _ := composeMenuScene(writer.scene, faces, now, 312, calmOrigin, diskCard, cardAnchor(settings.SectionRight))
+	writer.save(t, "menu-disk.png", "menu-disk", diskBase, diskW, diskH, calmOrigin, nil)
+
+	aiCard := websiteAICard(faces, now)
+	aiBase, aiW, aiH, _ := composeMenuScene(writer.scene, faces, now, 492, calmOrigin, aiCard, cardAnchor(settings.SectionRight))
+	writer.save(t, "menu-ai.png", "menu-ai", aiBase, aiW, aiH, calmOrigin, nil)
+
+	githubCard := websiteGitHubCard(faces, now)
+	githubBase, githubW, githubH, _ := composeMenuScene(writer.scene, faces, now, 492, calmOrigin, githubCard, cardAnchor(settings.SectionRight))
+	writer.save(t, "menu-github.png", "menu-github", githubBase, githubW, githubH, calmOrigin, nil)
+
+	bluetoothCard := websiteBluetoothCard(faces)
+	bluetoothBase, bluetoothW, bluetoothH, _ := composeMenuScene(writer.scene, faces, now, 492, calmOrigin, bluetoothCard, cardAnchor(settings.SectionRight))
+	writer.save(t, "menu-bluetooth.png", "menu-bluetooth", bluetoothBase, bluetoothW, bluetoothH, calmOrigin, nil)
+
+	calendarCard := websiteCalendarCard(faces, now)
+	calendarBase, calendarW, calendarH, _ := composeMenuScene(writer.scene, faces, now, 372, calmOrigin, calendarCard, cardAnchor(settings.SectionRight))
+	writer.save(t, "menu-calendar.png", "menu-calendar", calendarBase, calendarW, calendarH, calmOrigin, nil)
+
+	timerCard := websiteTimerCard(faces)
+	timerBase, timerW, timerH, _ := composeMenuScene(writer.scene, faces, now, 284, calmOrigin, timerCard, cardAnchor(settings.SectionRight))
+	writer.save(t, "menu-timer.png", "menu-timer", timerBase, timerW, timerH, calmOrigin, nil)
 
 	// Two settled synthetic notifications, top pinned under the bar. The narrow
 	// capture omits the centre media label so it never ellipsizes.

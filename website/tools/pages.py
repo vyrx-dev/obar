@@ -43,8 +43,8 @@ REQUIRED_FRAGMENTS = {
     "configuration.html": [
         "file", "reference", "view-settings", "theming", "module-settings",
         "media-settings", "layout-editor", "layout-figure", "module-rows",
-        "gestures", "placement", "placement-diagram", "translucency",
-        "dim-mode", "translucency-diagram", "namespaces", "niri", "hyprland",
+        "gestures", "placement", "translucency",
+        "dim-mode", "namespaces", "niri", "hyprland",
         "live-reload", "example", "top-level", "flags", "ipc",
     ],
     "modules.html": [
@@ -62,7 +62,7 @@ REQUIRED_FRAGMENTS = {
     ],
     "blur.html": [
         "dim-mode", "regions", "namespaces", "niri", "hyprland",
-        "opacity-warning", "checklist", "translucency-diagram",
+        "opacity-warning", "checklist",
     ],
     "notifications-osd.html": [
         "daemon", "toast-behavior", "toast-figure", "center", "native",
@@ -82,7 +82,7 @@ REQUIRED_FRAGMENTS = {
         "tests", "checklist",
     ],
     "contributing.html": [
-        "documentation", "architecture", "lifecycle-diagram", "packages",
+        "documentation", "architecture", "packages",
         "extending", "extending-anatomy", "extending-renderer",
         "extending-schema", "extending-bar", "extending-input",
         "extending-backend", "extending-tests", "extending-checklist",
@@ -111,9 +111,18 @@ SCREENSHOTS = [
     "bar.png",
     "hero-battery-mobile.png",
     "hero-battery.png",
+    "menu-ai.png",
     "menu-battery.png",
+    "menu-bluetooth.png",
+    "menu-calendar.png",
+    "menu-cpu.png",
+    "menu-disk.png",
+    "menu-github.png",
     "menu-layout.png",
     "menu-media.png",
+    "menu-memory.png",
+    "menu-timer.png",
+    "menu-updates.png",
     "menu-volume.png",
     "menu-wifi.png",
     "notification-strip.png",

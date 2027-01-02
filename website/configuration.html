@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Configuration · obar</title>
-<meta name="description" content="Edit obar config.toml, arrange modules and icon labels, use mouse shortcuts, place overlays, tune transparency and reload safely.">
+<meta name="description" content="Configure obar in config.toml or arrange modules live in the built-in layout editor.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
 <script>
@@ -74,14 +74,13 @@
   <main class="content" id="main">
     <header class="page-head" id="file">
       <h1>Configuration</h1>
-      <p class="lead">Edit <code>${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml</code> and save to apply changes live. Right-click empty space on the bar to move, enable and hide modules without editing the file.</p>
+      <p class="lead">Edit <code>~/.config/obar/config.toml</code> and save to apply live. Invalid edits keep the previous config running.</p>
       <p class="md-link"><a href="docs.md">View as Markdown</a></p>
     </header>
 
-    <h2 id="reference">A working configuration</h2>
-    <p id="view-settings">TOML tables group settings by surface. Save the file and obar applies the valid configuration immediately; remove a non-layout key to restore its default (to restore the default module layout, remove <code>modules.left</code>, <code>modules.center</code>, <code>modules.right</code> and <code>modules.hidden</code> together). A small working example:</p>
-    <div class="code">
-      <div class="code-head"><span>toml · config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+    <h2 id="reference">Example config</h2>
+    <div class="code" id="view-settings">
+      <div class="code-head"><span>toml · ~/.config/obar/config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-toml">[bar]
 position = "top"
 surface_opacity = "dim"
@@ -98,247 +97,132 @@ notify_position = "auto"
 osd_position = "top"</code></pre>
     </div>
 
-    <h2 id="layout-editor">Arrange modules in the bar</h2>
-    <p>Right-click empty bar space or run <code>obar --menu layout</code>. Drag a module within a column to reorder it, drag it across columns to move it, and check or uncheck it to enable or hide it without losing its place. obar saves each settled drop or toggle and preserves your comments and unrelated keys.</p>
+    <h2 id="layout-editor">Layout editor</h2>
+    <p>Right-click empty bar space or run <code>obar --menu layout</code> to drag modules across columns or toggle them on and off. Changes save straight to <code>config.toml</code> while keeping your comments intact.</p>
 
-    <figure class="pond pond-below" id="layout-figure" data-width="492">
-      <div class="pond-anchors" style="--shot-w: 492px">
-        <div class="figure-scroll" tabindex="0" role="region" aria-label="Native layout editor capture, scroll horizontally if needed">
-          <img src="assets/screenshots/menu-layout.png" width="492" height="429" loading="lazy" decoding="async" alt="Native layout editor card with left, center and right columns of module rows.">
-        </div>
-        <dl class="pond-columns">
-          <div style="--x: 19.92%; --note-w: 140px; --note-shift: -50%"><dt>Left</dt><dd>Start of the bar. Last update and workspaces sit here by default.</dd></div>
-          <div style="--x: 50%; --note-w: 140px; --note-shift: -50%"><dt>Center</dt><dd>Centered group. Media sits here by default.</dd></div>
-          <div style="--x: 80.08%; --note-w: 140px; --note-shift: -50%"><dt>Right</dt><dd>Right chain. Uncheck a row to hide it without losing its place.</dd></div>
-        </dl>
+    <figure class="shot" id="layout-figure" data-width="492">
+      <div class="figure-scroll" tabindex="0" role="region" aria-label="Layout editor card">
+        <img src="assets/screenshots/menu-layout.png" width="492" height="429" loading="lazy" decoding="async" alt="Layout editor card with Left, Center and Right columns of modules.">
       </div>
       <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
-      <figcaption>Native layout editor at 1:1 scale, border_radius = 14, with dim surfaces.</figcaption>
     </figure>
 
-    <h3 id="module-rows">Module columns</h3>
-    <div class="code">
-      <div class="code-head"><span>toml · config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-toml">[modules]
-left = ["updates", "workspaces"]
-center = ["media"]
-right = ["tray", "cpu", "memory", "bluetooth", "wifi", "volume", "battery", "clock"]
-labels = ["cpu", "battery"]
-text = ["volume"]
-hidden = ["left:disk"]</code></pre>
-    </div>
-    <p>Enabled modules live in <code>modules.left</code>, <code>modules.center</code> and <code>modules.right</code>, in left-to-right order. Fresh installs start minimal with <code>updates</code> then <code>workspaces</code> on the left, <code>media</code> in the center, and <code>recording</code>, <code>tray</code>, <code>bluetooth</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code> and <code>clock</code> on the right; the remaining five right-column modules (<code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code> and <code>github</code>) are off by default and ready to enable in the layout editor or config file. <code>updates</code> starts icon-only because <code>modules.text</code> and <code>modules.labels</code> are empty. Unchecking Disk in its default right section removes <code>"disk"</code> from <code>modules.right</code>; obar remembers it as disabled in its default section. To remember a hidden module that you moved outside its default section, list it as <code>section:id</code> in the optional <code>modules.hidden</code> array, as in the example above.</p>
-    <p>Use the IDs from the <a href="modules.html#reference">module index</a>. List label-capable IDs in <code>modules.labels</code> (or right-click them on the bar) to show a value or name beside the icon: <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>updates</code>, <code>github</code>, <code>bluetooth</code>, <code>wifi</code> and <code>battery</code>. List text-capable IDs in <code>modules.text</code> (or middle-click them) to show text instead of an icon: the same nine modules plus <code>volume</code>. If a module appears in both lists, <code>modules.text</code> wins until you toggle it off or right-click to switch back to icon plus value. At startup, a known ID missing from all three enabled arrays is disabled, unknown IDs are dropped, the first duplicate wins, and legacy <code>nix</code> migrates to <code>updates</code>. On live reload, an unknown module ID in <code>modules.left</code>, <code>modules.center</code> or <code>modules.right</code> rejects the edit and keeps the last working configuration.</p>
+    <h3 id="module-rows">Module lists</h3>
+    <p>Place enabled IDs from the <a href="modules.html#reference">module list</a> in <code>modules.left</code>, <code>modules.center</code> or <code>modules.right</code>. Omit an ID to hide it. Use <code>modules.labels</code> (or right-click) to show values beside icons, and <code>modules.text</code> (or middle-click) for text-only labels.</p>
 
     <h2 id="gestures">Mouse shortcuts</h2>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Gesture</th><th>Action</th></tr></thead>
         <tbody>
-          <tr><td>Right-click empty bar</td><td>Open or close the layout editor.</td></tr>
-          <tr><td>Middle-click empty bar</td><td>Open the wallpaper picker.</td></tr>
-          <tr><td>Hold and drag empty bar</td><td>Move the bar between the bottom and top edges. A settled drop saves <code>bar.position</code>.</td></tr>
-          <tr><td>Double-click empty bar</td><td>Toggle base surface opacity between opaque and dim.</td></tr>
-          <tr><td>Right-click a supported icon module</td><td>Toggle icon plus value or name beside it, saved in <code>modules.labels</code> (<code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>updates</code>, <code>github</code>, <code>bluetooth</code>, <code>wifi</code> and <code>battery</code>).</td></tr>
-          <tr><td>Middle-click an icon module</td><td>Switch that module between its icon and its text-only label, saved in <code>modules.text</code> (supports the nine label modules plus <code>volume</code>).</td></tr>
-          <tr><td>Middle-click media</td><td>Toggle between the headphones and title label and the headphones alone.</td></tr>
-          <tr><td>Middle-click tray</td><td>Toggle between the hover drawer and the normal icon row.</td></tr>
-          <tr><td>Middle-click workspaces</td><td>Switch between numbered and pill styles.</td></tr>
-          <tr><td>Left-click an inactive workspace</td><td>Switch to it when the backend supports activation (on <code>ext_workspace_manager_v1</code>, requires the workspace <code>Activate</code> capability). Scroll with a mouse wheel or two-finger touchpad gesture over the row to step through workspaces on that output.</td></tr>
-          <tr><td>Left-click the clock</td><td>Open the month calendar. Click the month or year title to return to today.</td></tr>
-          <tr><td>Middle-click the clock</td><td>Open the countdown timer card.</td></tr>
-          <tr><td>Right-click the clock</td><td>Open the Notification Center; Do Not Disturb lives in its bell.</td></tr>
-          <tr><td>Right-click media</td><td>Toggle play or pause.</td></tr>
-          <tr><td>Right-click volume; scroll on it</td><td>Toggle mute; scroll to step the output level and raise the OSD.</td></tr>
+          <tr><td>Right-click empty bar</td><td>Open layout editor</td></tr>
+          <tr><td>Middle-click empty bar</td><td>Open wallpaper picker</td></tr>
+          <tr><td>Drag empty bar</td><td>Move between top and bottom edge</td></tr>
+          <tr><td>Double-click empty bar</td><td>Toggle translucent / opaque</td></tr>
+          <tr><td>Right-click icon module</td><td>Show value beside icon (<code>modules.labels</code>)</td></tr>
+          <tr><td>Middle-click icon module</td><td>Switch to text-only (<code>modules.text</code>)</td></tr>
+          <tr><td>Middle-click workspaces / tray / media</td><td>Toggle pills/numbers, tray drawer, or compact media</td></tr>
+          <tr><td>Left / middle / right-click clock</td><td>Calendar / timer / Notification Center</td></tr>
+          <tr><td>Right-click media or volume</td><td>Play/pause or mute</td></tr>
         </tbody>
       </table>
     </div>
 
-    <h2 id="settings">Settings reference</h2>
+    <h2 id="settings">Settings</h2>
 
-    <h3 id="theming">Bar, popups and overlays</h3>
+    <h3 id="theming">Bar and overlays</h3>
     <div class="table-wrap view-settings">
       <table>
-        <thead><tr><th>Key</th><th>Values</th><th>Default</th><th>Effect</th></tr></thead>
+        <thead><tr><th>Key</th><th>Values</th><th>Default</th></tr></thead>
         <tbody>
-          <tr><td><code>bar.position</code></td><td><code>bottom</code>, <code>top</code></td><td><code>bottom</code></td><td>Screen edge for the bar. Only top and bottom are valid. Drag the bar to either edge; the <code>-position</code> flag overrides this for one session.</td></tr>
-          <tr><td><code>bar.surface_opacity</code></td><td><code>opaque</code>, <code>dim</code></td><td><code>dim</code></td><td>Dim is the default and lowers base surface alpha to 217/255 (about 0.85). Opaque is solid. Double-click empty space to toggle between them. See <a href="#translucency">transparency and blur</a>.</td></tr>
-          <tr><td><code>bar.border_radius</code></td><td>integer 0 to 16</td><td><code>0</code></td><td>Round menu card and OSD corners in logical pixels. The bar itself stays square.</td></tr>
-          <tr><td><code>bar.workspace_style</code></td><td><code>numbers</code>, <code>pills</code></td><td><code>pills</code></td><td>Workspace row form. Middle-click the row to switch. Works on Niri, Sway and compositors advertising <code>ext_workspace_manager_v1</code>.</td></tr>
-          <tr><td><code>bar.tray_mode</code></td><td><code>drawer</code>, <code>normal</code></td><td><code>drawer</code></td><td>Keep tray icons behind a hover drawer, or show all tray icons directly on the bar.</td></tr>
-          <tr><td><code>overlays.notify_position</code></td><td><code>auto</code>, <code>top</code>, <code>bottom</code></td><td><code>auto</code></td><td>Notification strip edge. <code>auto</code> sits opposite the bar. See <a href="#placement">overlay placement</a>.</td></tr>
-          <tr><td><code>overlays.osd_position</code></td><td><code>auto</code>, <code>top</code>, <code>bottom</code></td><td><code>auto</code></td><td>Brightness and volume capsule edge, independent of notifications.</td></tr>
+          <tr><td><code>bar.position</code></td><td><code>"bottom"</code>, <code>"top"</code></td><td><code>"bottom"</code></td></tr>
+          <tr><td><code>bar.surface_opacity</code></td><td><code>"dim"</code>, <code>"opaque"</code></td><td><code>"dim"</code></td></tr>
+          <tr><td><code>bar.border_radius</code></td><td><code>0</code>..<code>16</code></td><td><code>0</code></td></tr>
+          <tr><td><code>bar.workspace_style</code></td><td><code>"pills"</code>, <code>"numbers"</code></td><td><code>"pills"</code></td></tr>
+          <tr><td><code>bar.tray_mode</code></td><td><code>"drawer"</code>, <code>"normal"</code></td><td><code>"drawer"</code></td></tr>
+          <tr><td><code>overlays.notify_position</code></td><td><code>"auto"</code>, <code>"top"</code>, <code>"bottom"</code></td><td><code>"auto"</code></td></tr>
+          <tr><td><code>overlays.osd_position</code></td><td><code>"auto"</code>, <code>"top"</code>, <code>"bottom"</code></td><td><code>"auto"</code></td></tr>
         </tbody>
       </table>
     </div>
 
-    <h3 id="module-settings">Modules and labels</h3>
+    <h3 id="module-settings">Modules</h3>
     <div class="table-wrap view-settings">
       <table>
-        <thead><tr><th>Key</th><th>Values</th><th>Default</th><th>Effect</th></tr></thead>
+        <thead><tr><th>Key</th><th>Default</th><th>Notes</th></tr></thead>
         <tbody>
-          <tr><td><code>modules.left</code>, <code>modules.center</code>, <code>modules.right</code></td><td>arrays of module IDs</td><td><code>["updates", "workspaces"]</code>, <code>["media"]</code>, <code>["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]</code></td><td>Enabled modules per column, ordered left to right. Omit an ID to disable that module; the remaining five right-column modules start off.</td></tr>
-          <tr><td><code>modules.labels</code></td><td>array of module IDs</td><td><code>[]</code></td><td>Draw a value or name beside the icon. Supported IDs: <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>battery</code>, <code>bluetooth</code>, <code>updates</code>.</td></tr>
-          <tr><td><code>modules.text</code></td><td>array of module IDs</td><td><code>[]</code></td><td>Draw text labels instead of icons. Supported IDs: <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code>, <code>updates</code>.</td></tr>
-          <tr><td><code>modules.hidden</code></td><td>array of <code>section:id</code></td><td>omitted</td><td>Optional memory for a hidden module placed outside its default section, such as <code>"left:disk"</code>.</td></tr>
+          <tr><td><code>modules.left</code></td><td><code>["updates", "workspaces"]</code></td><td>Left-aligned modules</td></tr>
+          <tr><td><code>modules.center</code></td><td><code>["media"]</code></td><td>Centered modules</td></tr>
+          <tr><td><code>modules.right</code></td><td><code>["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]</code></td><td>Right-aligned modules</td></tr>
+          <tr><td><code>modules.labels</code></td><td><code>[]</code></td><td>Icon + value: <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>battery</code>, <code>bluetooth</code>, <code>updates</code></td></tr>
+          <tr><td><code>modules.text</code></td><td><code>[]</code></td><td>Text-only: same nine plus <code>volume</code></td></tr>
+          <tr><td><code>modules.hidden</code></td><td>omitted</td><td>Optional <code>"section:id"</code> memory for hidden moved modules</td></tr>
         </tbody>
       </table>
     </div>
 
-    <h3 id="media-settings">Media, timer, storage and wallpapers</h3>
+    <h3 id="media-settings">Media, timer, disk and wallpaper</h3>
     <div class="table-wrap view-settings">
       <table>
-        <thead><tr><th>Key</th><th>Values</th><th>Default</th><th>Effect</th></tr></thead>
+        <thead><tr><th>Key</th><th>Default</th><th>Notes</th></tr></thead>
         <tbody>
-          <tr><td><code>media.player</code></td><td>player key or bus name</td><td><code>""</code></td><td>Preferred MPRIS player. Pick a player in the media menu; an empty value restores automatic selection.</td></tr>
-          <tr><td><code>media.compact</code></td><td><code>false</code>, <code>true</code></td><td><code>false</code></td><td>Show only the headphones icon instead of icon and title.</td></tr>
-          <tr><td><code>timer.progress</code></td><td><code>true</code>, <code>false</code></td><td><code>true</code></td><td>Set to <code>false</code> to hide the countdown line. Timer alarms still work.</td></tr>
-          <tr><td><code>disk.paths</code></td><td>0 to 6 paths</td><td><code>~/Downloads</code>, <code>~/Desktop</code>, <code>~/Music</code>, <code>~/Pictures</code>, <code>~/Videos</code></td><td>Folders scanned for the Disk card. Use <code>[]</code> to skip the folder scan.</td></tr>
-          <tr><td><code>wallpaper.dir</code></td><td>directory path</td><td>Resolved XDG Pictures directory plus <code>/Wallpapers</code></td><td>Directory scanned by the wallpaper picker. The <code>-wallpaper-dir</code> flag overrides it for one session.</td></tr>
+          <tr><td><code>media.player</code></td><td><code>""</code></td><td>Preferred MPRIS player (empty = automatic)</td></tr>
+          <tr><td><code>media.compact</code></td><td><code>false</code></td><td>Show headphones icon without track title</td></tr>
+          <tr><td><code>timer.progress</code></td><td><code>true</code></td><td>Show countdown line along the bar edge</td></tr>
+          <tr><td><code>disk.paths</code></td><td><code>~/Downloads</code>, <code>~/Desktop</code>, <code>~/Music</code>, <code>~/Pictures</code>, <code>~/Videos</code></td><td>Up to 6 paths; <code>[]</code> skips folder scan</td></tr>
+          <tr><td><code>wallpaper.dir</code></td><td><code>&lt;XDG Pictures&gt;/Wallpapers</code></td><td>Scanned directory; override with <code>-wallpaper-dir</code></td></tr>
         </tbody>
       </table>
     </div>
 
-    <h2 id="placement">Where overlays appear</h2>
-    <figure class="diagram" id="placement-diagram">
-      <div class="diagram-wide">
-        <svg viewBox="0 0 720 214" role="img" aria-labelledby="placement-title placement-desc">
-          <title id="placement-title">Where automatic notifications and the OSD appear</title>
-          <desc id="placement-desc">A monitor with a top bar places automatic notifications and the OSD near the bottom. A monitor with a bottom bar places them near the top.</desc>
-          <g class="sketch">
-            <path d="M40 42 C80 41.6 190 42.4 238 42 C239.5 42 240 43 240 44.5 L239.6 168.5 C239.6 169.8 238.8 170.5 237.5 170.5 L41.5 170 C40.2 170 40 169.2 40 168 L40.4 44 C40.4 42.8 41 42 42 42"/>
-            <path d="M420 42 C470 41.7 570 42.2 618 42 C619.4 42 620 43 620 44.3 L619.7 168.6 C619.7 169.7 618.9 170.4 617.6 170.4 L421.4 170 C420.3 170 420 169.2 420 168 L420.3 44 C420.3 42.8 420.9 42 421.7 42"/>
-            <path d="M126 170 L126 182 M98 184 L154 184 M506 170 L506 182 M478 184 L534 184" class="soft"/>
-          </g>
-          <g class="sage-stroke">
-            <path d="M44 46.5 C90 46.8 190 46.2 236 46.5" class="thick"/>
-            <path d="M424 165.5 C470 165.3 570 165.7 616 165.5" class="thick"/>
-          </g>
-          <g class="overlay-shape">
-            <rect x="150" y="122" width="70" height="16" rx="3"/>
-            <rect x="84" y="143" width="70" height="10" rx="5"/>
-            <path d="M93 148 L145 148" class="sage-stroke"/>
-            <rect x="500" y="52" width="70" height="16" rx="3"/>
-            <rect x="466" y="73" width="70" height="10" rx="5"/>
-            <path d="M475 78 L527 78" class="sage-stroke"/>
-          </g>
-          <text class="diagram-label" x="140" y="24" text-anchor="middle">Top bar</text>
-          <text class="diagram-label" x="520" y="24" text-anchor="middle">Bottom bar</text>
-          <text class="diagram-label" x="140" y="206" text-anchor="middle">Auto overlays at the bottom</text>
-          <text class="diagram-label" x="520" y="206" text-anchor="middle">Auto overlays at the top</text>
-        </svg>
-      </div>
-      <div class="diagram-narrow">
-        <svg viewBox="0 0 280 400" role="img" aria-labelledby="placement-narrow-title placement-narrow-desc">
-          <title id="placement-narrow-title">Where automatic notifications and the OSD appear</title>
-          <desc id="placement-narrow-desc">Stacked diagrams: a top bar puts automatic overlays at the bottom; a bottom bar puts them at the top.</desc>
-          <g class="sketch">
-            <path d="M38 28 C90 27.6 190 28.4 242 28 C243.4 28 244 29 244 30.3 L243.6 136.5 C243.6 137.7 242.8 138.4 241.5 138.4 L39.5 138 C38.2 138 38 137.2 38 136 L38.3 30 C38.3 28.8 39 28 39.7 28"/>
-            <path d="M38 228 C90 227.7 190 228.3 242 228 C243.4 228 244 229 244 230.3 L243.6 336.5 C243.6 337.7 242.8 338.4 241.5 338.4 L39.5 338 C38.2 338 38 337.2 38 336 L38.3 230 C38.3 228.8 39 228 39.7 228"/>
-          </g>
-          <g class="sage-stroke">
-            <path d="M42 32.5 C90 32.8 190 32.2 240 32.5" class="thick"/>
-            <path d="M42 333.5 C90 333.3 190 333.7 240 333.5" class="thick"/>
-          </g>
-          <g class="overlay-shape">
-            <rect x="152" y="92" width="66" height="15" rx="3"/>
-            <rect x="88" y="112" width="66" height="10" rx="5"/>
-            <path d="M97 117 L147 117" class="sage-stroke"/>
-            <rect x="152" y="240" width="66" height="15" rx="3"/>
-            <rect x="88" y="260" width="66" height="10" rx="5"/>
-            <path d="M97 265 L147 265" class="sage-stroke"/>
-          </g>
-          <text class="diagram-label" x="140" y="16" text-anchor="middle">Top bar</text>
-          <text class="diagram-label" x="140" y="160" text-anchor="middle">Auto overlays at the bottom</text>
-          <text class="diagram-label" x="140" y="216" text-anchor="middle">Bottom bar</text>
-          <text class="diagram-label" x="140" y="360" text-anchor="middle">Auto overlays at the top</text>
-        </svg>
-      </div>
-      <p class="diagram-alternative">Left, or top in the narrow diagram: a top bar puts automatic overlays at the bottom. Right, or bottom when narrow: a bottom bar puts them at the top.</p>
-      <figcaption>How <code>notify_position = "auto"</code> and <code>osd_position = "auto"</code> resolve against each bar edge.</figcaption>
-    </figure>
-    <div class="code">
-      <div class="code-head"><span>toml · config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-toml">[bar]
-position = "top"
+    <h2 id="placement">Overlay placement</h2>
+    <p><code>"auto"</code> places notifications and the OSD on the edge opposite the bar. Pinning either one to the bar's edge automatically clears the bar height and margin.</p>
 
-[overlays]
-notify_position = "top"
-osd_position = "auto"</code></pre>
-    </div>
-    <p>Automatic overlays follow the opposite bar edge on every move. A pinned overlay that shares the bar's edge clears the bar height and margin with the native gap. The bar's exclusive zone and its external margin stay independent: the zone reserves the bar height, while <code>-margin</code> moves the bar inward from the edge.</p>
+    <h2 id="translucency">Transparency and blur</h2>
+    <p id="dim-mode"><code>bar.surface_opacity = "dim"</code> lowers only the base fill to 0.85 while keeping text and icons crisp. Compositor blur rules live in <a href="blur.html">Blur &amp; transparency</a> (<a id="namespaces" href="blur.html#namespaces">namespaces</a>, <a id="niri" href="blur.html#niri">Niri</a>, <a id="hyprland" href="blur.html#hyprland">Hyprland</a>).</p>
 
-    <h2 id="translucency">Transparency and blur summary</h2>
-    <p id="dim-mode"><code>bar.surface_opacity = "dim"</code> is the default. It lowers the base fill of the bar, menu cards, OSD capsule and notification toasts to <code>217/255</code> alpha, while text, icons, strokes and inner panels stay opaque. Setting <code>"opaque"</code> makes those base surfaces solid; double-click empty bar space to toggle between translucent and opaque. Compositor blur uses <code>ext_background_effect_v1</code> only when the compositor advertises the blur capability bit; compositors without layer blur still draw the translucent surface cleanly.</p>
-    <p>The full explanation, blur-region rules and compositor snippets live in <a href="blur.html#dim-mode">Blur &amp; transparency</a>. These references are linked here for old bookmarks:</p>
-    <ul class="cross-refs">
-      <li id="namespaces"><a href="blur.html#namespaces">Layer namespaces</a>: blur only <code>obar</code>, <code>obar-menu</code>, <code>obar-osd</code> and <code>obar-notify</code>; never <code>obar-menu-catcher</code> or <code>obar-drag-preview</code>.</li>
-      <li id="niri"><a href="blur.html#niri">Niri rules</a>: verified <code>layer-rule</code> KDL with <code>blur true</code> and <code>xray true</code>.</li>
-      <li id="hyprland"><a href="blur.html#hyprland">Hyprland rules</a>: <code>hl.layer_rule</code> examples for Hyprland 0.55+ <code>hyprland.lua</code> layer blur, not locally tested; adjust to your version if the syntax moved.</li>
-      <li id="translucency-diagram"><a href="blur.html#translucency-diagram">Translucency diagram</a>: three flat layers showing the compositor blur region behind the bar and why native text stays sharp.</li>
-    </ul>
+    <h2 id="live-reload">Reload and defaults</h2>
+    <p>Saving <code>config.toml</code> reloads immediately. There are no <code>transparent</code>, <code>opacity</code> or <code>blur</code> TOML keys, and no public <code>--reload</code> or <code>--quit</code> commands. Delete <code>config.toml</code> and restart to regenerate defaults.</p>
 
-    <h2 id="live-reload">Reload, reset and migration</h2>
-    <p>obar creates <code>config.toml</code> on first launch and seeds missing defaults back into the file on startup. A directory watch applies valid external saves immediately, and interactive saves use a surgical TOML patch that updates the relevant group of settings while preserving unrelated keys, comments, blank lines and formatting. Configuration reads and writes are capped at 1 MiB.</p>
-    <p>If <code>config.toml</code> is missing and a legacy <code>layout.json</code> exists in the same directory, obar imports the legacy values into a fresh <code>config.toml</code> and leaves <code>layout.json</code> intact. Once <code>config.toml</code> exists, it is the only settings file obar reads and writes.</p>
-    <p>Invalid TOML, or an invalid known setting such as <code>border_radius = 20</code> outside <code>0..16</code>, stops the whole edit from loading and obar keeps the last working configuration. Check the log for <code>obar: settings reload:</code>, fix the value and save again. To reset without restarting, save an empty file or remove the non-layout tables and keys you want defaulted; to restore the default module layout, remove all four of <code>modules.left</code>, <code>modules.center</code>, <code>modules.right</code> and <code>modules.hidden</code> together (removing only one column disables its modules instead of restoring defaults). Back up the file first. If a legacy <code>layout.json</code> is still present, deleting only <code>config.toml</code> re-imports it on the next start, so remove or update it too for factory defaults.</p>
-    <p>There are no <code>transparent</code>, <code>opacity</code> or <code>blur</code> TOML keys, and no public <code>--reload</code> or <code>--quit</code> commands. Use <code>surface_opacity = "opaque" | "dim"</code> and save; valid edits to <code>obar</code> reload live.</p>
-
-    <h2 id="example">Complete default configuration</h2>
-    <p id="top-level">The generated file contains commented sections for every supported setting and the default minimal module columns. TOML supports <code>#</code> comments, and obar preserves them across layout edits. The <code>wallpaper.dir</code> value below shows a typical home layout; obar resolves your XDG Pictures directory on first run.</p>
-    <details class="defaults">
-      <summary>Complete default file</summary>
+    <h2 id="example">Default config.toml</h2>
+    <details class="defaults" id="top-level">
+      <summary>Show complete default file</summary>
       <div class="code">
         <div class="code-head"><span>toml · config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-        <pre><code class="language-toml"># obar configuration
-# Changes apply automatically when you save this file.
-
-[bar]
-position = "bottom"         # "top" or "bottom"
-surface_opacity = "dim"     # "opaque" or "dim" (translucent)
-border_radius = 0           # Menu corners, 0-16 px (0 = square)
-workspace_style = "pills"   # "numbers" or "pills"
-tray_mode = "drawer"        # "normal" (always visible) or "drawer" (expand on hover)
+        <pre><code class="language-toml">[bar]
+position = "bottom"
+surface_opacity = "dim"
+border_radius = 0
+workspace_style = "pills"
+tray_mode = "drawer"
 
 [overlays]
-# "auto" follows the edge opposite the bar. Use "top" or "bottom" to pin an overlay.
-notify_position = "auto"    # Notifications
-osd_position = "auto"       # Volume and brightness
+notify_position = "auto"
+osd_position = "auto"
 
 [modules]
-# Add, remove or reorder module IDs in each section.
-# Available modules:
-#   workspaces, media, recording, tray, updates, cpu, memory, disk,
-#   ai, github, bluetooth, wifi, volume, battery, clock
 left = ["updates", "workspaces"]
 center = ["media"]
 right = ["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]
-
-# Right-click to show a value or name beside an icon.
-# Supports cpu, memory, disk, ai, updates, github, bluetooth, wifi and battery.
-labels = []                 # Example: ["cpu", "wifi", "battery"]
-
-# Middle-click to replace an icon with text. Also supports volume.
-text = []                   # Example: ["memory", "volume"]
+labels = []
+text = []
 
 [media]
-player = ""                 # Empty = automatic, or an MPRIS player such as "spotify"
-compact = false             # true = icon only, false = icon and title
+player = ""
+compact = false
 
 [timer]
-progress = true             # true = show progress along the bar, false = hide it
+progress = true
 
 [disk]
-# Up to six folders or mount points. Use [] to disable folder scanning.
 paths = ["~/Downloads", "~/Desktop", "~/Music", "~/Pictures", "~/Videos"]
 
 [wallpaper]
-# Directory scanned by the wallpaper picker.
 dir = "~/Pictures/Wallpapers"</code></pre>
       </div>
     </details>
 
-    <p>See <a id="flags" href="commands.html#flags">startup options</a> or <a id="ipc" href="commands.html#ipc">commands for a running bar</a>.</p>
+    <p>See <a id="flags" href="commands.html#flags">flags</a> and <a id="ipc" href="commands.html#ipc">IPC commands</a>.</p>
 
     <nav class="pager" aria-label="Previous and next">
       <a class="prev" href="installation.html">
@@ -355,18 +239,14 @@ dir = "~/Pictures/Wallpapers"</code></pre>
   <aside class="toc" aria-label="On this page">
     <p class="toc-label">On this page</p>
     <nav>
-      <a href="#reference">A working configuration</a>
-      <a href="#layout-editor">Arrange modules</a>
-      <a class="sub" href="#module-rows">Module columns</a>
+      <a href="#reference">Example config</a>
+      <a href="#layout-editor">Layout editor</a>
       <a href="#gestures">Mouse shortcuts</a>
-      <a href="#settings">Settings reference</a>
-      <a class="sub" href="#theming">Bar and overlays</a>
-      <a class="sub" href="#module-settings">Modules and labels</a>
-      <a class="sub" href="#media-settings">Media and storage</a>
+      <a href="#settings">Settings</a>
       <a href="#placement">Overlay placement</a>
-      <a href="#translucency">Transparency and blur</a>
-      <a href="#live-reload">Reload and migration</a>
-      <a href="#example">Default config.toml</a>
+      <a href="#translucency">Transparency &amp; blur</a>
+      <a href="#live-reload">Reload &amp; defaults</a>
+      <a href="#example">Default file</a>
     </nav>
   </aside>
 </div>
