@@ -262,7 +262,7 @@ type Bar struct {
 	// value.
 	mediaCompact atomic.Bool
 
-	// workspaceStyle is the persisted workspace form (numbers or pills). The
+	// workspaceStyle is the persisted workspace form (pills or numbers). The
 	// main loop toggles it while the paint path reads it, so the store is an
 	// atomic. workspaceTransition owns the pill morph; it is advanced only from
 	// the paint path, which serializes on the Wayland lock, and frameStep reads
@@ -386,9 +386,11 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 		media:           clients.Media,
 		tray:            traySourceFrom(clients.Tray),
 	}
-	if clients.WorkspaceStyle == modules.WorkspacePills {
-		b.workspaceStyle.Store(uint32(modules.WorkspacePills))
+	style := clients.WorkspaceStyle
+	if style != modules.WorkspacePills && style != modules.WorkspaceNumbers {
+		style = modules.WorkspacePills
 	}
+	b.workspaceStyle.Store(uint32(style))
 	b.barAtTop.Store(placement.Position == theme.BarTop)
 	surface.Draw = b.draw
 	surface.BlurRegion = barBlurRegion
@@ -857,8 +859,8 @@ func (b *Bar) WorkspaceStyle() modules.WorkspaceStyle {
 // reads it. A style change is never animated: the transition snaps on the next
 // frame and the bar repaints once when the value actually changed.
 func (b *Bar) SetWorkspaceStyle(style modules.WorkspaceStyle) {
-	if style != modules.WorkspacePills {
-		style = modules.WorkspaceNumbers
+	if style != modules.WorkspaceNumbers {
+		style = modules.WorkspacePills
 	}
 	if b.workspaceStyle.Swap(uint32(style)) == uint32(style) {
 		return

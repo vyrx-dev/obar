@@ -20,13 +20,13 @@ In separate idle tests, obar used **24.06 MiB** of proportional memory with the 
 
 ## Alpha testing
 
-Niri is the only compositor tested in daily use. Sway 1.12 has passed limited headless tests. All other compositors are untested on real desktops. Checks mark hands-on desktop tests with the current source.
+Niri and Sway have been tested hands-on on real desktops. All other compositors are untested on real desktops. Checks mark hands-on desktop tests with the current source.
 
 ### Compositors
 
 - [x] Niri
 
-- [ ] Sway
+- [x] Sway
 
 - [ ] Hyprland
 
@@ -78,7 +78,7 @@ Build `obar` from a checkout with Go or Nix, start it with your compositor, and 
 
 Use a Linux Wayland compositor with `zwlr_layer_shell_v1`. All builds include subsets of Inter and CaskaydiaCove Nerd Font for text and icons. Full system fonts take priority. Building from source needs Go 1.27+ with cgo enabled, a C compiler, `pkg-config`, and development headers for FreeType, fontconfig and libxkbcommon.
 
-Workspaces auto-detect Niri through `$NIRI_SOCKET`, Sway through `$SWAYSOCK`, and compositors that expose Wayland's `ext_workspace_manager_v1` protocol with activation enabled. On compositors without a workspace backend, the workspace row stays hidden while the rest of the bar runs; on multi-display setups, OSD placement then follows the last hovered bar. Only Niri has been tested in daily desktop use so far, and Sway 1.12 has passed limited headless tests; see the [alpha testing matrix](https://vyrx-dev.github.io/obar/index.html#planned).
+Workspaces auto-detect Niri through `$NIRI_SOCKET`, Sway through `$SWAYSOCK`, and compositors that expose Wayland's `ext_workspace_manager_v1` protocol with activation enabled. On compositors without a workspace backend, the workspace row stays hidden while the rest of the bar runs; on multi-display setups, OSD placement then follows the last hovered bar. Niri and Sway have been tested hands-on on real desktops; see the [alpha testing matrix](https://vyrx-dev.github.io/obar/index.html#planned).
 
 ## Package availability
 
@@ -257,7 +257,7 @@ surface_opacity = "dim"
 border_radius = 14
 
 [modules]
-left = ["workspaces"]
+left = ["updates", "workspaces"]
 center = ["media"]
 right = ["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]
 labels = ["battery"]
@@ -273,7 +273,7 @@ Right-click empty bar space or run `obar --menu layout`. Drag a module within a 
 
 ![Native layout editor card with left, center and right columns of module rows.](assets/screenshots/menu-layout.png)
 
-- **Left:** Start of the bar. Workspaces sits here by default.
+- **Left:** Start of the bar. Last update and workspaces sit here by default.
 - **Center:** Centered group. Media sits here by default.
 - **Right:** Right chain. Uncheck a row to hide it without losing its place.
 
@@ -283,7 +283,7 @@ Native layout editor at 1:1 scale, border_radius = 14, with dim surfaces.
 
 ```toml
 [modules]
-left = ["workspaces"]
+left = ["updates", "workspaces"]
 center = ["media"]
 right = ["tray", "cpu", "memory", "bluetooth", "wifi", "volume", "battery", "clock"]
 labels = ["cpu", "battery"]
@@ -291,7 +291,7 @@ text = ["volume"]
 hidden = ["left:disk"]
 ```
 
-Enabled modules live in `modules.left`, `modules.center` and `modules.right`, in left-to-right order. Fresh installs start minimal with `workspaces` on the left, `media` in the center, and `recording`, `tray`, `bluetooth`, `wifi`, `volume`, `battery` and `clock` on the right; the remaining six right-column modules (`updates`, `cpu`, `memory`, `disk`, `ai` and `github`) are off by default and ready to enable in the layout editor or config file. Unchecking Disk in its default right section removes `"disk"` from `modules.right`; obar remembers it as disabled in its default section. To remember a hidden module that you moved outside its default section, list it as `section:id` in the optional `modules.hidden` array, as in the example above.
+Enabled modules live in `modules.left`, `modules.center` and `modules.right`, in left-to-right order. Fresh installs start minimal with `updates` then `workspaces` on the left, `media` in the center, and `recording`, `tray`, `bluetooth`, `wifi`, `volume`, `battery` and `clock` on the right; the remaining five right-column modules (`cpu`, `memory`, `disk`, `ai` and `github`) are off by default and ready to enable in the layout editor or config file. `updates` starts icon-only because `modules.text` and `modules.labels` are empty. Unchecking Disk in its default right section removes `"disk"` from `modules.right`; obar remembers it as disabled in its default section. To remember a hidden module that you moved outside its default section, list it as `section:id` in the optional `modules.hidden` array, as in the example above.
 
 Use the IDs from the [module index](https://vyrx-dev.github.io/obar/modules.html#reference). List label-capable IDs in `modules.labels` (or right-click them on the bar) to show a value or name beside the icon: `cpu`, `memory`, `disk`, `ai`, `updates`, `github`, `bluetooth`, `wifi` and `battery`. List text-capable IDs in `modules.text` (or middle-click them) to show text instead of an icon: the same nine modules plus `volume`. If a module appears in both lists, `modules.text` wins until you toggle it off or right-click to switch back to icon plus value. At startup, a known ID missing from all three enabled arrays is disabled, unknown IDs are dropped, the first duplicate wins, and legacy `nix` migrates to `updates`. On live reload, an unknown module ID in `modules.left`, `modules.center` or `modules.right` rejects the edit and keeps the last working configuration.
 
@@ -324,7 +324,7 @@ Use the IDs from the [module index](https://vyrx-dev.github.io/obar/modules.html
 | `bar.position` | `bottom`, `top` | `bottom` | Screen edge for the bar. Only top and bottom are valid. Drag the bar to either edge; the `-position` flag overrides this for one session. |
 | `bar.surface_opacity` | `opaque`, `dim` | `dim` | Dim is the default and lowers base surface alpha to 217/255 (about 0.85). Opaque is solid. Double-click empty space to toggle between them. See [transparency and blur](https://vyrx-dev.github.io/obar/configuration.html#translucency). |
 | `bar.border_radius` | integer 0 to 16 | `0` | Round menu card and OSD corners in logical pixels. The bar itself stays square. |
-| `bar.workspace_style` | `numbers`, `pills` | `numbers` | Workspace row form. Middle-click the row to switch. Works on Niri, Sway and compositors advertising `ext_workspace_manager_v1`. |
+| `bar.workspace_style` | `numbers`, `pills` | `pills` | Workspace row form. Middle-click the row to switch. Works on Niri, Sway and compositors advertising `ext_workspace_manager_v1`. |
 | `bar.tray_mode` | `drawer`, `normal` | `drawer` | Keep tray icons behind a hover drawer, or show all tray icons directly on the bar. |
 | `overlays.notify_position` | `auto`, `top`, `bottom` | `auto` | Notification strip edge. `auto` sits opposite the bar. See [overlay placement](https://vyrx-dev.github.io/obar/configuration.html#placement). |
 | `overlays.osd_position` | `auto`, `top`, `bottom` | `auto` | Brightness and volume capsule edge, independent of notifications. |
@@ -333,7 +333,7 @@ Use the IDs from the [module index](https://vyrx-dev.github.io/obar/modules.html
 
 | Key | Values | Default | Effect |
 | --- | --- | --- | --- |
-| `modules.left`, `modules.center`, `modules.right` | arrays of module IDs | `["workspaces"]`, `["media"]`, `["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]` | Enabled modules per column, ordered left to right. Omit an ID to disable that module; the remaining six right-column modules start off. |
+| `modules.left`, `modules.center`, `modules.right` | arrays of module IDs | `["updates", "workspaces"]`, `["media"]`, `["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]` | Enabled modules per column, ordered left to right. Omit an ID to disable that module; the remaining five right-column modules start off. |
 | `modules.labels` | array of module IDs | `[]` | Draw a value or name beside the icon. Supported IDs: `cpu`, `memory`, `disk`, `ai`, `github`, `wifi`, `battery`, `bluetooth`, `updates`. |
 | `modules.text` | array of module IDs | `[]` | Draw text labels instead of icons. Supported IDs: `cpu`, `memory`, `disk`, `ai`, `github`, `wifi`, `volume`, `battery`, `bluetooth`, `updates`. |
 | `modules.hidden` | array of `section:id` | omitted | Optional memory for a hidden module placed outside its default section, such as `"left:disk"`. |
@@ -403,7 +403,7 @@ The generated file contains commented sections for every supported setting and t
 position = "bottom"         # "top" or "bottom"
 surface_opacity = "dim"     # "opaque" or "dim" (translucent)
 border_radius = 0           # Menu corners, 0-16 px (0 = square)
-workspace_style = "numbers" # "numbers" or "pills"
+workspace_style = "pills"   # "numbers" or "pills"
 tray_mode = "drawer"        # "normal" (always visible) or "drawer" (expand on hover)
 
 [overlays]
@@ -416,7 +416,7 @@ osd_position = "auto"       # Volume and brightness
 # Available modules:
 #   workspaces, media, recording, tray, updates, cpu, memory, disk,
 #   ai, github, bluetooth, wifi, volume, battery, clock
-left = ["workspaces"]
+left = ["updates", "workspaces"]
 center = ["media"]
 right = ["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]
 
@@ -499,7 +499,7 @@ Native bar at 1:1 scale, border_radius = 14, with dim surfaces. Workspaces auto-
 
 ### `workspaces` left by default
 
-Workspaces auto-detect the active compositor backend in order: Niri via `$NIRI_SOCKET`, Sway via `$SWAYSOCK`, and then generic Wayland `ext_workspace_manager_v1` on compositors whose version advertises the protocol (for example Sway 1.12+, COSMIC, Labwc, MangoWC and protocol-capable River, Wayfire or Hyprland builds). Left-click an inactive workspace or scroll with a mouse wheel or two-finger touchpad gesture over the row to step through workspaces on that output when the backend supports activation; on `ext_workspace_manager_v1`, switching requires the compositor to advertise the workspace `Activate` capability. On Niri and Sway, pill style uses a bright capsule for the focused workspace and a quieter capsule for the active workspace on another monitor, with a red dot for urgency. Because `ext_workspace_manager_v1` does not expose a distinct focused-workspace flag, the generic backend draws active workspaces in the active state without the bright focused capsule and reports a focused output only on single-output setups. Middle-click the row to switch between numbered and pill styles; the choice persists as `bar.workspace_style` in `config.toml`. When no workspace backend is available the row is absent and the rest of the bar is unchanged.
+Workspaces auto-detect the active compositor backend in order: Niri via `$NIRI_SOCKET`, Sway via `$SWAYSOCK`, and then generic Wayland `ext_workspace_manager_v1` on compositors whose version advertises the protocol (for example Sway 1.12+, COSMIC, Labwc, MangoWC and protocol-capable River, Wayfire or Hyprland builds). Left-click an inactive workspace or scroll with a mouse wheel or two-finger touchpad gesture over the row to step through workspaces on that output when the backend supports activation; on `ext_workspace_manager_v1`, switching requires the compositor to advertise the workspace `Activate` capability. On Niri and Sway, pill style uses a bright capsule for the focused workspace and a quieter capsule for the active workspace on another monitor, with a red dot for urgency. Because `ext_workspace_manager_v1` does not expose a distinct focused-workspace flag, the generic backend draws active workspaces in the active state without the bright focused capsule and reports a focused output only on single-output setups. Middle-click the row to switch between numbered and pill styles (pills are the default); the choice persists as `bar.workspace_style` in `config.toml`. When no workspace backend is available the row is absent and the rest of the bar is unchanged.
 
 ### `media` center by default
 
@@ -523,9 +523,9 @@ Tray uses StatusNotifierItem and `com.canonical.dbusmenu` over the session bus. 
 
 ## System and usage
 
-### `updates` right column, off by default, labelled last update
+### `updates` left column, enabled by default, labelled last update
 
-Updates shows whole days since the last real package upgrade and labels itself last update; right-click shows the age beside the distribution icon (`modules.labels`) and middle-click switches to text mode such as `update 8d` (`modules.text`). It auto-detects the distribution upgrade log and draws a Nerd Font distribution logo with a family and generic fallback chain: NixOS generations and `flake.lock`; Arch family `pacman.log`; Ubuntu and Debian family APT `history.log`; Fedora family DNF4/DNF5 history; Void `xbps` logs; and openSUSE `zypp/history`. Repository synchronisation never counts as an upgrade.
+Fresh installs show the distribution icon alone at the far left. Updates shows whole days since the last real package upgrade and labels itself last update; right-click shows the age beside the distribution icon (`modules.labels`) and middle-click switches to text mode such as `update 8d` (`modules.text`). It auto-detects the distribution upgrade log and draws a Nerd Font distribution logo with a family and generic fallback chain: NixOS generations and `flake.lock`; Arch family `pacman.log`; Ubuntu and Debian family APT `history.log`; Fedora family DNF4/DNF5 history; Void `xbps` logs; and openSUSE `zypp/history`. Repository synchronisation never counts as an upgrade.
 
 On NixOS it shows the age of the running nixpkgs revision with `flake.lock` fallback, and the card labels the date source as `nixpkgs revision`, `locked nixpkgs` or `flake.lock modified`, plus kept numbered generation dates. `rebuild pending` means the locked canonical nixpkgs revision differs from the running revision, not necessarily that it is newer. The CLI aliases are `last-update` and `nix`, and legacy config ID `nix` migrates to `updates`.
 
@@ -1176,7 +1176,7 @@ Start with the symptom that matches, run the diagnostic command and apply the co
 
 ## The bar or a module is missing
 
-Fresh installs start with a minimal layout: `workspaces` on the left, `media` in the center, and `recording`, `tray`, `bluetooth`, `wifi`, `volume`, `battery` and `clock` on the right. The other six right-column modules (`updates`, `cpu`, `memory`, `disk`, `ai` and `github`) start off and can be turned on in the [layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor) or listed in `modules.left`, `modules.center` or `modules.right` in `config.toml`. Confirm the binary and session environment, and stop any other status bar; obar does not share a reserved strip with it. If the bar is not visible at all, inspect your compositor's layer list for a surface named `obar`.
+Fresh installs start with a minimal layout: `updates` then `workspaces` on the left, `media` in the center, and `recording`, `tray`, `bluetooth`, `wifi`, `volume`, `battery` and `clock` on the right. The other five right-column modules (`cpu`, `memory`, `disk`, `ai` and `github`) start off and can be turned on in the [layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor) or listed in `modules.left`, `modules.center` or `modules.right` in `config.toml`. Confirm the binary and session environment, and stop any other status bar; obar does not share a reserved strip with it. If the bar is not visible at all, inspect your compositor's layer list for a surface named `obar`.
 
 ```bash
 obar -version

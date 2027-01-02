@@ -108,7 +108,7 @@ position = "top"
 tray_mode = "drawer"
 surface_opacity = "opaque"
 border_radius = 8
-workspace_style = "pills"
+workspace_style = "numbers"
 
 [overlays]
 notify_position = "bottom"
@@ -142,7 +142,7 @@ hidden = ["left:nix"]
 		Drawer:   true,
 		Opacity:  settings.SurfaceOpacityOpaque,
 		Compact:  true,
-		Style:    settings.WorkspaceStylePills,
+		Style:    settings.WorkspaceStyleNumbers,
 	}) {
 		t.Fatalf("BarState = %+v", state.BarState)
 	}
@@ -238,7 +238,7 @@ func TestLayoutReloadEffectiveTransitions(t *testing.T) {
 		},
 		{
 			name:   "workspace style",
-			mutate: func(state *layoutReloadState) { state.BarState.Style = settings.WorkspaceStylePills },
+			mutate: func(state *layoutReloadState) { state.BarState.Style = settings.WorkspaceStyleNumbers },
 			want:   layoutReloadChanges{WorkspaceStyle: true},
 		},
 		{
@@ -323,7 +323,7 @@ func TestLayoutReloadIgnoresUnrelatedAndSelfWrites(t *testing.T) {
 		Drawer:   true,
 		Opacity:  settings.SurfaceOpacityOpaque,
 		Compact:  true,
-		Style:    settings.WorkspaceStylePills,
+		Style:    settings.WorkspaceStyleNumbers,
 	}
 	local.Edge = theme.BarTop
 	local.OSDOverlay = theme.OverlayTop
@@ -415,7 +415,7 @@ func TestLayoutReloadOmittedStateNormalizesDefaults(t *testing.T) {
 		Position: theme.BarBottom,
 		Drawer:   true,
 		Opacity:  settings.SurfaceOpacityDimmed,
-		Style:    settings.WorkspaceStyleNumbers,
+		Style:    settings.WorkspaceStylePills,
 	}) {
 		t.Fatalf("default BarState = %+v", state.BarState)
 	}

@@ -80,7 +80,7 @@
 
     <h2 id="requirements">Requirements</h2>
     <p>Use a Linux Wayland compositor with <code>zwlr_layer_shell_v1</code>. All builds include subsets of Inter and CaskaydiaCove Nerd Font for text and icons. Full system fonts take priority. Building from source needs Go 1.27+ with cgo enabled, a C compiler, <code>pkg-config</code>, and development headers for FreeType, fontconfig and libxkbcommon.</p>
-    <p>Workspaces auto-detect Niri through <code>$NIRI_SOCKET</code>, Sway through <code>$SWAYSOCK</code>, and compositors that expose Wayland's <code>ext_workspace_manager_v1</code> protocol with activation enabled. On compositors without a workspace backend, the workspace row stays hidden while the rest of the bar runs; on multi-display setups, OSD placement then follows the last hovered bar. Only Niri has been tested in daily desktop use so far, and Sway 1.12 has passed limited headless tests; see the <a href="index.html#planned">alpha testing matrix</a>.</p>
+    <p>Workspaces auto-detect Niri through <code>$NIRI_SOCKET</code>, Sway through <code>$SWAYSOCK</code>, and compositors that expose Wayland's <code>ext_workspace_manager_v1</code> protocol with activation enabled. On compositors without a workspace backend, the workspace row stays hidden while the rest of the bar runs; on multi-display setups, OSD placement then follows the last hovered bar. Niri and Sway have been tested hands-on on real desktops; see the <a href="index.html#planned">alpha testing matrix</a>.</p>
 
     <h2 id="packages">Package availability</h2>
     <p>Checked items are ready today; unchecked packaging channels are planned and tracked as releases roll out.</p>

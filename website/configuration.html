@@ -88,7 +88,7 @@ surface_opacity = "dim"
 border_radius = 14
 
 [modules]
-left = ["workspaces"]
+left = ["updates", "workspaces"]
 center = ["media"]
 right = ["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]
 labels = ["battery"]
@@ -104,10 +104,10 @@ osd_position = "top"</code></pre>
     <figure class="pond pond-below" id="layout-figure" data-width="492">
       <div class="pond-anchors" style="--shot-w: 492px">
         <div class="figure-scroll" tabindex="0" role="region" aria-label="Native layout editor capture, scroll horizontally if needed">
-          <img src="assets/screenshots/menu-layout.png" width="492" height="457" loading="lazy" decoding="async" alt="Native layout editor card with left, center and right columns of module rows.">
+          <img src="assets/screenshots/menu-layout.png" width="492" height="429" loading="lazy" decoding="async" alt="Native layout editor card with left, center and right columns of module rows.">
         </div>
         <dl class="pond-columns">
-          <div style="--x: 19.92%; --note-w: 140px; --note-shift: -50%"><dt>Left</dt><dd>Start of the bar. Workspaces sits here by default.</dd></div>
+          <div style="--x: 19.92%; --note-w: 140px; --note-shift: -50%"><dt>Left</dt><dd>Start of the bar. Last update and workspaces sit here by default.</dd></div>
           <div style="--x: 50%; --note-w: 140px; --note-shift: -50%"><dt>Center</dt><dd>Centered group. Media sits here by default.</dd></div>
           <div style="--x: 80.08%; --note-w: 140px; --note-shift: -50%"><dt>Right</dt><dd>Right chain. Uncheck a row to hide it without losing its place.</dd></div>
         </dl>
@@ -120,14 +120,14 @@ osd_position = "top"</code></pre>
     <div class="code">
       <div class="code-head"><span>toml · config.toml</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-toml">[modules]
-left = ["workspaces"]
+left = ["updates", "workspaces"]
 center = ["media"]
 right = ["tray", "cpu", "memory", "bluetooth", "wifi", "volume", "battery", "clock"]
 labels = ["cpu", "battery"]
 text = ["volume"]
 hidden = ["left:disk"]</code></pre>
     </div>
-    <p>Enabled modules live in <code>modules.left</code>, <code>modules.center</code> and <code>modules.right</code>, in left-to-right order. Fresh installs start minimal with <code>workspaces</code> on the left, <code>media</code> in the center, and <code>recording</code>, <code>tray</code>, <code>bluetooth</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code> and <code>clock</code> on the right; the remaining six right-column modules (<code>updates</code>, <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code> and <code>github</code>) are off by default and ready to enable in the layout editor or config file. Unchecking Disk in its default right section removes <code>"disk"</code> from <code>modules.right</code>; obar remembers it as disabled in its default section. To remember a hidden module that you moved outside its default section, list it as <code>section:id</code> in the optional <code>modules.hidden</code> array, as in the example above.</p>
+    <p>Enabled modules live in <code>modules.left</code>, <code>modules.center</code> and <code>modules.right</code>, in left-to-right order. Fresh installs start minimal with <code>updates</code> then <code>workspaces</code> on the left, <code>media</code> in the center, and <code>recording</code>, <code>tray</code>, <code>bluetooth</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code> and <code>clock</code> on the right; the remaining five right-column modules (<code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code> and <code>github</code>) are off by default and ready to enable in the layout editor or config file. <code>updates</code> starts icon-only because <code>modules.text</code> and <code>modules.labels</code> are empty. Unchecking Disk in its default right section removes <code>"disk"</code> from <code>modules.right</code>; obar remembers it as disabled in its default section. To remember a hidden module that you moved outside its default section, list it as <code>section:id</code> in the optional <code>modules.hidden</code> array, as in the example above.</p>
     <p>Use the IDs from the <a href="modules.html#reference">module index</a>. List label-capable IDs in <code>modules.labels</code> (or right-click them on the bar) to show a value or name beside the icon: <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>updates</code>, <code>github</code>, <code>bluetooth</code>, <code>wifi</code> and <code>battery</code>. List text-capable IDs in <code>modules.text</code> (or middle-click them) to show text instead of an icon: the same nine modules plus <code>volume</code>. If a module appears in both lists, <code>modules.text</code> wins until you toggle it off or right-click to switch back to icon plus value. At startup, a known ID missing from all three enabled arrays is disabled, unknown IDs are dropped, the first duplicate wins, and legacy <code>nix</code> migrates to <code>updates</code>. On live reload, an unknown module ID in <code>modules.left</code>, <code>modules.center</code> or <code>modules.right</code> rejects the edit and keeps the last working configuration.</p>
 
     <h2 id="gestures">Mouse shortcuts</h2>
@@ -164,7 +164,7 @@ hidden = ["left:disk"]</code></pre>
           <tr><td><code>bar.position</code></td><td><code>bottom</code>, <code>top</code></td><td><code>bottom</code></td><td>Screen edge for the bar. Only top and bottom are valid. Drag the bar to either edge; the <code>-position</code> flag overrides this for one session.</td></tr>
           <tr><td><code>bar.surface_opacity</code></td><td><code>opaque</code>, <code>dim</code></td><td><code>dim</code></td><td>Dim is the default and lowers base surface alpha to 217/255 (about 0.85). Opaque is solid. Double-click empty space to toggle between them. See <a href="#translucency">transparency and blur</a>.</td></tr>
           <tr><td><code>bar.border_radius</code></td><td>integer 0 to 16</td><td><code>0</code></td><td>Round menu card and OSD corners in logical pixels. The bar itself stays square.</td></tr>
-          <tr><td><code>bar.workspace_style</code></td><td><code>numbers</code>, <code>pills</code></td><td><code>numbers</code></td><td>Workspace row form. Middle-click the row to switch. Works on Niri, Sway and compositors advertising <code>ext_workspace_manager_v1</code>.</td></tr>
+          <tr><td><code>bar.workspace_style</code></td><td><code>numbers</code>, <code>pills</code></td><td><code>pills</code></td><td>Workspace row form. Middle-click the row to switch. Works on Niri, Sway and compositors advertising <code>ext_workspace_manager_v1</code>.</td></tr>
           <tr><td><code>bar.tray_mode</code></td><td><code>drawer</code>, <code>normal</code></td><td><code>drawer</code></td><td>Keep tray icons behind a hover drawer, or show all tray icons directly on the bar.</td></tr>
           <tr><td><code>overlays.notify_position</code></td><td><code>auto</code>, <code>top</code>, <code>bottom</code></td><td><code>auto</code></td><td>Notification strip edge. <code>auto</code> sits opposite the bar. See <a href="#placement">overlay placement</a>.</td></tr>
           <tr><td><code>overlays.osd_position</code></td><td><code>auto</code>, <code>top</code>, <code>bottom</code></td><td><code>auto</code></td><td>Brightness and volume capsule edge, independent of notifications.</td></tr>
@@ -177,7 +177,7 @@ hidden = ["left:disk"]</code></pre>
       <table>
         <thead><tr><th>Key</th><th>Values</th><th>Default</th><th>Effect</th></tr></thead>
         <tbody>
-          <tr><td><code>modules.left</code>, <code>modules.center</code>, <code>modules.right</code></td><td>arrays of module IDs</td><td><code>["workspaces"]</code>, <code>["media"]</code>, <code>["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]</code></td><td>Enabled modules per column, ordered left to right. Omit an ID to disable that module; the remaining six right-column modules start off.</td></tr>
+          <tr><td><code>modules.left</code>, <code>modules.center</code>, <code>modules.right</code></td><td>arrays of module IDs</td><td><code>["updates", "workspaces"]</code>, <code>["media"]</code>, <code>["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]</code></td><td>Enabled modules per column, ordered left to right. Omit an ID to disable that module; the remaining five right-column modules start off.</td></tr>
           <tr><td><code>modules.labels</code></td><td>array of module IDs</td><td><code>[]</code></td><td>Draw a value or name beside the icon. Supported IDs: <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>battery</code>, <code>bluetooth</code>, <code>updates</code>.</td></tr>
           <tr><td><code>modules.text</code></td><td>array of module IDs</td><td><code>[]</code></td><td>Draw text labels instead of icons. Supported IDs: <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code>, <code>updates</code>.</td></tr>
           <tr><td><code>modules.hidden</code></td><td>array of <code>section:id</code></td><td>omitted</td><td>Optional memory for a hidden module placed outside its default section, such as <code>"left:disk"</code>.</td></tr>
@@ -297,7 +297,7 @@ osd_position = "auto"</code></pre>
 position = "bottom"         # "top" or "bottom"
 surface_opacity = "dim"     # "opaque" or "dim" (translucent)
 border_radius = 0           # Menu corners, 0-16 px (0 = square)
-workspace_style = "numbers" # "numbers" or "pills"
+workspace_style = "pills"   # "numbers" or "pills"
 tray_mode = "drawer"        # "normal" (always visible) or "drawer" (expand on hover)
 
 [overlays]
@@ -310,7 +310,7 @@ osd_position = "auto"       # Volume and brightness
 # Available modules:
 #   workspaces, media, recording, tray, updates, cpu, memory, disk,
 #   ai, github, bluetooth, wifi, volume, battery, clock
-left = ["workspaces"]
+left = ["updates", "workspaces"]
 center = ["media"]
 right = ["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]
 

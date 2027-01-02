@@ -308,6 +308,8 @@ func TestModulesRoundTripAndCustomHiddenSection(t *testing.T) {
 	mods := DefaultModules()
 	for i := range mods {
 		switch mods[i].ID {
+		case "updates":
+			mods[i].Order = 2
 		case "workspaces":
 			mods[i].Order = 1
 		case "clock":
@@ -1096,11 +1098,12 @@ func TestDefaultModulesIsMinimalAndMatchesParsedConfig(t *testing.T) {
 			enabled++
 		}
 	}
-	if enabled != 9 {
-		t.Fatalf("DefaultModules() enables %d modules, want 9", enabled)
+	if enabled != 10 {
+		t.Fatalf("DefaultModules() enables %d modules, want 10", enabled)
 	}
 	want := []Module{
-		{ID: "workspaces", Enabled: true, Section: SectionLeft, Order: 0},
+		{ID: "updates", Enabled: true, Section: SectionLeft, Order: 0},
+		{ID: "workspaces", Enabled: true, Section: SectionLeft, Order: 1},
 		{ID: "media", Enabled: true, Section: SectionCenter, Order: 0},
 		{ID: "recording", Enabled: true, Section: SectionRight, Order: 0},
 		{ID: "tray", Enabled: true, Section: SectionRight, Order: 1},
@@ -1109,12 +1112,11 @@ func TestDefaultModulesIsMinimalAndMatchesParsedConfig(t *testing.T) {
 		{ID: "volume", Enabled: true, Section: SectionRight, Order: 4},
 		{ID: "battery", Enabled: true, Section: SectionRight, Order: 5},
 		{ID: "clock", Enabled: true, Section: SectionRight, Order: 6},
-		{ID: "updates", Enabled: false, Section: SectionRight, Order: 7},
-		{ID: "cpu", Enabled: false, Section: SectionRight, Order: 8},
-		{ID: "memory", Enabled: false, Section: SectionRight, Order: 9},
-		{ID: "disk", Enabled: false, Section: SectionRight, Order: 10},
-		{ID: "ai", Enabled: false, Section: SectionRight, Order: 11},
-		{ID: "github", Enabled: false, Section: SectionRight, Order: 12},
+		{ID: "cpu", Enabled: false, Section: SectionRight, Order: 7},
+		{ID: "memory", Enabled: false, Section: SectionRight, Order: 8},
+		{ID: "disk", Enabled: false, Section: SectionRight, Order: 9},
+		{ID: "ai", Enabled: false, Section: SectionRight, Order: 10},
+		{ID: "github", Enabled: false, Section: SectionRight, Order: 11},
 	}
 	if !reflect.DeepEqual(modules, want) {
 		t.Fatalf("DefaultModules() = %+v, want %+v", modules, want)
@@ -1152,7 +1154,7 @@ func TestDefaultConfigTOMLIsSelfExplanatory(t *testing.T) {
 position = "bottom"         # "top" or "bottom"
 surface_opacity = "dim"     # "opaque" or "dim" (translucent)
 border_radius = 0           # Menu corners, 0–16 px (0 = square)
-workspace_style = "numbers" # "numbers" or "pills"
+workspace_style = "pills"   # "numbers" or "pills"
 tray_mode = "drawer"        # "normal" (always visible) or "drawer" (expand on hover)
 
 [overlays]
@@ -1165,7 +1167,7 @@ osd_position = "auto"       # Volume and brightness
 # Available modules:
 #   workspaces, media, recording, tray, updates, cpu, memory, disk,
 #   ai, github, bluetooth, wifi, volume, battery, clock
-left = ["workspaces"]
+left = ["updates", "workspaces"]
 center = ["media"]
 right = ["recording", "tray", "bluetooth", "wifi", "volume", "battery", "clock"]
 

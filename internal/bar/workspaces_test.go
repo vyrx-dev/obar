@@ -106,20 +106,28 @@ func TestSetWorkspaceStyleStoresAndRepaintsOnce(t *testing.T) {
 	repaints := 0
 	b.invalidateFn = func() { repaints++ }
 
-	if b.WorkspaceStyle() != modules.WorkspaceNumbers {
-		t.Fatal("a fresh bar is not in the numbered style")
+	if b.WorkspaceStyle() != modules.WorkspacePills {
+		t.Fatal("a fresh bar is not in the pill style")
 	}
-	b.SetWorkspaceStyle(modules.WorkspacePills)
-	if b.WorkspaceStyle() != modules.WorkspacePills || repaints != 1 {
-		t.Fatalf("style = %v, repaints = %d, want pills and one repaint", b.WorkspaceStyle(), repaints)
+	b.SetWorkspaceStyle(modules.WorkspaceNumbers)
+	if b.WorkspaceStyle() != modules.WorkspaceNumbers || repaints != 1 {
+		t.Fatalf("style = %v, repaints = %d, want numbers and one repaint", b.WorkspaceStyle(), repaints)
 	}
-	b.SetWorkspaceStyle(modules.WorkspacePills)
+	b.SetWorkspaceStyle(modules.WorkspaceNumbers)
 	if repaints != 1 {
 		t.Fatalf("a same-style set repainted: %d", repaints)
 	}
+	b.SetWorkspaceStyle(modules.WorkspacePills)
+	if b.WorkspaceStyle() != modules.WorkspacePills || repaints != 2 {
+		t.Fatalf("style = %v, repaints = %d, want pills and two repaints", b.WorkspaceStyle(), repaints)
+	}
+	b.SetWorkspaceStyle(modules.WorkspaceNumbers)
+	if b.WorkspaceStyle() != modules.WorkspaceNumbers || repaints != 3 {
+		t.Fatalf("style = %v, repaints = %d, want numbers and three repaints", b.WorkspaceStyle(), repaints)
+	}
 	b.SetWorkspaceStyle(modules.WorkspaceStyle(9))
-	if b.WorkspaceStyle() != modules.WorkspaceNumbers || repaints != 2 {
-		t.Fatalf("unknown style = %v, repaints = %d, want the numbered fallback", b.WorkspaceStyle(), repaints)
+	if b.WorkspaceStyle() != modules.WorkspacePills || repaints != 4 {
+		t.Fatalf("unknown style = %v, repaints = %d, want the pill fallback", b.WorkspaceStyle(), repaints)
 	}
 }
 
