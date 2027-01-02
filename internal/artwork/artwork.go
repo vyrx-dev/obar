@@ -93,6 +93,11 @@ type Loader struct {
 
 func NewLoader() *Loader { return &Loader{} }
 
+// NewLoaderWithFetch returns a loader that uses fetch for remote requests.
+func NewLoaderWithFetch(fetch func(context.Context, string) ([]byte, error)) *Loader {
+	return &Loader{fetch: fetch}
+}
+
 func (l *Loader) clock() time.Time {
 	if l != nil && l.now != nil {
 		return l.now()
@@ -133,6 +138,17 @@ func (l *Loader) Release() {
 func (l *Loader) Cancel() {
 	l.mu.Lock()
 	l.cancelOutstandingLocked()
+	l.mu.Unlock()
+}
+
+// CancelKeepRemote invalidates active and pending requests and keeps a cached
+// thumbnail only when the cached entry itself is a remote HTTPS cover.
+func (l *Loader) CancelKeepRemote() {
+	l.mu.Lock()
+	l.cancelOutstandingLocked()
+	if l.cache != nil && !isRemoteURI(l.cache.key.uri) {
+		l.cache = nil
+	}
 	l.mu.Unlock()
 }
 
