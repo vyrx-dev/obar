@@ -55,11 +55,18 @@ func tool(f lastupdate.Family, name, module string) Row {
 }
 
 func font(name string, patterns ...string) Row {
+	bundled := false
 	for _, p := range patterns {
 		f, err := render.LoadFace(p, 12)
-		if err != nil || f.Bundled() {
-			return Row{name, "fonts", "ok (bundled fallback)", ""}
+		if err != nil {
+			return Row{name, "fonts", "unavailable", setupURL}
 		}
+		if f.Bundled() {
+			bundled = true
+		}
+	}
+	if bundled {
+		return Row{name, "fonts", "ok (bundled fallback)", ""}
 	}
 	return Row{name, "fonts", "ok (system)", ""}
 }
