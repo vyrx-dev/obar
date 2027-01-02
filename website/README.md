@@ -94,13 +94,13 @@ python3 website/tools/export_docs.py --check
 The header Sponsor button and the Overview `Other ways to help` button open the
 same intentional dialog. It is injected by `assets/site.js` and is never shown
 automatically: there is no prompt, scroll offer, offer timer, dismissal key or
-`sponsor-prompt` element. The Overview section shows icon-only links for Buy Me
-a Coffee and GitHub Sponsors alongside `Other ways to help`, plus a four-slot
-`Sponsored by` grid. Inside the dialog, Buy Me a Coffee, GitHub Sponsors,
-PayPal and UPI (`theamit.969-4@oksbi` with copy button and `assets/upi-qr.svg`)
-are listed directly. Opening moves focus to the dialog heading, keeps Tab and
-Shift+Tab inside, closes on Escape or the backdrop and restores focus to the
-exact invoking element.
+`sponsor-prompt` element. The Overview section keeps three links (`Report a
+bug`, `Improve the docs` and `Other ways to help`) below the four-slot
+`Sponsored by` grid. Inside the dialog, Ko-fi, Buy Me a Coffee, GitHub
+Sponsors, PayPal and UPI (`theamit.969-4@oksbi` with copy button and
+`assets/upi-qr.svg`) are listed directly. Opening moves focus to the dialog
+heading, keeps Tab and Shift+Tab inside, closes on Escape or the backdrop and
+restores focus to the exact invoking element.
 
 ## Native screenshots
 

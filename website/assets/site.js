@@ -604,6 +604,11 @@
   /* ---------------------------------------------------------- sponsorship */
   var SUPPORT_LINKS = [
     {
+      name: "Ko-fi",
+      icon: "kofi",
+      url: "https://ko-fi.com/vyrxx"
+    },
+    {
       name: "Buy Me a Coffee",
       icon: "coffee",
       url: "https://buymeacoffee.com/vyrx"
@@ -713,7 +718,7 @@
     '<button class="sponsor-close" type="button" data-sponsor-close aria-label="Close support dialog">' +
     '<svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"></use></svg></button>' +
     '<h2 id="sponsor-title" tabindex="-1">Support obar</h2>' +
-    "<p>Thanks for considering supporting me. It's completely optional, and I genuinely appreciate it. One of the best ways to support me is simply to use OBAR, share your experience, and tag me!</p>" +
+    "<p>Thanks for considering supporting me. It's completely optional, and I genuinely appreciate it.</p>" +
     '<ul class="support-links">' +
     SUPPORT_LINKS.map(supportOption).join("") +
     "</ul>" +

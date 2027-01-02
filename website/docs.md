@@ -72,7 +72,11 @@ Sponsored by
 
 ## Support obar
 
-Thanks for considering supporting me. It's completely optional, and I genuinely appreciate it. One of the best ways to support me is simply to use OBAR, share your experience, and tag me!
+One of the best ways to support me is simply to use OBAR, share your experience, and tag me!
+
+[Report a bug](https://github.com/vyrx-dev/obar/issues) · [Improve the docs](https://vyrx-dev.github.io/obar/contributing.html#documentation)
+
+Thanks for giving obar a little space on your desktop. :)
 
 # Installation
 

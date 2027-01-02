@@ -626,13 +626,18 @@ def check_overview(pages: dict[str, Page]) -> None:
         "No new features are planned.",
         "https://github.com/vyrx-dev/obar/discussions/categories/ideas",
         '<h2 id="supporters-title">Support obar</h2>',
-        "Thanks for considering supporting me. It's completely optional, and I genuinely appreciate it. One of the best ways to support me is simply to use OBAR, share your experience, and tag me!",
+        "One of the best ways to support me is simply to use OBAR, share your experience, and tag me!",
+        "Report a bug",
+        "Improve the docs",
+        "Thanks for giving obar a little space on your desktop. :)",
         'class="sponsor-box"',
         '<button class="text-link" type="button" data-sponsor-open>Other ways to help</button>',
     ]
     for needle in required:
         if needle not in source:
             fail(f"index.html: missing overview content: {needle}")
+    if "Thanks for considering supporting me." in source:
+        fail("index.html: optional support message belongs in the support dialog, not Overview")
     if 'class="btn primary"' in source or "Install obar" in source:
         fail("index.html: overview must not include a distracting Install button")
     if source.count('class="hero-link"') != 1:
@@ -1314,6 +1319,7 @@ def check_css_js(pages: dict[str, Page]) -> None:
                 fail(f"assets/site.js: sponsorship must never auto-open from scroll, timers or storage: {needle!r}")
     sites = re.findall(r'url:\s*"(https://[^"]+)"', js)
     expected_modal_sites = [
+        "https://ko-fi.com/vyrxx",
         "https://buymeacoffee.com/vyrx",
         "https://github.com/sponsors/vyrx-dev",
         "https://paypal.me/vyrxxx",
@@ -1338,7 +1344,9 @@ def check_css_js(pages: dict[str, Page]) -> None:
         'id="sponsor-dialog"',
         'aria-labelledby="sponsor-title"',
         'tabindex="-1"',
-        "Thanks for considering supporting me. It's completely optional, and I genuinely appreciate it. One of the best ways to support me is simply to use OBAR, share your experience, and tag me!",
+        "Thanks for considering supporting me. It's completely optional, and I genuinely appreciate it.",
+        "Ko-fi",
+        "https://ko-fi.com/vyrxx",
         "Buy Me a Coffee",
         "GitHub Sponsors",
         "PayPal",
@@ -1354,6 +1362,8 @@ def check_css_js(pages: dict[str, Page]) -> None:
     for needle in required_js:
         if needle not in js:
             fail(f"assets/site.js: missing retained behavior marker {needle!r}")
+    if "One of the best ways to support me" in js:
+        fail("assets/site.js: support dialog should not repeat the Overview message")
     if 'aria-label", "Close sponsor dialog"' in js or "Close sponsor dialog" in js:
         fail("assets/site.js: support dialog close control must use the accessible label from v2")
     for lang in ALLOWED_CODE_LANGS - {"plain"}:
