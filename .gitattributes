@@ -1,0 +1,4 @@
+# Preserve upstream license text verbatim, including end-of-line spaces.
+LICENSES/CascadiaCode-OFL.txt whitespace=-blank-at-eol
+LICENSES/NerdFonts.txt whitespace=-blank-at-eol
+LICENSES/codicons.txt whitespace=-blank-at-eol

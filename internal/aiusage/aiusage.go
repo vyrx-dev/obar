@@ -1,5 +1,5 @@
 // Package aiusage is a read-only client for the optional ai-usagebar CLI. It
-// runs `ai-usagebar usage --json`, parses the fields the bar draws, and never
+// runs `usage --json` or `vendors --json`, parses selected fields, and never
 // reads credentials, calls a vendor endpoint or logs the report.
 package aiusage
 
@@ -264,4 +264,27 @@ func parseTimestamp(field string, raw *string) (*time.Time, error) {
 		return nil, fmt.Errorf("%s is not an RFC 3339 timestamp", field)
 	}
 	return &parsed, nil
+}
+
+// Configured checks the local vendor catalog without fetching quota data or
+// contacting providers. Disabled accounts cannot populate the module.
+func (c *Client) Configured(ctx context.Context) (bool, error) {
+	c.commandMu.Lock()
+	defer c.commandMu.Unlock()
+	data, err := c.call(ctx, "vendors", "--json")
+	if err != nil {
+		return false, err
+	}
+	var catalog struct {
+		Vendors []struct{ Enabled, Configured bool }
+	}
+	if json.Unmarshal(data, &catalog) != nil || catalog.Vendors == nil {
+		return false, ErrDecode
+	}
+	for _, v := range catalog.Vendors {
+		if v.Enabled && v.Configured {
+			return true, nil
+		}
+	}
+	return false, nil
 }

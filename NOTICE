@@ -28,3 +28,26 @@ the protocol's permission notice (see LICENSES/xdg-output-unstable-v1.txt).
 
 Third-party Go modules are listed in go.mod; their licenses apply to their
 respective packages.
+
+Obar Sans Regular and SemiBold are renamed subsets of Inter 4.1.
+  https://github.com/rsms/inter
+  Copyright (c) 2016 The Inter Project Authors
+  SIL OFL 1.1 (LICENSES/Inter-OFL.txt)
+
+Obar Icons SemiBold is a renamed subset of CaskaydiaCove Nerd Font
+3.5.0, based on Cascadia Code 2407.24 (Reserved Font Name Cascadia Code).
+  https://github.com/microsoft/cascadia-code
+  Copyright (c) 2019 - Present, Microsoft Corporation
+  https://github.com/ryanoasis/nerd-fonts
+  Copyright (c) 2014 Ryan L McIntyre
+  SIL OFL 1.1 (LICENSES/CascadiaCode-OFL.txt, LICENSES/NerdFonts.txt)
+  Nerd Fonts tooling is MIT licensed (LICENSES/NerdFonts.txt).
+
+The subsets omit layout tables, hinting and unused glyphs. Both families
+remain under SIL OFL 1.1. Obar Icons includes glyphs from Font Awesome
+(Fonticons, Inc.), Font Logos, Material Design Icons (Pictogrammers),
+Octicons (GitHub Inc.) and Codicons (Microsoft Corporation,
+https://github.com/microsoft/vscode-codicons, CC BY 4.0). See
+LICENSES/font-awesome.txt, LICENSES/font-logos.txt,
+LICENSES/materialdesign.txt, LICENSES/Apache-2.0.txt, LICENSES/octicons.txt
+and LICENSES/codicons.txt.

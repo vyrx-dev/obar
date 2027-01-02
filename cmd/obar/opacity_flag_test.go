@@ -93,9 +93,9 @@ func TestOpacitySessionOverrideStillPersistsLaterToggle(t *testing.T) {
 
 func TestOpacityConflict(t *testing.T) {
 	for _, tc := range []struct {
-		name                         string
-		menu, bar, wall, notify, osd bool
-		want                         string
+		name                                string
+		menu, bar, wall, notify, osd, setup bool
+		want                                string
 	}{
 		{name: "none"},
 		{name: "menu", menu: true, want: "cannot combine --opacity and --menu"},
@@ -103,22 +103,24 @@ func TestOpacityConflict(t *testing.T) {
 		{name: "wall", wall: true, want: "cannot combine --opacity and --wall"},
 		{name: "notify", notify: true, want: "cannot combine --opacity and --notify"},
 		{name: "osd", osd: true, want: "cannot combine --opacity and --osd"},
+		{name: "setup", setup: true, want: "cannot combine --opacity and --setup"},
 	} {
-		if got := opacityConflict(true, tc.menu, tc.bar, tc.wall, tc.notify, tc.osd); got != tc.want {
+		if got := opacityConflict(true, tc.menu, tc.bar, tc.wall, tc.notify, tc.osd, tc.setup); got != tc.want {
 			t.Errorf("%s: opacityConflict = %q, want %q", tc.name, got, tc.want)
 		}
 	}
 	for _, tc := range []struct {
-		name                         string
-		menu, bar, wall, notify, osd bool
+		name                                string
+		menu, bar, wall, notify, osd, setup bool
 	}{
 		{name: "menu", menu: true},
 		{name: "bar", bar: true},
 		{name: "wall", wall: true},
 		{name: "notify", notify: true},
 		{name: "osd", osd: true},
+		{name: "setup", setup: true},
 	} {
-		if got := opacityConflict(false, tc.menu, tc.bar, tc.wall, tc.notify, tc.osd); got != "" {
+		if got := opacityConflict(false, tc.menu, tc.bar, tc.wall, tc.notify, tc.osd, tc.setup); got != "" {
 			t.Errorf("%s without -opacity: opacityConflict = %q, want no conflict", tc.name, got)
 		}
 	}

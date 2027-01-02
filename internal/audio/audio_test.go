@@ -374,3 +374,15 @@ func TestIsDeviceChange(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchMissingPactlStopsBeforeBackoff(t *testing.T) {
+	t.Setenv("PATH", "")
+	c := &Client{ctx: t.Context()}
+	done := make(chan struct{})
+	go func() { c.watch(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(minBackoff):
+		t.Fatal("watch entered retry backoff without pactl")
+	}
+}

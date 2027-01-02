@@ -79,7 +79,7 @@
     </header>
 
     <h2 id="requirements">Requirements</h2>
-    <p>Use a Linux Wayland compositor with <code>zwlr_layer_shell_v1</code>. obar renders text with Inter (regular 400 and semibold 600) and module glyphs with CaskaydiaCove Nerd Font (optional; supported icon modules fall back to text labels when absent). Building from source needs Go 1.27+ with cgo enabled, a C compiler, <code>pkg-config</code>, and development headers for FreeType, fontconfig and libxkbcommon.</p>
+    <p>Use a Linux Wayland compositor with <code>zwlr_layer_shell_v1</code>. All builds include subsets of Inter and CaskaydiaCove Nerd Font for text and icons. Full system fonts take priority. Building from source needs Go 1.27+ with cgo enabled, a C compiler, <code>pkg-config</code>, and development headers for FreeType, fontconfig and libxkbcommon.</p>
     <p>Workspaces auto-detect Niri through <code>$NIRI_SOCKET</code>, Sway through <code>$SWAYSOCK</code>, and compositors that expose Wayland's <code>ext_workspace_manager_v1</code> protocol with activation enabled. On compositors without a workspace backend, the workspace row stays hidden while the rest of the bar runs; on multi-display setups, OSD placement then follows the last hovered bar. Only Niri has been tested in daily desktop use so far, and Sway 1.12 has passed limited headless tests; see the <a href="index.html#planned">alpha testing matrix</a>.</p>
 
     <h2 id="packages">Package availability</h2>
@@ -122,23 +122,23 @@
 
     <div class="code">
       <div class="code-head"><span>bash · Arch Linux</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">sudo pacman -S --needed go base-devel pkgconf freetype2 fontconfig libxkbcommon inter-font ttf-cascadia-code-nerd</code></pre>
+      <pre><code class="language-bash">sudo pacman -S --needed go base-devel pkgconf freetype2 fontconfig libxkbcommon</code></pre>
     </div>
 
     <div class="code">
       <div class="code-head"><span>bash · Debian / Ubuntu</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">sudo apt install build-essential pkg-config libfreetype-dev libfontconfig-dev fontconfig libxkbcommon-dev fonts-inter</code></pre>
+      <pre><code class="language-bash">sudo apt install build-essential pkg-config libfreetype-dev libfontconfig-dev fontconfig libxkbcommon-dev</code></pre>
     </div>
-    <p>If your distribution packages an older Go release, install Go 1.27+ from <a href="https://go.dev/dl/">go.dev/dl <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> and install CaskaydiaCove Nerd Font into <code>~/.local/share/fonts</code>.</p>
+    <p>If your distribution packages an older Go release, install Go 1.27+ from <a href="https://go.dev/dl/">go.dev/dl <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>.</p>
 
     <div class="code">
       <div class="code-head"><span>bash · Fedora</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">sudo dnf install golang gcc pkgconf-pkg-config freetype-devel fontconfig-devel fontconfig libxkbcommon-devel rsms-inter-fonts</code></pre>
+      <pre><code class="language-bash">sudo dnf install golang gcc pkgconf-pkg-config freetype-devel fontconfig-devel fontconfig libxkbcommon-devel</code></pre>
     </div>
 
     <div class="code">
       <div class="code-head"><span>bash · openSUSE</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">sudo zypper install go gcc pkg-config freetype2-devel fontconfig-devel fontconfig libxkbcommon-devel inter-fonts</code></pre>
+      <pre><code class="language-bash">sudo zypper install go gcc pkg-config freetype2-devel fontconfig-devel fontconfig libxkbcommon-devel</code></pre>
     </div>
 
     <p>Install directly onto your <code>GOBIN</code> / <code>~/go/bin</code> with <code>go install</code>:</p>
@@ -158,7 +158,7 @@ install -Dm755 obar ~/.local/bin/obar</code></pre>
     <p>Verify the binary with <code>obar -version</code>, then wire compositor autostart under <a href="#launching">Launch obar</a>.</p>
 
     <h2 id="nix">Install or build with Nix</h2>
-    <p>On NixOS or any x86-64 Linux with Nix flakes enabled, the repository flake packages <code>obar</code> with the pinned Go toolchain and native libraries.</p>
+    <p>On NixOS or any x86-64 Linux with Nix flakes enabled, the repository flake packages <code>obar</code> with the pinned Go toolchain, native libraries and <code>fc-match</code>.</p>
     <div class="code">
       <div class="code-head"><span>bash · Nix flake</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">nix profile install github:vyrx-dev/obar
@@ -171,6 +171,10 @@ nix build</code></pre>
       <pre><code class="language-bash">nix develop
 CGO_ENABLED=1 go build -o obar ./cmd/obar</code></pre>
     </div>
+
+    <h2 id="setup">Check dependencies</h2>
+    <p>Run <code>obar --setup</code> to check enabled modules, fonts, wallpaper tools and links. Use <code>obar --setup --all</code> to include disabled modules such as AI and GitHub. Run the suggested fixes yourself. The report works before launch, leaves your config untouched and exits 0 even when tools are missing.</p>
+    <p>On first launch, obar can show one dismissible reminder for missing dependencies of enabled modules if it owns notifications. It records the check in <code>${XDG_STATE_HOME:-~/.local/state}/obar/setup-notified</code>. Run <code>obar --wiki services</code> for <a href="#services">service requirements</a>.</p>
 
     <h2 id="launching">Launch obar</h2>
     <p>Start <code>obar</code> from your compositor's autostart path so it inherits <code>WAYLAND_DISPLAY</code>, <code>XDG_RUNTIME_DIR</code> and <code>DBUS_SESSION_BUS_ADDRESS</code> (and <code>NIRI_SOCKET</code> or <code>SWAYSOCK</code> when applicable).</p>
@@ -219,7 +223,7 @@ CGO_ENABLED=1 go build -o obar ./cmd/obar</code></pre>
           <tr><td>Power and battery</td><td>UPower for charge state and <code>powerprofilesctl</code> for power modes. Charge limits depend on hardware; see <a href="battery-power.html">Battery &amp; power</a>.</td></tr>
           <tr><td>Wallpapers</td><td>Put images in <code>~/Pictures/Wallpapers</code>. ImageMagick speeds up previews; install <code>swaybg</code> to apply wallpapers.</td></tr>
           <tr><td>GitHub</td><td>Install <code>gh</code> and run <code>gh auth login</code> with notification access.</td></tr>
-          <tr><td>AI usage</td><td>Configure your accounts in <code>ai-usagebar</code> and verify them with <code>ai-usagebar usage --json</code>.</td></tr>
+          <tr><td>AI usage</td><td>Run <code>ai-usagebar detect</code> to find accounts and verify them with <code>ai-usagebar usage --json</code>.</td></tr>
           <tr><td>Recording</td><td>One of <code>gpu-screen-recorder</code>, <code>wf-recorder</code> or <code>wl-screenrec</code>. obar detects it and stops it natively on click; set <code>OBAR_RECORD_CMD</code> to override the click action.</td></tr>
           <tr><td>Links</td><td><code>xdg-open</code> from <code>xdg-utils</code> opens documentation and support links.</td></tr>
         </tbody>
@@ -244,6 +248,7 @@ CGO_ENABLED=1 go build -o obar ./cmd/obar</code></pre>
       <a href="#releases">Prebuilt packages &amp; AUR</a>
       <a href="#go">Install with Go or build from source</a>
       <a href="#nix">Install or build with Nix</a>
+      <a href="#setup">Check dependencies</a>
       <a href="#launching">Launch obar</a>
       <a class="sub" href="#niri">Niri</a>
       <a class="sub" href="#other-compositors">Hyprland and Sway</a>

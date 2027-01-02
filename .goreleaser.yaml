@@ -81,6 +81,7 @@ nfpms:
           - fontconfig
           - libxkbcommon0
         recommends:
+          - xdg-utils
           - swaybg
           - imagemagick
       rpm:
@@ -89,6 +90,7 @@ nfpms:
           - fontconfig
           - libxkbcommon
         recommends:
+          - xdg-utils
           - swaybg
           - ImageMagick
       archlinux:
@@ -96,6 +98,18 @@ nfpms:
           - freetype2
           - fontconfig
           - libxkbcommon
+        suggests:
+          - "xdg-utils: open links in the default browser"
+          - "ai-usagebar-bin: AI plan quota tracking in the ai module"
+          - "libpulse: audio change events and device lists via pactl"
+          - "swaybg: apply wallpapers from the wallpaper picker"
+          - "imagemagick: fast thumbnail caching for the wallpaper picker"
+          - "wireplumber: volume control and audio device switcher"
+          - "power-profiles-daemon: power mode switcher in the battery card"
+          - "networkmanager: Wi-Fi status and network switcher"
+          - "bluez: Bluetooth status and device switcher"
+          - "upower: battery percentage and charging status"
+          - "github-cli: GitHub notifications and activity module"
 
 aurs:
   - name: obar-bin
@@ -115,6 +129,9 @@ aurs:
       - fontconfig
       - libxkbcommon
     optdepends:
+      - "xdg-utils: open links in the default browser"
+      - "ai-usagebar-bin: AI plan quota tracking in the ai module"
+      - "libpulse: audio change events and device lists via pactl"
       - "swaybg: apply wallpapers from the wallpaper picker"
       - "imagemagick: fast thumbnail caching for the wallpaper picker"
       - "wireplumber: volume control and audio device switcher"

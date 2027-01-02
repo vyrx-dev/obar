@@ -23,6 +23,9 @@
         env.CGO_ENABLED = 1;
         ldflags = [ "-s" "-w" "-X" "main.version=${finalAttrs.version}" ];
         postInstall = ''
+          install -Dm644 LICENSE "$out/share/licenses/obar/LICENSE"
+          install -Dm644 NOTICE "$out/share/licenses/obar/NOTICE"
+          install -Dm644 LICENSES/* -t "$out/share/licenses/obar/"
           wrapProgram $out/bin/obar \
             --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.fontconfig ]}
         '';
@@ -46,6 +49,7 @@
       devShells.${system}.default = pkgs.mkShell {
         packages = with pkgs; [
           go_1_27
+          (python3.withPackages (ps: [ ps.fonttools ]))
           gcc
           pkg-config
           wayland

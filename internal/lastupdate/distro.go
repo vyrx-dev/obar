@@ -397,3 +397,6 @@ func isOpenSUSEID(id string) bool {
 	return id == "opensuse" || id == "opensuse-tumbleweed" || id == "opensuse-leap" ||
 		id == "suse" || id == "sles" || id == "sled"
 }
+
+// DetectDistro identifies the host without starting an update watcher.
+func DetectDistro() Distro { return detectDistro(defaultPaths()) }

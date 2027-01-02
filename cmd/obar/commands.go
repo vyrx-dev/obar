@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/vyrx-dev/obar/internal/deps"
 	"github.com/vyrx-dev/obar/internal/settings"
 )
 
@@ -322,7 +323,7 @@ func (g *commandGate) begin() bool { return g.busy.CompareAndSwap(false, true) }
 func (g *commandGate) finish()     { g.busy.Store(false) }
 
 // commandConflict rejects combining two one-shot CLI commands in one call.
-func commandConflict(menu, bar, wallpaper, notifications, wiki, support, osd bool) string {
+func commandConflict(menu, bar, wallpaper, notifications, wiki, support, osd, setup bool) string {
 	var first string
 	for _, command := range []struct {
 		name string
@@ -335,6 +336,7 @@ func commandConflict(menu, bar, wallpaper, notifications, wiki, support, osd boo
 		{"--bar", bar},
 		{"--wall", wallpaper},
 		{"--osd", osd},
+		{"--setup", setup},
 	} {
 		if !command.set {
 			continue
@@ -361,9 +363,8 @@ func parseOpacityFlag(raw string) (string, error) {
 }
 
 // opacityConflict rejects combining the session-only -opacity override with a
-// one-shot IPC command, which talks to a running bar and never reads startup
-// bar state.
-func opacityConflict(opacity, menu, bar, wallpaper, notifications, osd bool) string {
+// one-shot CLI command, which never starts a bar session.
+func opacityConflict(opacity, menu, bar, wallpaper, notifications, osd, setup bool) string {
 	if !opacity {
 		return ""
 	}
@@ -376,6 +377,7 @@ func opacityConflict(opacity, menu, bar, wallpaper, notifications, osd bool) str
 		{"--wall", wallpaper},
 		{"--notify", notifications},
 		{"--osd", osd},
+		{"--setup", setup},
 	} {
 		if command.set {
 			return "cannot combine --opacity and " + command.name
@@ -407,7 +409,8 @@ func writeUsage() {
 	fmt.Fprintln(out, "  -position top|bottom                  override bar.position for this run without changing config.toml")
 	fmt.Fprintln(out, "  -opacity opaque|dim                   override bar.surface_opacity for this run without changing config.toml")
 	fmt.Fprint(out, "\nCommands:\n")
-	fmt.Fprintln(out, "  obar --wiki                           open the documentation wiki (vyrx-dev.github.io/obar) in your browser and exit")
+	fmt.Fprintln(out, "  obar --setup [--all]                  check enabled modules or all modules and exit")
+	fmt.Fprintln(out, "  obar --wiki [section]                 open the documentation wiki (setup, services, fonts, ai, github)")
 	fmt.Fprintln(out, "  obar --support                        open the Ko-fi support page (ko-fi.com/vyrxx) in your browser and exit")
 	fmt.Fprintln(out, "  obar --menu [name]                    open a card on the focused output; bare --menu or `list` prints the names")
 	fmt.Fprintln(out, "  obar --bar [toggle|show|hide]         show, hide or toggle the bar on every output; bare --bar toggles")
@@ -561,4 +564,39 @@ func osdCommandFromArgs(args []string) (int, error) {
 		return 0, fmt.Errorf("brightness percentage must be a decimal integer from 0 to 100")
 	}
 	return int(percent), nil
+}
+
+func wikiSection(name string) (string, bool) {
+	name = strings.ToLower(name)
+	switch name {
+	case "setup", "services":
+		return "installation.html#" + name, true
+	case "ai", "github", "fonts":
+		return "troubleshooting.html#" + name, true
+	}
+	return "", false
+}
+
+func setupModules(modules []settings.Module, github bool) []settings.Module {
+	result := slices.Clone(modules)
+	for i, m := range result {
+		if m.ID == "github" && !github {
+			result[i].Enabled = false
+		}
+	}
+	return result
+}
+
+func setupCommand(w io.Writer, args []string, all, github bool) error {
+	if len(args) > 0 {
+		if all || len(args) != 1 || !strings.EqualFold(args[0], "all") {
+			return fmt.Errorf("unexpected argument %q (want --setup [--all])", strings.Join(args, " "))
+		}
+		all = true
+	}
+	values, err := settings.Load()
+	if err != nil {
+		values.Modules = settings.DefaultModules()
+	}
+	return deps.Check(setupModules(values.Modules, github), all).Print(w)
 }

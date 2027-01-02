@@ -25,12 +25,13 @@ Brightness OSD reads `/sys/class/backlight/*/actual_brightness` directly using `
 
 ## Fonts
 
-Loaded through fontconfig:
+Every build embeds Obar Sans (Inter Regular and SemiBold) and Obar Icons (CaskaydiaCove Nerd Font SemiBold). The subsets cover Latin UI text, common symbols, box drawing and all built-in icons. Install the full fonts for wider coverage. obar checks `OBAR_INTER_FONT_DIR` and `OBAR_NERD_FONT_DIR` first, then accepts matching families from `fc-match`. If either family or Fontconfig is missing, FreeType reads the corresponding subset from memory.
 
-- **Inter** (weights 400 and 600).
-- **CaskaydiaCove Nerd Font** (`[optional]`): used for module, distro, media, Bluetooth, and card glyphs. Without it, icon modules fall back cleanly to their text labels where supported and the rest of the bar continues running.
+After changing icons, run `nix develop -c python3 scripts/build-fonts.py` and commit the three files in `internal/render/fonts/`. The pinned shell supplies the source fonts and fontTools. See `NOTICE` and `LICENSES/` for the OFL terms and glyph credits.
 
-Nix packages: `inter`, `nerd-fonts.caskaydia-cove`.
+## Setup
+
+`obar --setup` checks enabled modules, fonts, wallpaper tools and links. `obar --setup --all` includes disabled modules. The report exits 0 even with missing tools. Invalid arguments exit 2. Neither command creates a config, starts a bar or runs the suggested fixes. The Nix wrapper provides Fontconfig (`fc-match`).
 
 ## Optional Services & Tools
 
@@ -44,7 +45,7 @@ Nix packages: `inter`, `nerd-fonts.caskaydia-cove`.
 - `[optional]` **Screen recording (`gpu-screen-recorder`, `wf-recorder`, `wl-screenrec`, or `OBAR_RECORD_CMD`)**: shows the recording dot when a supported recorder owned by the current user is running. Clicking the recording module revalidates live recorder presence and stops every matching owned recorder globally (`pidfd`-pinned identity checks, `SIGINT`, escalating to `SIGKILL` after a 5 s grace period), or runs `OBAR_RECORD_CMD` if set. Without a supported recorder, the indicator stays hidden.
 - `[optional]` **ImageMagick (`magick` or `convert`)**: renders the shared canonical `204×115` JPEG thumbnails used by `obar`'s wallpaper picker in a single bounded child process (`-limit memory 128MiB -limit map 256MiB`, 24 MP scan cap) cached under `$XDG_CACHE_HOME/obar/wallpapers/` with one cache entry per source regardless of output scale, warmed once at startup in the background. Without ImageMagick, the picker decodes sources up to 8 MP in-process and skips larger files.
 - `[optional]` **`swaybg`**: applies wallpapers selected from the picker or `obar --wall` (`swaybg -o <connector> -i <path> -m fill`, one detached process per output). `obar` scans only the directory configured in `[wallpaper] dir` (defaulting to `<XDG Pictures>/Wallpapers`, overridden by `-wallpaper-dir`). The last applied path is cached in `$XDG_CACHE_HOME/obar/wallpaper.json`, and active detached `swaybg` PIDs are tracked in `$XDG_RUNTIME_DIR/obar-swaybg-<display>.json` (falling back to `obar-swaybg.json` without a display) so a restart never drops or flickers the wallpaper. Closing the picker only releases its in-memory previews and workers; it never stops detached wallpapers. Without `swaybg`, the picker still opens and reports an inline error on apply.
-- `[optional]` **`ai-usagebar`**: external CLI used by the `ai` module (`ai-usagebar usage --json`, schema v1, one call in flight). OBAR never reads provider credentials or makes HTTP/OAuth calls itself. Without it, the bar shows `ai --` and the card reports `ai-usagebar unavailable`.
+- `[optional]` **`ai-usagebar`**: external CLI used by the `ai` module (`ai-usagebar usage --json`, schema v1, one call in flight). Setup checks enabled, configured providers locally with `ai-usagebar vendors --json`. OBAR never reads provider credentials or makes HTTP/OAuth calls itself. Without it, the bar shows `ai --` and the card reports `ai-usagebar unavailable`.
 - `[optional]` **`gh` (GitHub CLI)**: powers the `github` module via authenticated `gh api` calls for notifications and activity (plus explicit mark-read writes). OBAR never reads tokens or `~/.config/gh/hosts.yml`. Without an authenticated `gh`, or with `-github=false`, the module hides cleanly.
 - `[optional]` **`xdg-open` (`xdg-utils`)**: opens URLs for `obar --wiki`, `obar --support`, and clicked GitHub notification items (validated `https://github.com/...` URLs only, 10 s timeout).
 - `[optional]` **MPRIS player** (`mpd` + `mpd-mpris`, Spotify, browsers, or `mpv` + `mpv-mpris`): powers the centered `media` label and media card. Local `file://` and `data:` cover art and guarded public HTTPS artwork (including Spotify image URLs rewritten to `i.scdn.co`, with WebP) are decoded in-process under a 2 MB source cap, 16 MP local and 4 MP / 4096 px remote limits; HTTPS uses the Go TLS stack with DNS/IP validation, redirect rechecks and no proxy. `[media] player` persists player choice in `config.toml`.

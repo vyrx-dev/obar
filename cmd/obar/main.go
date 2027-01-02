@@ -28,6 +28,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/bluetooth"
 	"github.com/vyrx-dev/obar/internal/brightness"
 	"github.com/vyrx-dev/obar/internal/clock"
+	"github.com/vyrx-dev/obar/internal/deps"
 	"github.com/vyrx-dev/obar/internal/github"
 	"github.com/vyrx-dev/obar/internal/ipc"
 	"github.com/vyrx-dev/obar/internal/lastupdate"
@@ -1004,6 +1005,8 @@ func main() {
 	startedAt := time.Now()
 
 	showVersion := flag.Bool("version", false, "print version and exit")
+	setup := flag.Bool("setup", false, "check enabled modules and shared tools without changing configuration")
+	all := flag.Bool("all", false, "include disabled modules with --setup")
 	openDocumentation := flag.Bool("wiki", false, "open the documentation wiki at "+wikiURL+" in your default browser")
 	openSupportPage := flag.Bool("support", false, "open the Ko-fi support page at "+supportURL+" in your default browser")
 	position := flag.String("position", "bottom", "screen edge for the bar: bottom or top")
@@ -1039,22 +1042,37 @@ func main() {
 		os.Exit(2)
 	}
 	opacityFlagged := opacityValue != ""
-	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set, notifyCommand.set, *openDocumentation, *openSupportPage, osdSet); conflict != "" {
+	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set, notifyCommand.set, *openDocumentation, *openSupportPage, osdSet, *setup); conflict != "" {
 		fmt.Fprintf(os.Stderr, "obar: %s\n", conflict)
 		os.Exit(2)
 	}
-	if conflict := opacityConflict(opacityFlagged, menuCommand.set, barCommand.set, wall.set, notifyCommand.set, osdSet); conflict != "" {
+	if conflict := opacityConflict(opacityFlagged, menuCommand.set, barCommand.set, wall.set, notifyCommand.set, osdSet, *setup); conflict != "" {
 		fmt.Fprintf(os.Stderr, "obar: %s\n", conflict)
 		os.Exit(2)
 	}
-	if *openDocumentation || *openSupportPage {
-		if len(flag.Args()) > 0 {
-			fmt.Fprintf(os.Stderr, "obar: unexpected argument %q\n", flag.Args()[0])
+	if *all && !*setup {
+		fmt.Fprintln(os.Stderr, "obar: --all requires --setup")
+		os.Exit(2)
+	}
+	if *setup {
+		if err := setupCommand(os.Stdout, flag.Args(), *all, *githubEnabled); err != nil {
+			fmt.Fprintf(os.Stderr, "obar: %v\n", err)
 			os.Exit(2)
 		}
+		return
+	}
+	if *openDocumentation || *openSupportPage {
 		name, target := "wiki", wikiURL
 		if *openSupportPage {
 			name, target = "support", supportURL
+		}
+		if args := flag.Args(); len(args) > 0 {
+			section, ok := wikiSection(args[0])
+			if !*openDocumentation || !ok || len(args) > 1 {
+				fmt.Fprintf(os.Stderr, "obar: unexpected argument %q\n", strings.Join(args, " "))
+				os.Exit(2)
+			}
+			target += section
 		}
 		if err := openExternalURL(target); err != nil {
 			fmt.Fprintf(os.Stderr, "obar: %s: open %s: %v\n", name, target, err)
@@ -1504,6 +1522,7 @@ func main() {
 	osdHides := make(chan uint64, 1)
 	osdVolumeReady := make(chan struct{}, 1)
 	osdBrightnessStarts := make(chan struct{}, 1)
+	setupStarts := make(chan struct{}, 1)
 	brightnessUpdates := make(chan int, 8)
 	profilesResults := make(chan profilesResult, 4)
 	type profileSetResult struct {
@@ -4867,6 +4886,12 @@ func main() {
 	onFirstFrame := func() {
 		firstFrameOnce.Do(func() {
 			fmt.Printf("first-frame-us=%d\n", time.Since(startedAt).Microseconds())
+			// First-run setup clones layoutModules on the main goroutine before
+			// probing dependencies off the frame path.
+			select {
+			case setupStarts <- struct{}{}:
+			default:
+			}
 			// Brightness starts only after the first frame, so a cold start
 			// never waits on the sysfs scan.
 			select {
@@ -5533,6 +5558,11 @@ func main() {
 			publishTimerSnapshot(timerCtrl.SnapshotNow(), false, true)
 		case <-osdBrightnessStarts:
 			startBrightness()
+		case <-setupStarts:
+			go firstRunSetup(notifyServer.Owns, notifyManager, setupModules(layoutModules, ghEnabledFlag), deps.Clients{
+				AI:     aiClient,
+				GitHub: ghClient,
+			})
 		case percent := <-brightnessUpdates:
 			showOSD(osdBrightnessLevel(percent))
 		case <-osdVolumeReady:
