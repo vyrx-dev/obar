@@ -666,17 +666,24 @@ func TestMediaArtStateDismissDoesNotRetainLocalCacheAfterRemoteSwitch(t *testing
 	}
 	state.Dismiss()
 
-	// Overwrite the local file; reopening it must not hit the old cached red image.
+	// Overwrite the local file and query loader directly (bypassing
+	// state.Request's own file:// Release) to prove Dismiss itself evicted the
+	// old cached red image instead of retaining it.
 	writeObarTestPNG(t, path, color.NRGBA{R: 0x20, G: 0x30, B: 0xd0, A: 0xff})
-	state.Request(localTrack, 1, true)
-	if result, ok := state.Take(); ok {
-		t.Fatalf("Dismiss retained local cache across remote transition: %+v", result)
-	}
-	comp = takeObarArtResult(t, state)
-	if accepted, _ := state.Accept(comp, 1, 1, true); !accepted {
-		t.Fatal("reloaded local Accept rejected")
-	}
-	if cover := state.Art(); cover == nil || cover.NRGBAAt(16, 16).B != 0xd0 || cover.NRGBAAt(16, 16).R != 0x20 {
-		t.Fatalf("reloaded local cover = %v, want blue", cover)
+	reloaded := make(chan *image.NRGBA, 1)
+	loader.Request(uri, artwork.NormalizeSize(int(theme.MediaArtSize), 1), func(_ string, cover *image.NRGBA, ok bool) {
+		if ok {
+			reloaded <- cover
+		} else {
+			reloaded <- nil
+		}
+	})
+	select {
+	case cover := <-reloaded:
+		if cover == nil || cover.NRGBAAt(16, 16).B != 0xd0 || cover.NRGBAAt(16, 16).R != 0x20 {
+			t.Fatalf("reloaded local cover after Dismiss = %v, want blue", cover)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for local cover reload after Dismiss")
 	}
 }
