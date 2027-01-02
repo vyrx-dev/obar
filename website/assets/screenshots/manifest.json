@@ -91,45 +91,11 @@
       "sha256": "398d5e609ff0c05b11d573fa8004487bba368f0909f349fbe7e254d020b4db6d"
     },
     {
-      "file": "hero-battery-mobile.png",
-      "logical_width": 288,
-      "logical_height": 214,
-      "physical_width": 576,
-      "physical_height": 428,
-      "capture_scale": 2,
-      "fixture": "hero-battery-mobile",
-      "crop_origin": [
-        560,
-        0
-      ],
-      "annotations": [],
-      "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
-      "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "7ab78f46fcc5d98f6fddb3667f77fd092b72181891ce2cafe29a1f266dc52911"
-    },
-    {
-      "file": "hero-battery.png",
-      "logical_width": 712,
-      "logical_height": 214,
-      "physical_width": 1424,
-      "physical_height": 428,
-      "capture_scale": 2,
-      "fixture": "hero-battery",
-      "crop_origin": [
-        0,
-        0
-      ],
-      "annotations": [],
-      "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
-      "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "77fd6f84df9d893b0434cd5c1d371dfa95cc1ac8b75396afd1c4a4af92057cdf"
-    },
-    {
       "file": "menu-ai.png",
       "logical_width": 492,
-      "logical_height": 243,
+      "logical_height": 231,
       "physical_width": 984,
-      "physical_height": 486,
+      "physical_height": 462,
       "capture_scale": 2,
       "fixture": "menu-ai",
       "crop_origin": [
@@ -139,50 +105,31 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "8fbf7e8eb71f6b280734afb8396460f180919e72c596e283a3963171ba067b42"
+      "sha256": "34792f131a0fc68fc3e4432e6a50a93f83f0329aa6e8666a927bf4848830bda0"
     },
     {
       "file": "menu-battery.png",
       "logical_width": 312,
-      "logical_height": 214,
+      "logical_height": 202,
       "physical_width": 624,
-      "physical_height": 428,
+      "physical_height": 404,
       "capture_scale": 2,
       "fixture": "menu-battery",
       "crop_origin": [
         560,
         0
       ],
-      "annotations": [
-        {
-          "id": "charge",
-          "label": "Charge",
-          "x": 0.7756,
-          "y": 0.243
-        },
-        {
-          "id": "power-mode",
-          "label": "Power mode",
-          "x": 0.5513,
-          "y": 0.5327
-        },
-        {
-          "id": "charge-limit",
-          "label": "Charge limit",
-          "x": 0.5513,
-          "y": 0.8037
-        }
-      ],
+      "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "061bf82f8778d0c51908cf86cd16caa10698d9986a25e5fab72f4cd25b344692"
+      "sha256": "4a5eeca7cf05d5f62685d47e47b8ddb1b85ac54e375ffe62ca3ae5e7aea10705"
     },
     {
       "file": "menu-bluetooth.png",
       "logical_width": 492,
-      "logical_height": 254,
+      "logical_height": 242,
       "physical_width": 984,
-      "physical_height": 508,
+      "physical_height": 484,
       "capture_scale": 2,
       "fixture": "menu-bluetooth",
       "crop_origin": [
@@ -192,14 +139,14 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "ebbcd1eca466c88ccc7bc483accee6972e53745f834e224d3e1aac64b10f1c44"
+      "sha256": "fefe39e7c081e44b7ac645f8bb200bf10e974aca0f68374bab23132b311a4b24"
     },
     {
       "file": "menu-calendar.png",
       "logical_width": 372,
-      "logical_height": 307,
+      "logical_height": 295,
       "physical_width": 744,
-      "physical_height": 614,
+      "physical_height": 590,
       "capture_scale": 2,
       "fixture": "menu-calendar",
       "crop_origin": [
@@ -209,14 +156,14 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "0515e1fa4f8c12fff21a7a1c2532983826f367dd4e979334b72a966da70eeb52"
+      "sha256": "8be7c56307d0493bff309b3ab20b81d98be9e0660307ed6fbb29a823b2d9dc3f"
     },
     {
       "file": "menu-cpu.png",
       "logical_width": 312,
-      "logical_height": 286,
+      "logical_height": 274,
       "physical_width": 624,
-      "physical_height": 572,
+      "physical_height": 548,
       "capture_scale": 2,
       "fixture": "menu-cpu",
       "crop_origin": [
@@ -226,14 +173,14 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "e3254a8ba92637057b2ad51d37ca9324b5700cf2e0d6a2d990ab8c50aa4ed068"
+      "sha256": "58f52e15ffe222644cb8657fbd1f78f20814e060cffd135718173df026dc5dd4"
     },
     {
       "file": "menu-disk.png",
       "logical_width": 312,
-      "logical_height": 226,
+      "logical_height": 214,
       "physical_width": 624,
-      "physical_height": 452,
+      "physical_height": 428,
       "capture_scale": 2,
       "fixture": "menu-disk",
       "crop_origin": [
@@ -243,14 +190,14 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "110795bb2f9034857646f7cbd360dd3446d2dfac2900510b2abba19df6a1aa39"
+      "sha256": "4081d6544ad956f0cf69772b7932f4097c66da69949141ac2865a05842a0723b"
     },
     {
       "file": "menu-github.png",
       "logical_width": 492,
-      "logical_height": 303,
+      "logical_height": 291,
       "physical_width": 984,
-      "physical_height": 606,
+      "physical_height": 582,
       "capture_scale": 2,
       "fixture": "menu-github",
       "crop_origin": [
@@ -260,50 +207,31 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "f7ad340a89be73c423ebf68936ae61d9750ceab461eae7226ddc084921e4e775"
+      "sha256": "253b3dfcfde32a18c48b43e171dc179e77f3a323511171b0ab14263d59bba119"
     },
     {
       "file": "menu-layout.png",
       "logical_width": 492,
-      "logical_height": 429,
+      "logical_height": 417,
       "physical_width": 984,
-      "physical_height": 858,
+      "physical_height": 834,
       "capture_scale": 2,
       "fixture": "menu-layout",
       "crop_origin": [
         560,
         0
       ],
-      "annotations": [
-        {
-          "id": "left",
-          "label": "Left",
-          "x": 0.1992,
-          "y": 0.1166
-        },
-        {
-          "id": "center",
-          "label": "Center",
-          "x": 0.5,
-          "y": 0.1166
-        },
-        {
-          "id": "right",
-          "label": "Right",
-          "x": 0.8008,
-          "y": 0.1166
-        }
-      ],
+      "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "7598de38e7f3c344ec3ab3d7e27cbc46b31bb255b6f60ca00daf7addbe91d910"
+      "sha256": "fb86530a5514d825be8d4ccdffc6e9c5f9f6e806f4deff4c7ed4fd211e647135"
     },
     {
       "file": "menu-media.png",
-      "logical_width": 492,
-      "logical_height": 193,
-      "physical_width": 984,
-      "physical_height": 386,
+      "logical_width": 392,
+      "logical_height": 181,
+      "physical_width": 784,
+      "physical_height": 362,
       "capture_scale": 2,
       "fixture": "menu-media",
       "crop_origin": [
@@ -313,14 +241,14 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "41f5ac92e09fc72ba43a50eaa32c2bb954d08a4fb3bc38fffd5e1c9a62ec5b26"
+      "sha256": "ff3629010c13f4f44d27b3a403b92001acf0755ee5f997383fd6e49dcc1c1b00"
     },
     {
       "file": "menu-memory.png",
       "logical_width": 312,
-      "logical_height": 274,
+      "logical_height": 262,
       "physical_width": 624,
-      "physical_height": 548,
+      "physical_height": 524,
       "capture_scale": 2,
       "fixture": "menu-memory",
       "crop_origin": [
@@ -330,14 +258,14 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "777bf546a9044bb3adf61c9cdf547d11969aa7f684143607bb7ee6029684f23f"
+      "sha256": "4b28a424247ca1380779c77ed7ca51e2cceb611a97ad38412550093270996ef4"
     },
     {
       "file": "menu-timer.png",
       "logical_width": 284,
-      "logical_height": 175,
+      "logical_height": 163,
       "physical_width": 568,
-      "physical_height": 350,
+      "physical_height": 326,
       "capture_scale": 2,
       "fixture": "menu-timer",
       "crop_origin": [
@@ -347,14 +275,14 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "a0182ad2a983bf2563d96b51beda108feb83cb5845b7d55ff56f7eeaa8e7e387"
+      "sha256": "6677e375c3184c2ed811842c3c79bf8cf9991ed2b0a671a89eaa175bc31b55b8"
     },
     {
       "file": "menu-updates.png",
       "logical_width": 312,
-      "logical_height": 228,
+      "logical_height": 216,
       "physical_width": 624,
-      "physical_height": 456,
+      "physical_height": 432,
       "capture_scale": 2,
       "fixture": "menu-updates",
       "crop_origin": [
@@ -364,50 +292,31 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "41fdc9c878e03a6044b997eabb715fa7cfa4752d33eb5856ec2ac56c5f53f758"
+      "sha256": "04642311522d0efcdeb7f45245ec878dcf2e63d914436e42a5b3e131d348a057"
     },
     {
       "file": "menu-volume.png",
       "logical_width": 472,
-      "logical_height": 288,
+      "logical_height": 276,
       "physical_width": 944,
-      "physical_height": 576,
+      "physical_height": 552,
       "capture_scale": 2,
       "fixture": "menu-volume",
       "crop_origin": [
         560,
         0
       ],
-      "annotations": [
-        {
-          "id": "output",
-          "label": "Output",
-          "x": 0.3195,
-          "y": 0.2778
-        },
-        {
-          "id": "input",
-          "label": "Input",
-          "x": 0.7483,
-          "y": 0.2778
-        },
-        {
-          "id": "applications",
-          "label": "Applications",
-          "x": 0.5339,
-          "y": 0.5174
-        }
-      ],
+      "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "b50697197913d64a97950122ddf845faefc3f9e490010a0984795e4596b8f5d4"
+      "sha256": "7c92910b1c9be094c790c9f84e6125ce98013033c5d5704386ac49b45dbaa8dd"
     },
     {
       "file": "menu-wifi.png",
       "logical_width": 492,
-      "logical_height": 334,
+      "logical_height": 322,
       "physical_width": 984,
-      "physical_height": 668,
+      "physical_height": 644,
       "capture_scale": 2,
       "fixture": "menu-wifi",
       "crop_origin": [
@@ -417,14 +326,14 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "fa16efa0767cc6211a4d39c6b99424bf50b4ddf31ac0c1853e3e2e3d046d15ce"
+      "sha256": "39d4d7f6b9f52d2004a48d038bb03f8ec78d0ee3681466b69aef58f59208a692"
     },
     {
       "file": "notification-strip.png",
-      "logical_width": 372,
-      "logical_height": 206,
-      "physical_width": 744,
-      "physical_height": 412,
+      "logical_width": 388,
+      "logical_height": 178,
+      "physical_width": 776,
+      "physical_height": 356,
       "capture_scale": 2,
       "fixture": "notification-strip",
       "crop_origin": [
@@ -434,55 +343,24 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "22a0728c7f491d44311dbf8cc4970d1324636a1fd977214bf74dbb1d81f44056"
+      "sha256": "b5a869b38f095996046fa27d579ee02eda8978be309ff3244f5607606a48500f"
     },
     {
       "file": "osd-states.png",
-      "logical_width": 288,
-      "logical_height": 350,
-      "physical_width": 576,
-      "physical_height": 700,
+      "logical_width": 272,
+      "logical_height": 334,
+      "physical_width": 544,
+      "physical_height": 668,
       "capture_scale": 2,
       "fixture": "osd-states",
       "crop_origin": [
         560,
         0
       ],
-      "annotations": [
-        {
-          "id": "volume-60",
-          "label": "Volume 60%",
-          "x": 0.9167,
-          "y": 0.2029
-        },
-        {
-          "id": "brightness-60",
-          "label": "Brightness 60%",
-          "x": 0.9167,
-          "y": 0.3714
-        },
-        {
-          "id": "muted-volume-60",
-          "label": "Muted volume 60%",
-          "x": 0.9167,
-          "y": 0.54
-        },
-        {
-          "id": "volume-0",
-          "label": "Volume 0%",
-          "x": 0.9167,
-          "y": 0.7086
-        },
-        {
-          "id": "amplified-volume-200",
-          "label": "Amplified volume 200%",
-          "x": 0.9167,
-          "y": 0.8771
-        }
-      ],
+      "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "19dbb829984911bac98faea6c612743721462a72dc57820cec104b285e8effab"
+      "sha256": "b4d0945fcb6dcf80e99794858dac4593179b9f7cbbcf9d0ba029d4a166775d8c"
     }
   ]
 }

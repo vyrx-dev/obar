@@ -74,7 +74,7 @@
   <main class="content" id="main">
     <header class="page-head" id="file">
       <h1>Configuration</h1>
-      <p class="lead">Edit <code>~/.config/obar/config.toml</code> and save to apply live. Invalid edits keep the previous config running.</p>
+      <p class="lead">Edit <code>${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml</code> and save to apply live. Invalid edits keep the previous config running.</p>
       <p class="md-link"><a href="docs.md">View as Markdown</a></p>
     </header>
 
@@ -102,7 +102,7 @@ osd_position = "top"</code></pre>
 
     <figure class="shot" id="layout-figure" data-width="492">
       <div class="figure-scroll" tabindex="0" role="region" aria-label="Layout editor card">
-        <img src="assets/screenshots/menu-layout.png" width="492" height="429" loading="lazy" decoding="async" alt="Layout editor card with Left, Center and Right columns of modules.">
+        <img src="assets/screenshots/menu-layout.png" width="492" height="417" loading="lazy" decoding="async" alt="Layout editor card with Left, Center and Right columns of modules.">
       </div>
       <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
     </figure>
@@ -218,7 +218,7 @@ progress = true
 paths = ["~/Downloads", "~/Desktop", "~/Music", "~/Pictures", "~/Videos"]
 
 [wallpaper]
-dir = "~/Pictures/Wallpapers"</code></pre>
+dir = "~/Pictures/Wallpapers" # resolved from XDG Pictures by default</code></pre>
       </div>
     </details>
 

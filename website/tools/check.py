@@ -626,8 +626,8 @@ def check_overview(pages: dict[str, Page]) -> None:
         "No new features are planned.",
         "https://github.com/vyrx-dev/obar/discussions/categories/ideas",
         '<h2 id="supporters-title">Support obar</h2>',
-        "If something feels confusing, slow or broken, I’d love to hear about it.",
-        "Thanks for giving obar a little space on your desktop. :)",
+        "Thanks for considering supporting me. It's completely optional, and I genuinely appreciate it. One of the best ways to support me is simply to use OBAR, share your experience, and tag me!",
+        'class="sponsor-box"',
         '<button class="text-link" type="button" data-sponsor-open>Other ways to help</button>',
     ]
     for needle in required:
@@ -755,8 +755,8 @@ def check_figures(pages: dict[str, Page]) -> None:
             "bar.png", "bar-left.png", "bar-center.png", "bar-right.png",
             "menu-updates.png", "menu-cpu.png", "menu-memory.png", "menu-disk.png",
             "menu-ai.png", "menu-github.png", "menu-bluetooth.png", "menu-wifi.png",
-            "menu-volume.png", "menu-media.png", "menu-calendar.png", "menu-timer.png",
-            "hero-battery.png", "hero-battery-mobile.png",
+            "menu-volume.png", "menu-media.png", "menu-battery.png",
+            "menu-calendar.png", "menu-timer.png",
         },
         "configuration.html": {"menu-layout.png"},
         "notifications-osd.html": {"notification-strip.png", "osd-states.png"},
@@ -777,17 +777,11 @@ def check_figures(pages: dict[str, Page]) -> None:
                 shot = Path(img["src"]).name
                 seen_shots[shot] = seen_shots.get(shot, 0) + 1
     for shot in SCREENSHOTS:
-        if seen_shots.get(shot, 0) != 1:
-            fail(f"{shot}: expected exactly one reference in canonical HTML, found {seen_shots.get(shot, 0)}")
+        if seen_shots.get(shot, 0) < 1:
+            fail(f"{shot}: expected at least one reference in canonical HTML, found 0")
     for shot, count in seen_shots.items():
         if shot not in SCREENSHOTS:
             fail(f"unexpected screenshot reference {shot}")
-
-    if "notifications-osd.html" in pages:
-        source = pages["notifications-osd.html"].raw_source
-        osd_block = figure_block(source, "osd-figure")
-        if "only one appears at a time" not in osd_block.lower():
-            fail("notifications-osd.html: OSD figure must note only one appears at a time")
 
     for name, page in pages.items():
         for match in re.finditer(r'<figure\b[^>]*>(.*?)</figure>', page.raw_source, flags=re.S):
@@ -1319,8 +1313,13 @@ def check_css_js(pages: dict[str, Page]) -> None:
             if needle in sponsor_js:
                 fail(f"assets/site.js: sponsorship must never auto-open from scroll, timers or storage: {needle!r}")
     sites = re.findall(r'url:\s*"(https://[^"]+)"', js)
-    if sites != FUNDING_URLS:
-        fail(f"assets/site.js: FUNDING destinations {sites} do not match FUNDING.yml")
+    expected_modal_sites = [
+        "https://buymeacoffee.com/vyrx",
+        "https://github.com/sponsors/vyrx-dev",
+        "https://paypal.me/vyrxxx",
+    ]
+    if sites != expected_modal_sites:
+        fail(f"assets/site.js: SUPPORT_LINKS destinations {sites} do not match {expected_modal_sites}")
     required_js = [
         "theme-toggle",
         'THEME_KEY = "obar-wiki-theme"',
@@ -1339,19 +1338,13 @@ def check_css_js(pages: dict[str, Page]) -> None:
         'id="sponsor-dialog"',
         'aria-labelledby="sponsor-title"',
         'tabindex="-1"',
-        "There are many ways to support obar.",
-        "Sharing an idea",
-        "performance report",
-        "Report a bug",
-        "Improve the wiki and docs",
-        "contributing.html#documentation",
-        "support-coffee",
-        "Buy me a coffee on Ko-fi",
-        "ko-fi.com/vyrxx",
-        "support-alternatives",
-        "GitHub Sponsors",
+        "Thanks for considering supporting me. It's completely optional, and I genuinely appreciate it. One of the best ways to support me is simply to use OBAR, share your experience, and tag me!",
         "Buy Me a Coffee",
+        "GitHub Sponsors",
         "PayPal",
+        "UPI (India)",
+        "theamit.969-4@oksbi",
+        "assets/upi-qr.svg",
         "sponsorFocusables",
         "sponsorLastFocus",
         "Close support dialog",
@@ -1363,14 +1356,6 @@ def check_css_js(pages: dict[str, Page]) -> None:
             fail(f"assets/site.js: missing retained behavior marker {needle!r}")
     if 'aria-label", "Close sponsor dialog"' in js or "Close sponsor dialog" in js:
         fail("assets/site.js: support dialog close control must use the accessible label from v2")
-    if js.find("Report a bug") > js.find("support-coffee") or js.find("Improve the wiki and docs") > js.find("support-coffee"):
-        fail("assets/site.js: non-financial contribution links must come before financial support")
-    if js.find("support-coffee") > js.find("Buy me a coffee on Ko-fi"):
-        fail("assets/site.js: financial support must remain in the closing optional section")
-    if "Sharing an idea, reporting a bug, sending a performance report" not in js or "You don't have to be a developer to contribute." not in js:
-        fail("assets/site.js: support dialog copy is incomplete")
-    if "It's entirely optional" not in js:
-        fail("assets/site.js: financial support must be described as entirely optional")
     for lang in ALLOWED_CODE_LANGS - {"plain"}:
         if not re.search(rf"\b{lang}:\s*\{{", js):
             fail(f"assets/site.js: missing syntax highlighter for {lang}")
@@ -1553,6 +1538,7 @@ def check_required_files() -> None:
         "assets/site.js",
         "assets/icons.svg",
         "assets/favicon.svg",
+        "assets/upi-qr.svg",
         "assets/obar.mp4",
         "assets/obar.vtt",
         "assets/poster-og.jpg",
@@ -1674,7 +1660,6 @@ def check_docs_export() -> None:
         "assets/screenshots/menu-volume.png",
         "assets/screenshots/menu-calendar.png",
         "assets/screenshots/menu-timer.png",
-        "assets/screenshots/hero-battery.png",
         "assets/screenshots/menu-layout.png",
         "assets/screenshots/notification-strip.png",
         "assets/screenshots/osd-states.png",

@@ -83,7 +83,7 @@
 
     <figure class="shot" id="battery-popover-figure" data-width="312">
       <div class="figure-scroll" tabindex="0" role="region" aria-label="Battery menu">
-        <img src="assets/screenshots/menu-battery.png" width="312" height="214" loading="lazy" decoding="async" alt="Battery menu showing 78% charge, Balanced power mode and 80% charge limit.">
+        <img src="assets/screenshots/menu-battery.png" width="312" height="202" loading="lazy" decoding="async" alt="Battery menu showing 78% charge, Balanced power mode and 80% charge limit.">
       </div>
       <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
     </figure>
@@ -107,7 +107,7 @@
     </div>
 
     <h3 id="udev">Allow writing sysfs with udev</h3>
-    <p id="persistence">If your laptop exposes <code>charge_control_end_threshold</code> owned by <code>root</code>, grant your group write access. This udev rule changes permissions only and does not set a fixed boot charge limit.</p>
+    <p id="persistence">If your laptop exposes <code>charge_control_end_threshold</code> owned by <code>root</code>, grant your group write access (replace <code>wheel</code> with your group if different). This udev rule changes permissions only and does not set a fixed boot charge limit.</p>
 
     <details class="disclosure">
       <summary>udev rule (standard Linux and NixOS)</summary>

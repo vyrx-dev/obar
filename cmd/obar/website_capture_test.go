@@ -9,7 +9,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -647,14 +646,22 @@ func round4(v float64) float64 {
 	return math.Round(v*10000) / 10000
 }
 
-func composeMenuScene(scene *websitecapture.Scene, faces *render.FaceSet, now time.Time, width, originX int32, card *menu.WebsiteCard, anchor menu.Anchor) (*image.NRGBA, int32, int32, int32) {
-	height := int32(theme.BarHeight) + card.Height + 16
+const websiteFramePadding int32 = 16
+
+// composeFramedSurface frames one settled surface with 16 px logical padding
+// on every side over the wallpaper, without compositing the bar.
+func composeFramedSurface(scene *websitecapture.Scene, originX int32, surface *websitecapture.Surface, surfaceW, surfaceH int32) (*image.NRGBA, int32, int32) {
+	width := surfaceW + 2*websiteFramePadding
+	height := surfaceH + 2*websiteFramePadding
 	base := scene.Crop(originX, width, height)
-	barCapture := bar.RenderWebsiteBar(width, websiteCaptureScale, faces, now)
-	barCapture.Surface.Composite(base, 0, 0)
-	cardX := card.Left(anchor, width)
-	card.Surface.Composite(base, cardX, theme.BarHeight)
-	return base, width, height, cardX
+	surface.Composite(base, websiteFramePadding, websiteFramePadding)
+	return base, width, height
+}
+
+// composeStandaloneCard frames one settled menu card with 16 px logical
+// padding on every side over the wallpaper, without compositing the bar.
+func composeStandaloneCard(scene *websitecapture.Scene, originX int32, card *menu.WebsiteCard) (*image.NRGBA, int32, int32) {
+	return composeFramedSurface(scene, originX, card.Surface, card.Width, card.Height)
 }
 
 func TestWebsiteCaptures(t *testing.T) {
@@ -682,55 +689,20 @@ func TestWebsiteCaptures(t *testing.T) {
 	now := websitecapture.SessionTime()
 	writer := newWebsiteCaptureWriter(t, outDir)
 
-	// Overlays are explicitly pinned to the top edge for the capture session:
-	// notify_position = "top" and osd_position = "top". The production
-	// placement helpers below resolve the real top insets under the bar.
-	captureBarPlacement := theme.BarPlacement{Position: theme.BarTop, Height: theme.BarHeight}
-	captureNotifyPlacement := theme.OverlayPlacement{Bar: captureBarPlacement, Position: theme.OverlayTop}
-	captureOSDPlacement := theme.OverlayPlacement{Bar: captureBarPlacement, Position: theme.OverlayTop}
-	notifyTopInset := theme.NotifyEdgeInset
-	if captureNotifyPlacement.SameEdgeAsBar() {
-		notifyTopInset += captureNotifyPlacement.Bar.Offset()
-	}
-
-	// Shared native bar scene at 712 logical px. Battery, Wi-Fi and Volume use
-	// their production right-section anchor, flushing the card to the output's
-	// right edge; Media and the layout editor stay centred.
-	batteryAnchor := cardAnchor(settings.SectionRight)
-	mediaAnchor := cardAnchor(settings.SectionCenter)
 	// Calm backdrop origin for menus and overlays: the procedural sun sits near
 	// x=461 in the master, so this crop keeps its disc off dark translucent
-	// surfaces. The wide hero keeps the balanced left-edge framing.
+	// surfaces.
 	const calmOrigin int32 = 560
 
-	batteryCard := websiteBatteryCard(faces)
-	heroHeight := int32(theme.BarHeight) + batteryCard.Height + 16
-
-	heroBase := writer.scene.Crop(0, 712, heroHeight)
-	heroBar := bar.RenderWebsiteBar(712, websiteCaptureScale, faces, now)
-	heroBar.Surface.Composite(heroBase, 0, 0)
-	heroCardX := batteryCard.Left(batteryAnchor, 712)
-	batteryCard.Surface.Composite(heroBase, heroCardX, theme.BarHeight)
-	writer.save(t, "hero-battery.png", "hero-battery", heroBase, 712, heroHeight, 0, nil)
-
-	// Mobile hero: the same right-anchored battery card in a 288 px crop with
-	// an 8 px left allowance and zero artificial right inset.
-	mobileOrigin := calmOrigin
-	mobileBase := writer.scene.Crop(mobileOrigin, 288, heroHeight)
-	mobileBar := bar.RenderWebsiteBarWithOptions(288, websiteCaptureScale, faces, now, bar.WebsiteBarOptions{OmitCenter: true})
-	mobileBar.Surface.Composite(mobileBase, 0, 0)
-	heroMobileCardX := batteryCard.Left(batteryAnchor, 288)
-	batteryCard.Surface.Composite(mobileBase, heroMobileCardX, theme.BarHeight)
-	writer.save(t, "hero-battery-mobile.png", "hero-battery-mobile", mobileBase, 288, heroHeight, mobileOrigin, nil)
-
 	// Full bar anatomy strip, 712 x 64 (28 px bar plus wallpaper beneath).
+	fullBar := bar.RenderWebsiteBar(712, websiteCaptureScale, faces, now)
 	barHeight := int32(64)
 	barBase := writer.scene.Crop(0, 712, barHeight)
-	heroBar.Surface.Composite(barBase, 0, 0)
+	fullBar.Surface.Composite(barBase, 0, 0)
 	barAnchors := []websitecapture.Anchor{
-		anchorAt("workspaces", "Workspaces", float64((heroBar.WorkspacesSpan[0]+heroBar.WorkspacesSpan[1])/2), 14, 712, 64),
-		anchorAt("media", "Media", float64((heroBar.MediaSpan[0]+heroBar.MediaSpan[1])/2), 14, 712, 64),
-		anchorAt("system", "System", float64((heroBar.RightSpan[0]+heroBar.RightSpan[1])/2), 14, 712, 64),
+		anchorAt("workspaces", "Workspaces", float64((fullBar.WorkspacesSpan[0]+fullBar.WorkspacesSpan[1])/2), 14, 712, 64),
+		anchorAt("media", "Media", float64((fullBar.MediaSpan[0]+fullBar.MediaSpan[1])/2), 14, 712, 64),
+		anchorAt("system", "System", float64((fullBar.RightSpan[0]+fullBar.RightSpan[1])/2), 14, 712, 64),
 	}
 	writer.save(t, "bar.png", "bar-anatomy", barBase, 712, barHeight, 0, barAnchors)
 
@@ -739,7 +711,7 @@ func TestWebsiteCaptures(t *testing.T) {
 	leftCrop := cropLogical(barBase, 0, leftCropW, barHeight, websiteCaptureScale)
 	writer.save(t, "bar-left.png", "bar-detail-left", leftCrop, leftCropW, barHeight, 0, nil)
 	centerW := int32(288)
-	mediaCenter := (heroBar.MediaSpan[0] + heroBar.MediaSpan[1]) / 2
+	mediaCenter := (fullBar.MediaSpan[0] + fullBar.MediaSpan[1]) / 2
 	centerX := clampInt32(mediaCenter-centerW/2, 0, 712-centerW)
 	centerCrop := cropLogical(barBase, centerX, centerW, barHeight, websiteCaptureScale)
 	writer.save(t, "bar-center.png", "bar-detail-center", centerCrop, centerW, barHeight, centerX, nil)
@@ -748,129 +720,78 @@ func TestWebsiteCaptures(t *testing.T) {
 	rightCrop := cropLogical(barBase, rightX, rightW, barHeight, websiteCaptureScale)
 	writer.save(t, "bar-right.png", "bar-detail-right", rightCrop, rightW, barHeight, rightX, nil)
 
-	// Annotated battery reference.
-	batteryBase, batteryW, batteryH, batteryCardX := composeMenuScene(writer.scene, faces, now, 312, calmOrigin, batteryCard, batteryAnchor)
-	batteryAnchors := []websitecapture.Anchor{}
-	var segmentRowIndex int
-	for _, row := range batteryCard.Rows {
-		yCenter := float64(theme.BarHeight + row.Top + row.Height/2)
-		switch {
-		case row.Item.Meter && row.Item.Static:
-			batteryAnchors = append(batteryAnchors, anchorAt("charge", "Charge", float64(batteryCardX)+float64(batteryCard.Width)*0.75, yCenter, float64(batteryW), float64(batteryH)))
-		case len(row.Item.Segments) > 0 && segmentRowIndex == 0:
-			segmentRowIndex++
-			batteryAnchors = append(batteryAnchors, anchorAt("power-mode", "Power mode", float64(batteryCardX)+float64(batteryCard.Width)*0.50, yCenter, float64(batteryW), float64(batteryH)))
-		case len(row.Item.Segments) > 0:
-			segmentRowIndex++
-			batteryAnchors = append(batteryAnchors, anchorAt("charge-limit", "Charge limit", float64(batteryCardX)+float64(batteryCard.Width)*0.50, yCenter, float64(batteryW), float64(batteryH)))
-		}
-	}
-	if len(batteryAnchors) != 3 {
-		t.Fatalf("battery anchors = %d, want 3", len(batteryAnchors))
-	}
-	writer.save(t, "menu-battery.png", "menu-battery", batteryBase, batteryW, batteryH, calmOrigin, batteryAnchors)
+	// Battery controls, framed standalone without the bar.
+	batteryCard := websiteBatteryCard(faces)
+	batteryBase, batteryW, batteryH := composeStandaloneCard(writer.scene, calmOrigin, batteryCard)
+	writer.save(t, "menu-battery.png", "menu-battery", batteryBase, batteryW, batteryH, calmOrigin, nil)
 
 	// Layout editor.
 	layoutCard := websiteLayoutCard(faces)
-	layoutBase, layoutW, layoutH, layoutCardX := composeMenuScene(writer.scene, faces, now, 492, calmOrigin, layoutCard, menu.AnchorCenter)
-	layoutAnchors := make([]websitecapture.Anchor, 0, 3)
-	for i, label := range []string{"Left", "Center", "Right"} {
-		layoutAnchors = append(layoutAnchors, anchorAt(strings.ToLower(label), label,
-			float64(layoutCardX+layoutCard.ColumnCenters[i]),
-			float64(theme.BarHeight+layoutCard.LayoutHeaderY),
-			float64(layoutW), float64(layoutH)))
-	}
-	writer.save(t, "menu-layout.png", "menu-layout", layoutBase, layoutW, layoutH, calmOrigin, layoutAnchors)
+	layoutBase, layoutW, layoutH := composeStandaloneCard(writer.scene, calmOrigin, layoutCard)
+	writer.save(t, "menu-layout.png", "menu-layout", layoutBase, layoutW, layoutH, calmOrigin, nil)
 
 	// Network controls.
 	wifiCard := websiteWifiCard(faces)
-	wifiBase, wifiW, wifiH, _ := composeMenuScene(writer.scene, faces, now, 492, calmOrigin, wifiCard, batteryAnchor)
+	wifiBase, wifiW, wifiH := composeStandaloneCard(writer.scene, calmOrigin, wifiCard)
 	writer.save(t, "menu-wifi.png", "menu-wifi", wifiBase, wifiW, wifiH, calmOrigin, nil)
 
 	// Audio controls.
 	volumeCardFixture := websiteVolumeCard(faces)
-	volumeBase, volumeW, volumeH, volumeCardX := composeMenuScene(writer.scene, faces, now, 472, calmOrigin, volumeCardFixture, batteryAnchor)
-	volumeAnchors := []websitecapture.Anchor{}
-	for _, row := range volumeCardFixture.Rows {
-		yCenter := float64(theme.BarHeight + row.Top + row.Height/2)
-		switch {
-		case row.Item.Split:
-			volumeAnchors = append(volumeAnchors,
-				anchorAt("output", "Output", float64(volumeCardX)+float64(volumeCardFixture.Width)*0.27, yCenter, float64(volumeW), float64(volumeH)),
-				anchorAt("input", "Input", float64(volumeCardX)+float64(volumeCardFixture.Width)*0.73, yCenter, float64(volumeW), float64(volumeH)),
-			)
-		case row.Item.Section && row.Label == "apps":
-			volumeAnchors = append(volumeAnchors, anchorAt("applications", "Applications", float64(volumeCardX)+float64(volumeCardFixture.Width)*0.50, yCenter, float64(volumeW), float64(volumeH)))
-		}
-	}
-	if len(volumeAnchors) != 3 {
-		t.Fatalf("volume anchors = %d, want 3", len(volumeAnchors))
-	}
-	writer.save(t, "menu-volume.png", "menu-volume", volumeBase, volumeW, volumeH, calmOrigin, volumeAnchors)
+	volumeBase, volumeW, volumeH := composeStandaloneCard(writer.scene, calmOrigin, volumeCardFixture)
+	writer.save(t, "menu-volume.png", "menu-volume", volumeBase, volumeW, volumeH, calmOrigin, nil)
 
 	// Media and player controls.
 	mediaCardFixture := websiteMediaCard(faces)
-	mediaBase, mediaW, mediaH, _ := composeMenuScene(writer.scene, faces, now, 492, calmOrigin, mediaCardFixture, mediaAnchor)
+	mediaBase, mediaW, mediaH := composeStandaloneCard(writer.scene, calmOrigin, mediaCardFixture)
 	writer.save(t, "menu-media.png", "menu-media", mediaBase, mediaW, mediaH, calmOrigin, nil)
 
 	// System, update, AI, GitHub, Bluetooth, calendar and timer cards.
 	updatesCard := websiteUpdatesCard(faces, now)
-	updatesBase, updatesW, updatesH, _ := composeMenuScene(writer.scene, faces, now, 312, calmOrigin, updatesCard, cardAnchor(settings.SectionLeft))
+	updatesBase, updatesW, updatesH := composeStandaloneCard(writer.scene, calmOrigin, updatesCard)
 	writer.save(t, "menu-updates.png", "menu-updates", updatesBase, updatesW, updatesH, calmOrigin, nil)
 
 	cpuCard := websiteCPUCard(faces)
-	cpuBase, cpuW, cpuH, _ := composeMenuScene(writer.scene, faces, now, 312, calmOrigin, cpuCard, cardAnchor(settings.SectionRight))
+	cpuBase, cpuW, cpuH := composeStandaloneCard(writer.scene, calmOrigin, cpuCard)
 	writer.save(t, "menu-cpu.png", "menu-cpu", cpuBase, cpuW, cpuH, calmOrigin, nil)
 
 	memoryCard := websiteMemoryCard(faces)
-	memoryBase, memoryW, memoryH, _ := composeMenuScene(writer.scene, faces, now, 312, calmOrigin, memoryCard, cardAnchor(settings.SectionRight))
+	memoryBase, memoryW, memoryH := composeStandaloneCard(writer.scene, calmOrigin, memoryCard)
 	writer.save(t, "menu-memory.png", "menu-memory", memoryBase, memoryW, memoryH, calmOrigin, nil)
 
 	diskCard := websiteDiskCard(faces)
-	diskBase, diskW, diskH, _ := composeMenuScene(writer.scene, faces, now, 312, calmOrigin, diskCard, cardAnchor(settings.SectionRight))
+	diskBase, diskW, diskH := composeStandaloneCard(writer.scene, calmOrigin, diskCard)
 	writer.save(t, "menu-disk.png", "menu-disk", diskBase, diskW, diskH, calmOrigin, nil)
 
 	aiCard := websiteAICard(faces, now)
-	aiBase, aiW, aiH, _ := composeMenuScene(writer.scene, faces, now, 492, calmOrigin, aiCard, cardAnchor(settings.SectionRight))
+	aiBase, aiW, aiH := composeStandaloneCard(writer.scene, calmOrigin, aiCard)
 	writer.save(t, "menu-ai.png", "menu-ai", aiBase, aiW, aiH, calmOrigin, nil)
 
 	githubCard := websiteGitHubCard(faces, now)
-	githubBase, githubW, githubH, _ := composeMenuScene(writer.scene, faces, now, 492, calmOrigin, githubCard, cardAnchor(settings.SectionRight))
+	githubBase, githubW, githubH := composeStandaloneCard(writer.scene, calmOrigin, githubCard)
 	writer.save(t, "menu-github.png", "menu-github", githubBase, githubW, githubH, calmOrigin, nil)
 
 	bluetoothCard := websiteBluetoothCard(faces)
-	bluetoothBase, bluetoothW, bluetoothH, _ := composeMenuScene(writer.scene, faces, now, 492, calmOrigin, bluetoothCard, cardAnchor(settings.SectionRight))
+	bluetoothBase, bluetoothW, bluetoothH := composeStandaloneCard(writer.scene, calmOrigin, bluetoothCard)
 	writer.save(t, "menu-bluetooth.png", "menu-bluetooth", bluetoothBase, bluetoothW, bluetoothH, calmOrigin, nil)
 
 	calendarCard := websiteCalendarCard(faces, now)
-	calendarW := int32(372)
-	calendarH := int32(theme.BarHeight) + calendarCard.Height + 16
-	calendarBase := writer.scene.Crop(calmOrigin, calendarW, calendarH)
-	calendarBar := bar.RenderWebsiteBarWithOptions(calendarW, websiteCaptureScale, faces, now, bar.WebsiteBarOptions{OmitCenter: true})
-	calendarBar.Surface.Composite(calendarBase, 0, 0)
-	calendarCard.Surface.Composite(calendarBase, calendarCard.Left(cardAnchor(settings.SectionRight), calendarW), theme.BarHeight)
+	calendarBase, calendarW, calendarH := composeStandaloneCard(writer.scene, calmOrigin, calendarCard)
 	writer.save(t, "menu-calendar.png", "menu-calendar", calendarBase, calendarW, calendarH, calmOrigin, nil)
 
 	timerCard := websiteTimerCard(faces)
-	timerBase, timerW, timerH, _ := composeMenuScene(writer.scene, faces, now, 284, calmOrigin, timerCard, cardAnchor(settings.SectionRight))
+	timerBase, timerW, timerH := composeStandaloneCard(writer.scene, calmOrigin, timerCard)
 	writer.save(t, "menu-timer.png", "menu-timer", timerBase, timerW, timerH, calmOrigin, nil)
 
-	// Two settled synthetic notifications, top pinned under the bar. The narrow
-	// capture omits the centre media label so it never ellipsizes.
-	notificationOrigin := calmOrigin
+	// Two settled synthetic notifications framed with 16 px padding, no bar.
 	strip := websiteNotifications(faces, now)
 	if strip.Width != 372-16 {
 		t.Fatalf("notification strip width = %d, want 340+16=356", strip.Width)
 	}
-	notifyHeight := notifyTopInset + strip.Height + 16
-	notifyBase := writer.scene.Crop(notificationOrigin, 372, notifyHeight)
-	notifyBar := bar.RenderWebsiteBarWithOptions(372, websiteCaptureScale, faces, now, bar.WebsiteBarOptions{OmitCenter: true})
-	notifyBar.Surface.Composite(notifyBase, 0, 0)
-	strip.Surface.Composite(notifyBase, 16, notifyTopInset)
-	writer.save(t, "notification-strip.png", "notification-strip", notifyBase, 372, notifyHeight, notificationOrigin, nil)
+	notifyBase, notifyW, notifyH := composeFramedSurface(writer.scene, calmOrigin, strip.Surface, strip.Width, strip.Height)
+	writer.save(t, "notification-strip.png", "notification-strip", notifyBase, notifyW, notifyH, calmOrigin, nil)
 
-	// Five native OSD states: the first at its real pinned top position under
-	// the bar, the remaining four aligned editorial comparison states.
+	// Five native 240x54 OSD capsule states: an editorial comparison of states,
+	// not simultaneous overlays. Only one OSD appears at a time.
 	levels := []osd.Level{
 		{Percent: 60, Source: osd.SourceVolume},
 		{Percent: 60, Source: osd.SourceBrightness},
@@ -878,33 +799,18 @@ func TestWebsiteCaptures(t *testing.T) {
 		{Percent: 0, Source: osd.SourceVolume},
 		{Percent: 200, Source: osd.SourceVolume},
 	}
-	osdLabels := []struct{ id, label string }{
-		{"volume-60", "Volume 60%"},
-		{"brightness-60", "Brightness 60%"},
-		{"muted-volume-60", "Muted volume 60%"},
-		{"volume-0", "Volume 0%"},
-		{"amplified-volume-200", "Amplified volume 200%"},
-	}
-	osdOrigin := calmOrigin
-	osdRowPitch := int32(theme.OSDHeight) + 5
-	osdFirstY := int32(theme.BarHeight) + theme.OSDBarGap
-	osdHeight := osdFirstY + 5*int32(theme.OSDHeight) + 4*5 + 16
-	osdX, resolvedOSDY := osd.Origin(288, osdHeight, captureOSDPlacement)
-	if osdX != (288-theme.OSDWidth)/2 || resolvedOSDY != osdFirstY {
-		t.Fatalf("pinned OSD origin = (%d,%d), want (%d,%d)", osdX, resolvedOSDY, (288-theme.OSDWidth)/2, osdFirstY)
-	}
-	osdBase := writer.scene.Crop(osdOrigin, 288, osdHeight)
-	osdBar := bar.RenderWebsiteBarWithOptions(288, websiteCaptureScale, faces, now, bar.WebsiteBarOptions{OmitCenter: true})
-	osdBar.Surface.Composite(osdBase, 0, 0)
-	osdAnchors := make([]websitecapture.Anchor, 0, 5)
+	osdGap := int32(8)
+	osdRowPitch := int32(theme.OSDHeight) + osdGap
+	osdWidth := int32(theme.OSDWidth) + 2*websiteFramePadding
+	osdHeight := 2*websiteFramePadding + 5*int32(theme.OSDHeight) + 4*osdGap
+	osdBase := writer.scene.Crop(calmOrigin, osdWidth, osdHeight)
 	for i, level := range levels {
 		capsule := osd.RenderWebsiteCapsule(websiteCaptureScale, faces, level)
-		y := osdFirstY + int32(i)*osdRowPitch
-		capsule.Surface.Composite(osdBase, osdX, y)
-		osdAnchors = append(osdAnchors, anchorAt(osdLabels[i].id, osdLabels[i].label,
-			288-24, float64(y)+float64(theme.OSDHeight)/2, 288, float64(osdHeight)))
+		x := (osdWidth - capsule.Width) / 2
+		y := websiteFramePadding + int32(i)*osdRowPitch
+		capsule.Surface.Composite(osdBase, x, y)
 	}
-	writer.save(t, "osd-states.png", "osd-states", osdBase, 288, osdHeight, osdOrigin, osdAnchors)
+	writer.save(t, "osd-states.png", "osd-states", osdBase, osdWidth, osdHeight, calmOrigin, nil)
 
 	if err := websitecapture.WriteManifest(filepath.Join(outDir, "screenshots", "manifest.json"), writer.manifest); err != nil {
 		t.Fatalf("write manifest: %v", err)

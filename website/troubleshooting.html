@@ -109,7 +109,7 @@ wayland-info 2&gt;/dev/null | grep -F ext_workspace_manager_v1</code></pre>
     <p>Anchor your compositor blur rules to the four exact namespaces (<code>^obar$</code>, <code>^obar-menu$</code>, <code>^obar-osd$</code>, <code>^obar-notify$</code>) so <code>obar-menu-catcher</code> is never blurred, and remove any compositor <code>opacity</code> rule. See <a href="blur.html">Blur &amp; transparency</a>.</p>
 
     <h2 id="charge-limit">Charge limit permission denied</h2>
-    <p>Writable sysfs gives <code>60% | 80% | 100%</code>; UPower fallback gives a boolean toggle. Add the udev rule in <a href="battery-power.html#udev">Battery &amp; power</a> if <code>charge_control_end_threshold</code> is not group-writable.</p>
+    <p>Writable sysfs gives <code>60% | 80% | 100%</code>; UPower 1.90.5+ gives a two-choice control (hardware limit and <code>100%</code>, or <code>limit</code> and <code>full</code>) via <code>EnableChargeThreshold(bool)</code>. Add the udev rule in <a href="battery-power.html#udev">Battery &amp; power</a> if sysfs is not group-writable, or verify your active session and PolicyKit agent if UPower denies the change.</p>
 
     <h2 id="github">GitHub module hidden</h2>
     <p>Requires an authenticated <code>gh</code> CLI with the <code>notifications</code> scope (and not started with <code>-github=false</code>):</p>
@@ -168,6 +168,7 @@ rm -f "$cfg/config.toml" "$cfg/layout.json"</code></pre>
       <a href="#github">GitHub</a>
       <a href="#ai">AI usage</a>
       <a href="#tray">Tray</a>
+      <a href="#outputs">Multiple outputs</a>
       <a href="#reset">Reset config</a>
       <a href="#report">Report a bug</a>
     </nav>

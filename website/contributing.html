@@ -93,6 +93,8 @@
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">gofmt -l cmd internal
 CGO_ENABLED=1 go vet ./...
+CGO_ENABLED=1 go vet -tags nethttpomithttp2 ./...
+CGO_ENABLED=1 go build ./...
 CGO_ENABLED=1 go build -tags nethttpomithttp2 ./...
 TMPDIR=/tmp CGO_ENABLED=1 go test -race -count=1 ./...
 golangci-lint run ./...</code></pre>
@@ -106,7 +108,8 @@ golangci-lint run ./...</code></pre>
       <pre><code class="language-bash">python3 website/tools/export_docs.py
 python3 website/tools/export_docs.py --check
 python3 website/tools/check.py
-node --check website/assets/site.js</code></pre>
+node --check website/assets/site.js
+git diff --check</code></pre>
     </div>
 
     <h2 id="benchmarks">Measurements</h2>
@@ -114,15 +117,15 @@ node --check website/assets/site.js</code></pre>
       <table>
         <thead><tr><th>Run</th><th>Condition</th><th>Idle PSS</th></tr></thead>
         <tbody>
-          <tr><td><code>v0.1.0</code> final RC</td><td>Full bar, warm idle 60 s (Niri)</td><td>24.06 MiB</td></tr>
-          <tr><td>Headless Sway 1.12</td><td>Default layout, native Sway IPC</td><td>19.72 MiB</td></tr>
-          <tr><td>Headless Sway 1.12</td><td>Default layout, <code>ext_workspace_manager_v1</code></td><td>19.63 MiB</td></tr>
+          <tr><td><code>v0.1.0</code> final RC</td><td>Warm idle 60 s, IPC &amp; wallpaper restore (Niri)</td><td>24.06 MiB</td></tr>
+          <tr><td>Headless Sway 1.12</td><td>Minimal default layout, native Sway IPC</td><td>19.72 MiB</td></tr>
+          <tr><td>Headless Sway 1.12</td><td>Minimal default layout, <code>ext_workspace_manager_v1</code></td><td>19.63 MiB</td></tr>
         </tbody>
       </table>
     </div>
 
     <h2 id="licensing">Licensing and PRs</h2>
-    <p id="workflow">obar is MIT licensed; third-party notices live in <code>LICENSES/</code> and <code>NOTICE</code> (never copy GPL-3.0 code). Work on a feature branch, use plain imperative commits and include an <code>## AI assistance</code> section in your PR description (or write “None”).</p>
+    <p id="workflow">obar is MIT licensed; third-party notices live in <code>LICENSES/</code> and <code>NOTICE</code> (never copy GPL-3.0 code). Work on a feature branch, use plain imperative commits and include an <code>## AI assistance</code> section naming the tool, model, what it helped with and how you verified it (or write “None”).</p>
 
     <nav class="pager" aria-label="Previous page">
       <a class="prev" href="extending.html">

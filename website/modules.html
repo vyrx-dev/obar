@@ -120,18 +120,18 @@
     <h2 id="group-workspaces-media">Workspaces and media</h2>
 
     <article class="module-doc" id="module-workspaces">
-      <h3><code>workspaces</code> <span class="slot">left · on by default</span></h3>
-      <p>Click or scroll to switch workspaces (on <code>ext_workspace_manager_v1</code>, requires the compositor's <code>Activate</code> capability). Middle-click to switch between <code>"pills"</code> (default) and <code>"numbers"</code>, or set <code>bar.workspace_style</code> in <code>config.toml</code>.</p>
+      <h3><code>workspaces</code></h3>
+      <p>Click or scroll to switch workspaces (on <code>ext_workspace_manager_v1</code>, requires the compositor's <code>Activate</code> capability). Middle-click to switch between <code>"pills"</code> and <code>"numbers"</code>, or set <code>bar.workspace_style</code> in <code>config.toml</code>.</p>
       <p><strong>Requires:</strong> Niri (<code>$NIRI_SOCKET</code>), Sway (<code>$SWAYSOCK</code>) or a compositor advertising <code>ext_workspace_manager_v1</code>.</p>
     </article>
 
     <article class="module-doc" id="module-media">
-      <h3><code>media</code> <span class="slot">center · on by default</span></h3>
+      <h3><code>media</code></h3>
       <p>Click for player controls and cover art, right-click to play/pause, or middle-click for icon-only mode (<code>media.compact = true</code>). Pin a player in the card or via <code>media.player</code>.</p>
       <p><strong>Requires:</strong> session D-Bus and any MPRIS player (Spotify, browsers, <code>mpd-mpris</code>, <code>mpv-mpris</code>).</p>
-      <figure class="shot" id="media-figure" data-width="492">
+      <figure class="shot" id="media-figure" data-width="392">
         <div class="figure-scroll" tabindex="0" role="region" aria-label="Media menu">
-          <img src="assets/screenshots/menu-media.png" width="492" height="193" loading="lazy" decoding="async" alt="Media card showing cover art, track progress and transport controls.">
+          <img src="assets/screenshots/menu-media.png" width="392" height="181" loading="lazy" decoding="async" alt="Media card showing cover art, track progress and transport controls.">
         </div>
         <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
       </figure>
@@ -140,86 +140,86 @@
     <h2 id="group-recording-tray">Recording and tray</h2>
 
     <article class="module-doc" id="module-recording">
-      <h3><code>recording</code> <span class="slot">right · on by default</span></h3>
-      <p>Appears only while a screen recorder is running; click the red dot to stop it cleanly, or set <code>OBAR_RECORD_CMD</code> to run a custom command.</p>
+      <h3><code>recording</code></h3>
+      <p>Appears while a supported screen recorder is running; click the red dot to stop it cleanly, or set <code>OBAR_RECORD_CMD</code> to override the stop action while recording is active.</p>
       <p><strong>Requires:</strong> <code>gpu-screen-recorder</code>, <code>wf-recorder</code> or <code>wl-screenrec</code>.</p>
     </article>
 
     <article class="module-doc" id="module-tray">
-      <h3><code>tray</code> <span class="slot">right · on by default</span></h3>
-      <p>Starts as a hover drawer (<code>bar.tray_mode = "drawer"</code>); middle-click to switch to an always-visible row (<code>"normal"</code>). Pass <code>-tray-show-passive</code> to include passive icons.</p>
+      <h3><code>tray</code></h3>
+      <p>Set <code>bar.tray_mode</code> to <code>"drawer"</code> (expand on hover) or <code>"normal"</code> (always visible), or middle-click the tray to toggle. Pass <code>-tray-show-passive</code> to include passive icons.</p>
       <p><strong>Requires:</strong> session D-Bus (StatusNotifierItem + dbusmenu).</p>
     </article>
 
     <h2 id="group-system-usage">System and usage</h2>
 
     <article class="module-doc" id="module-updates">
-      <h3><span id="module-nix"></span><code>updates</code> <span class="slot">left · on by default</span></h3>
-      <p>Shows your distro icon and days since the last system upgrade. Right-click to show the age beside the icon (<code>modules.labels</code>) or middle-click for text mode (<code>modules.text</code>).</p>
+      <h3><span id="module-nix"></span><code>updates</code></h3>
+      <p>Shows your distro icon and tracks days since the last system upgrade. Right-click to show the age beside the icon (<code>modules.labels</code>) or middle-click for text mode (<code>modules.text</code>).</p>
       <p><strong>Requires:</strong> no external tools; reads native NixOS, Arch, Debian/Ubuntu, Fedora, Void or openSUSE upgrade logs.</p>
       <figure class="shot" id="updates-figure" data-width="312">
         <div class="figure-scroll" tabindex="0" role="region" aria-label="Updates menu">
-          <img src="assets/screenshots/menu-updates.png" width="312" height="228" loading="lazy" decoding="async" alt="Updates card showing NixOS revision date and recent generations.">
+          <img src="assets/screenshots/menu-updates.png" width="312" height="216" loading="lazy" decoding="async" alt="Updates card showing NixOS revision date and recent generations.">
         </div>
         <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
       </figure>
     </article>
 
     <article class="module-doc" id="module-cpu">
-      <h3><code>cpu</code> <span class="slot">right · off by default</span></h3>
-      <p>Enable in the layout editor or add <code>"cpu"</code> to <code>modules.right</code>. Right-click for icon + percentage (<code>modules.labels</code>), middle-click for text-only (<code>modules.text</code>).</p>
+      <h3><code>cpu</code></h3>
+      <p>Add <code>"cpu"</code> in <code>config.toml</code> or toggle it in the layout editor. Right-click for icon + percentage (<code>modules.labels</code>), middle-click for text-only (<code>modules.text</code>).</p>
       <p><strong>Requires:</strong> no external tools (reads <code>/proc</code> and sysfs hwmon).</p>
       <figure class="shot" id="cpu-figure" data-width="312">
         <div class="figure-scroll" tabindex="0" role="region" aria-label="CPU menu">
-          <img src="assets/screenshots/menu-cpu.png" width="312" height="286" loading="lazy" decoding="async" alt="CPU card showing total load, per-core bars, temperature and top processes.">
+          <img src="assets/screenshots/menu-cpu.png" width="312" height="274" loading="lazy" decoding="async" alt="CPU card showing total load, per-core bars, temperature and top processes.">
         </div>
         <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
       </figure>
     </article>
 
     <article class="module-doc" id="module-memory">
-      <h3><code>memory</code> <span class="slot">right · off by default</span></h3>
-      <p>Enable in the layout editor or add <code>"memory"</code> to <code>modules.right</code>. Right-click for icon + GiB (<code>modules.labels</code>), middle-click for text-only (<code>modules.text</code>).</p>
+      <h3><code>memory</code></h3>
+      <p>Add <code>"memory"</code> in <code>config.toml</code> or toggle it in the layout editor. Right-click for icon + GiB (<code>modules.labels</code>), middle-click for text-only (<code>modules.text</code>).</p>
       <p><strong>Requires:</strong> no external tools (reads <code>/proc/meminfo</code>).</p>
       <figure class="shot" id="memory-figure" data-width="312">
         <div class="figure-scroll" tabindex="0" role="region" aria-label="Memory menu">
-          <img src="assets/screenshots/menu-memory.png" width="312" height="274" loading="lazy" decoding="async" alt="Memory card showing RAM, swap and top memory processes.">
+          <img src="assets/screenshots/menu-memory.png" width="312" height="262" loading="lazy" decoding="async" alt="Memory card showing RAM, swap and top memory processes.">
         </div>
         <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
       </figure>
     </article>
 
     <article class="module-doc" id="module-disk">
-      <h3><code>disk</code> <span class="slot">right · off by default</span></h3>
-      <p>Enable in the layout editor or add <code>"disk"</code> to <code>modules.right</code>. Configure up to six folders in <code>disk.paths</code> (or set <code>disk.paths = []</code> to skip folder scanning).</p>
+      <h3><code>disk</code></h3>
+      <p>Add <code>"disk"</code> in <code>config.toml</code> or toggle it in the layout editor. Configure up to six folders in <code>disk.paths</code> (or set <code>disk.paths = []</code> to skip folder scanning).</p>
       <p><strong>Requires:</strong> no external tools.</p>
       <figure class="shot" id="disk-figure" data-width="312">
         <div class="figure-scroll" tabindex="0" role="region" aria-label="Disk menu">
-          <img src="assets/screenshots/menu-disk.png" width="312" height="226" loading="lazy" decoding="async" alt="Disk card showing root usage meter and top configured folders.">
+          <img src="assets/screenshots/menu-disk.png" width="312" height="214" loading="lazy" decoding="async" alt="Disk card showing root usage meter and top configured folders.">
         </div>
         <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
       </figure>
     </article>
 
     <article class="module-doc" id="module-ai">
-      <h3><code>ai</code> <span class="slot">right · off by default</span></h3>
-      <p>Enable in the layout editor or add <code>"ai"</code> to <code>modules.right</code>. Right-click for icon + percentage, middle-click for text-only.</p>
+      <h3><code>ai</code></h3>
+      <p>Add <code>"ai"</code> in <code>config.toml</code> or toggle it in the layout editor. Right-click for icon + percentage, middle-click for text-only.</p>
       <p><strong>Requires:</strong> <code>ai-usagebar</code> on <code>PATH</code> with accounts set up via <code>ai-usagebar detect</code>.</p>
       <figure class="shot" id="ai-figure" data-width="492">
         <div class="figure-scroll" tabindex="0" role="region" aria-label="AI usage menu">
-          <img src="assets/screenshots/menu-ai.png" width="492" height="243" loading="lazy" decoding="async" alt="AI usage card showing rolling and weekly quota bars.">
+          <img src="assets/screenshots/menu-ai.png" width="492" height="231" loading="lazy" decoding="async" alt="AI usage card showing rolling and weekly quota bars.">
         </div>
         <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
       </figure>
     </article>
 
     <article class="module-doc" id="module-github">
-      <h3><code>github</code> <span class="slot">right · off by default</span></h3>
-      <p>Enable in the layout editor or add <code>"github"</code> to <code>modules.right</code>. Right-click for unread count beside the icon; pass <code>-github=false</code> to disable for a session.</p>
+      <h3><code>github</code></h3>
+      <p>Add <code>"github"</code> in <code>config.toml</code> or toggle it in the layout editor. Right-click for unread count beside the icon; pass <code>-github=false</code> to disable for a session.</p>
       <p><strong>Requires:</strong> <code>gh</code> signed in with the <code>notifications</code> scope (<code>gh auth login</code>) and <code>xdg-open</code> to open links.</p>
       <figure class="shot" id="github-figure" data-width="492">
         <div class="figure-scroll" tabindex="0" role="region" aria-label="GitHub menu">
-          <img src="assets/screenshots/menu-github.png" width="492" height="303" loading="lazy" decoding="async" alt="GitHub card showing Notifications, PRs and Issues and Social tabs.">
+          <img src="assets/screenshots/menu-github.png" width="492" height="291" loading="lazy" decoding="async" alt="GitHub card showing Notifications, PRs and Issues and Social tabs.">
         </div>
         <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
       </figure>
@@ -228,36 +228,36 @@
     <h2 id="group-connectivity-audio">Connectivity and audio</h2>
 
     <article class="module-doc" id="module-bluetooth">
-      <h3><code>bluetooth</code> <span class="slot">right · on by default</span></h3>
+      <h3><code>bluetooth</code></h3>
       <p>Click to toggle power, pair or connect devices. Right-click to show the connected device name beside the icon (<code>modules.labels</code>).</p>
       <p><strong>Requires:</strong> BlueZ (<code>bluetoothd</code>) on the system D-Bus.</p>
       <figure class="shot" id="bluetooth-figure" data-width="492">
         <div class="figure-scroll" tabindex="0" role="region" aria-label="Bluetooth menu">
-          <img src="assets/screenshots/menu-bluetooth.png" width="492" height="254" loading="lazy" decoding="async" alt="Bluetooth card showing connected earbuds and available devices.">
+          <img src="assets/screenshots/menu-bluetooth.png" width="492" height="242" loading="lazy" decoding="async" alt="Bluetooth card showing connected earbuds and available devices.">
         </div>
         <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
       </figure>
     </article>
 
     <article class="module-doc" id="module-wifi">
-      <h3><code>wifi</code> <span class="slot">right · on by default</span></h3>
+      <h3><code>wifi</code></h3>
       <p>Click to scan, connect, enter WPA passwords or forget networks. Right-click to show the SSID beside the icon (<code>modules.labels</code>).</p>
       <p><strong>Requires:</strong> NetworkManager on the system D-Bus.</p>
       <figure class="shot" id="wifi-figure" data-width="492">
         <div class="figure-scroll" tabindex="0" role="region" aria-label="Wi-Fi menu">
-          <img src="assets/screenshots/menu-wifi.png" width="492" height="334" loading="lazy" decoding="async" alt="Wi-Fi card showing connected and available networks.">
+          <img src="assets/screenshots/menu-wifi.png" width="492" height="322" loading="lazy" decoding="async" alt="Wi-Fi card showing connected and available networks.">
         </div>
         <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
       </figure>
     </article>
 
     <article class="module-doc" id="module-volume">
-      <h3><code>volume</code> <span class="slot">right · on by default</span></h3>
+      <h3><code>volume</code></h3>
       <p>Click for output, input and per-app controls, scroll to adjust volume, right-click to mute, or middle-click for text mode (<code>modules.text</code>).</p>
       <p><strong>Requires:</strong> PipeWire + WirePlumber (<code>wpctl</code> and <code>pactl</code>).</p>
       <figure class="shot" id="volume-figure" data-width="472">
         <div class="figure-scroll" tabindex="0" role="region" aria-label="Volume menu">
-          <img src="assets/screenshots/menu-volume.png" width="472" height="288" loading="lazy" decoding="async" alt="Volume card with output, input and per-application sliders.">
+          <img src="assets/screenshots/menu-volume.png" width="472" height="276" loading="lazy" decoding="async" alt="Volume card with output, input and per-application sliders.">
         </div>
         <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
       </figure>
@@ -266,33 +266,30 @@
     <h2 id="group-battery-clock">Battery and clock</h2>
 
     <article class="module-doc" id="module-battery">
-      <h3><code>battery</code> <span class="slot">right · on by default</span></h3>
-      <p>Click for charge level, power profiles and charge limits. Right-click for icon + percentage (<code>modules.labels</code>), middle-click for text mode. See <a href="battery-power.html">Battery &amp; power</a> for <a id="battery-profiles" href="battery-power.html#profiles">profiles</a>, <a id="battery-threshold" href="battery-power.html#threshold">charge thresholds</a>, <a id="battery-udev" href="battery-power.html#udev">udev rules</a>, <a id="battery-degradation" href="battery-power.html#degradation">fallbacks</a> and <a id="battery-verify" href="battery-power.html#verify">verification</a>.</p>
+      <h3><code>battery</code></h3>
+      <p>Click for charge level, power profiles and charge limits. Right-click for icon + percentage (<code>modules.labels</code>), middle-click for text mode. See <a href="battery-power.html">Battery &amp; power</a> for <a id="battery-profiles" href="battery-power.html#profiles">profiles</a>, <a id="battery-threshold" href="battery-power.html#threshold">charge thresholds</a>, <a id="battery-udev" href="battery-power.html#udev">udev rules</a> and <a id="battery-verify" href="battery-power.html#verify">verification</a><span id="battery-degradation"></span>.</p>
       <p><strong>Requires:</strong> UPower; optional <code>powerprofilesctl</code> for power modes.</p>
-      <figure class="shot" id="battery-figure" data-width="288">
-        <div class="figure-scroll battery-wide" tabindex="0" role="region" aria-label="Battery menu in context">
-          <img src="assets/screenshots/hero-battery.png" width="712" height="214" loading="lazy" decoding="async" alt="Top bar with the Battery menu open.">
-        </div>
-        <div class="figure-scroll battery-narrow" tabindex="0" role="region" aria-label="Battery menu">
-          <img class="hero-narrow" src="assets/screenshots/hero-battery-mobile.png" width="288" height="214" loading="lazy" decoding="async" alt="Right side of the bar with the Battery menu open.">
+      <figure class="shot" id="battery-figure" data-width="312">
+        <div class="figure-scroll" tabindex="0" role="region" aria-label="Battery menu">
+          <img src="assets/screenshots/menu-battery.png" width="312" height="202" loading="lazy" decoding="async" alt="Battery menu showing 78% charge, Balanced power mode and 80% charge limit.">
         </div>
         <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
       </figure>
     </article>
 
     <article class="module-doc" id="module-clock">
-      <h3><code>clock</code> <span class="slot">right · on by default</span></h3>
+      <h3><code>clock</code></h3>
       <p>Left-click for the calendar, middle-click for the countdown timer (set <code>timer.progress = false</code> to hide the progress line), or right-click for the Notification Center.</p>
       <p><strong>Requires:</strong> no external tools.</p>
       <figure class="shot" id="calendar-figure" data-width="372">
         <div class="figure-scroll" tabindex="0" role="region" aria-label="Calendar menu">
-          <img src="assets/screenshots/menu-calendar.png" width="372" height="307" loading="lazy" decoding="async" alt="Monthly calendar card.">
+          <img src="assets/screenshots/menu-calendar.png" width="372" height="295" loading="lazy" decoding="async" alt="Monthly calendar card.">
         </div>
         <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
       </figure>
       <figure class="shot" id="timer-figure" data-width="284">
         <div class="figure-scroll" tabindex="0" role="region" aria-label="Timer menu">
-          <img src="assets/screenshots/menu-timer.png" width="284" height="175" loading="lazy" decoding="async" alt="Countdown timer card with pause and cancel controls.">
+          <img src="assets/screenshots/menu-timer.png" width="284" height="163" loading="lazy" decoding="async" alt="Countdown timer card with pause and cancel controls.">
         </div>
         <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
       </figure>
@@ -301,8 +298,8 @@
     <h2 id="group-wallpaper">Wallpaper picker</h2>
 
     <article class="module-doc" id="module-wallpaper">
-      <h3><code>wallpaper</code> <span class="slot">built-in picker</span></h3>
-      <p>Middle-click empty bar space or run <code>obar --wall</code> to search and apply images from <code>wallpaper.dir</code> (defaults to <code>~/Pictures/Wallpapers</code>; override with <code>-wallpaper-dir</code>).</p>
+      <h3><code>wallpaper</code></h3>
+      <p>Middle-click empty bar space or run <code>obar --wall</code> to search and apply images from <code>wallpaper.dir</code> (resolves <code>&lt;XDG Pictures&gt;/Wallpapers</code>; override with <code>-wallpaper-dir</code>).</p>
       <p><strong>Requires:</strong> <code>swaybg</code> to apply wallpapers; optional ImageMagick for faster thumbnails.</p>
     </article>
 

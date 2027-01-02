@@ -79,29 +79,28 @@
     </header>
 
     <h2 id="daemon">Notifications</h2>
-    <p id="toast-behavior">Stop any other notification daemon so obar can own <code>org.freedesktop.Notifications</code>. Up to four toasts show at once (hover pauses expiry; critical toasts stay until dismissed by default unless a client sets a positive timeout).</p>
+    <p id="toast-behavior">Stop any other notification daemon so obar can own <code>org.freedesktop.Notifications</code>. Holds up to 4 visible toasts, 20 active entries and 30 history entries (hover pauses expiry; critical toasts stay until dismissed by default unless a client sets a positive timeout).</p>
 
-    <figure class="shot" id="toast-figure" data-width="372">
+    <figure class="shot" id="toast-figure" data-width="388">
       <div class="figure-scroll" tabindex="0" role="region" aria-label="Notification strip">
-        <img src="assets/screenshots/notification-strip.png" width="372" height="206" loading="lazy" decoding="async" alt="Two settled notifications below the top bar.">
+        <img src="assets/screenshots/notification-strip.png" width="388" height="178" loading="lazy" decoding="async" alt="Two settled notifications.">
       </div>
       <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
     </figure>
 
     <ul id="center">
       <li><strong>Notification Center &amp; DND:</strong> right-click the clock (or run <code>obar --notify history</code>) to view recent history, clear all or toggle Do Not Disturb.</li>
-      <li id="native"><strong>Native toasts:</strong> audio device switches, power-profile changes, wallpaper applies and finished timer alarms post automatically (timer alarms bypass DND).</li>
+      <li id="native"><strong>Native toasts:</strong> audio device switches, power-profile changes, wallpaper applies, GitHub activity and finished timer alarms post automatically (timer alarms bypass DND).</li>
     </ul>
 
     <h2 id="osd">Brightness and volume OSD</h2>
     <p>Shows automatically when laptop backlight (<code>/sys/class/backlight</code>) or PipeWire volume changes, even if the volume module is hidden. Volume supports amplification up to 200%.</p>
 
-    <figure class="shot" id="osd-figure" data-width="288">
+    <figure class="shot" id="osd-figure" data-width="272">
       <div class="figure-scroll" tabindex="0" role="region" aria-label="OSD states">
-        <img src="assets/screenshots/osd-states.png" width="288" height="350" loading="lazy" decoding="async" alt="Five OSD capsule states: volume 60%, brightness 60%, muted 60%, volume 0% and amplified 200%.">
+        <img src="assets/screenshots/osd-states.png" width="272" height="334" loading="lazy" decoding="async" alt="Five OSD capsule states: volume 60%, brightness 60%, muted 60%, volume 0% and amplified 200%.">
       </div>
       <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
-      <figcaption>All five OSD states shown together; only one appears at a time.</figcaption>
     </figure>
 
     <h3 id="external-brightness">External monitors</h3>

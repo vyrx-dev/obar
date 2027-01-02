@@ -393,20 +393,7 @@
     return out;
   }
 
-  document.querySelectorAll(".code").forEach(function (block) {
-    var code = block.querySelector("code");
-    if (!code) return;
-    var raw = code.textContent;
-    var lang = (code.className.match(/language-([a-z0-9]+)/) || [])[1] || "plain";
-    code.dataset.raw = raw;
-    try {
-      code.innerHTML = colourise(raw, lang);
-    } catch (err) {
-      code.textContent = raw;
-    }
-
-    var button = block.querySelector(".copy");
-    if (!button) return;
+  function bindCopyButton(button, getText) {
     var label = button.querySelector("[data-copy-label]");
     var timer = null;
 
@@ -421,9 +408,10 @@
     }
 
     button.addEventListener("click", function () {
+      var text = getText();
       function fallback() {
         var area = document.createElement("textarea");
-        area.value = code.dataset.raw;
+        area.value = text;
         area.setAttribute("readonly", "");
         area.style.position = "fixed";
         area.style.opacity = "0";
@@ -441,12 +429,31 @@
       }
 
       if (navigator.clipboard && window.isSecureContext) {
-        navigator.clipboard.writeText(code.dataset.raw).then(function () {
+        navigator.clipboard.writeText(text).then(function () {
           flash("copied");
         }, fallback);
       } else {
         fallback();
       }
+    });
+  }
+
+  document.querySelectorAll(".code").forEach(function (block) {
+    var code = block.querySelector("code");
+    if (!code) return;
+    var raw = code.textContent;
+    var lang = (code.className.match(/language-([a-z0-9]+)/) || [])[1] || "plain";
+    code.dataset.raw = raw;
+    try {
+      code.innerHTML = colourise(raw, lang);
+    } catch (err) {
+      code.textContent = raw;
+    }
+
+    var button = block.querySelector(".copy");
+    if (!button) return;
+    bindCopyButton(button, function () {
+      return code.dataset.raw;
     });
   });
 
@@ -595,37 +602,42 @@
   }
 
   /* ---------------------------------------------------------- sponsorship */
-  var FUNDING = [
-    {
-      name: "GitHub Sponsors",
-      url: "https://github.com/sponsors/vyrx-dev"
-    },
-    {
-      name: "Ko-fi",
-      url: "https://ko-fi.com/vyrxx"
-    },
+  var SUPPORT_LINKS = [
     {
       name: "Buy Me a Coffee",
+      icon: "coffee",
       url: "https://buymeacoffee.com/vyrx"
     },
     {
+      name: "GitHub Sponsors",
+      icon: "github",
+      url: "https://github.com/sponsors/vyrx-dev"
+    },
+    {
       name: "PayPal",
+      icon: "paypal",
       url: "https://paypal.me/vyrxxx"
     }
   ];
+  var UPI_ID = "theamit.969-4@oksbi";
 
   var EXTERNAL_ICON =
     '<svg class="i ext-i" width="12" height="12" aria-hidden="true">' +
     '<use href="assets/icons.svg#external"></use></svg>';
 
-  function externalAnchor(url, label) {
+  function supportOption(platform) {
     return (
-      '<a href="' +
-      url +
+      '<li><a class="support-link" href="' +
+      platform.url +
       '" target="_blank" rel="noopener noreferrer">' +
-      label +
+      '<svg class="i" aria-hidden="true"><use href="assets/icons.svg#' +
+      platform.icon +
+      '"></use></svg>' +
+      "<span>" +
+      platform.name +
+      "</span>" +
       EXTERNAL_ICON +
-      "</a>"
+      "</a></li>"
     );
   }
 
@@ -692,13 +704,6 @@
     }
   }
 
-  var koFi = FUNDING.filter(function (platform) {
-    return platform.url === "https://ko-fi.com/vyrxx";
-  })[0];
-  var otherFunding = FUNDING.filter(function (platform) {
-    return platform !== koFi;
-  });
-
   var sponsorModal = document.createElement("div");
   sponsorModal.className = "sponsor-modal";
   sponsorModal.hidden = true;
@@ -707,36 +712,32 @@
     '<section class="sponsor-dialog" id="sponsor-dialog" role="dialog" aria-modal="true" aria-labelledby="sponsor-title">' +
     '<button class="sponsor-close" type="button" data-sponsor-close aria-label="Close support dialog">' +
     '<svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"></use></svg></button>' +
-    '<h2 id="sponsor-title" tabindex="-1">There are many ways to support obar.</h2>' +
-    "<p>Sharing an idea, reporting a bug, sending a performance report, contributing a fix, or making the wiki a little easier for someone new to understand all make a difference.</p>" +
-    "<p>You don't have to be a developer to contribute. Sometimes, simply pointing out something confusing is just as helpful.</p>" +
-    '<ul class="support-actions">' +
-    "<li>" +
-    '<a href="https://github.com/vyrx-dev/obar/issues" target="_blank" rel="noopener noreferrer">Report a bug' +
-    EXTERNAL_ICON +
-    "</a>" +
-    "</li>" +
-    "<li>" +
-    '<a href="contributing.html#documentation">Improve the wiki and docs</a>' +
-    "</li>" +
+    '<h2 id="sponsor-title" tabindex="-1">Support obar</h2>' +
+    "<p>Thanks for considering supporting me. It's completely optional, and I genuinely appreciate it. One of the best ways to support me is simply to use OBAR, share your experience, and tag me!</p>" +
+    '<ul class="support-links">' +
+    SUPPORT_LINKS.map(supportOption).join("") +
     "</ul>" +
-    '<div class="support-coffee">' +
-    "<p>And if you really enjoy using obar and would like to support my work financially, you can always buy me a coffee. It's entirely optional, and I'm just as happy knowing that someone finds the project useful. :)</p>" +
-    '<a class="coffee-link" href="' +
-    koFi.url +
-    '" target="_blank" rel="noopener noreferrer">Buy me a coffee on Ko-fi' +
-    EXTERNAL_ICON +
-    "</a>" +
-    '<ul class="support-alternatives">' +
-    otherFunding
-      .map(function (platform) {
-        return "<li>" + externalAnchor(platform.url, platform.name) + "</li>";
-      })
-      .join("") +
-    "</ul>" +
+    '<div class="support-upi">' +
+    '<div class="support-upi-info">' +
+    '<span class="support-upi-title"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#upi"></use></svg><span>UPI (India)</span></span>' +
+    '<div class="support-upi-id"><code>' +
+    UPI_ID +
+    '</code><button class="support-upi-copy" type="button" data-upi-copy>' +
+    '<svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"></use></svg><span data-copy-label>copy</span></button></div>' +
+    "</div>" +
+    '<img class="support-upi-qr" src="assets/upi-qr.svg" width="88" height="88" alt="UPI QR code for ' +
+    UPI_ID +
+    '">' +
     "</div>" +
     "</section>";
   document.body.appendChild(sponsorModal);
+
+  var upiCopyBtn = sponsorModal.querySelector("[data-upi-copy]");
+  if (upiCopyBtn) {
+    bindCopyButton(upiCopyBtn, function () {
+      return UPI_ID;
+    });
+  }
 
   var sponsorLastFocus = null;
 

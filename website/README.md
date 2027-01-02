@@ -24,17 +24,17 @@ pages form the pager in the same order:
 
 | File | Group | Page |
 |---|---|---|
-| `index.html` | Start | Overview, Alpha launch film, What stays running?, Alpha testing and Support obar |
-| `installation.html` | Start | Requirements, Go and Nix builds, release packages, launching obar, first interactions and runtime tools |
-| `configuration.html` | Customize | `config.toml`, layout editor, mouse shortcuts, settings reference, overlay placement, transparency summary, reload and default file |
-| `modules.html` | Customize | Annotated bar anatomy, compact module index, all 15 modules grouped by purpose and the wallpaper picker |
-| `commands.html` | Customize | `obar` flags, IPC, exact menu card catalogue, notifications, wallpaper, OSD and compositor bindings |
-| `blur.html` | Features | Opaque and dim modes, translucent diagram, per-shape blur regions, exact namespaces, verified Niri rules, locally untested Hyprland examples and checklist |
-| `notifications-osd.html` | Features | Notification daemon, toast behavior, Notification Center, native state changes, five-state OSD comparison, external brightness and placement |
-| `battery-power.html` | Features | Event-driven monitoring, annotated Battery card, backend comparison, power profiles, charge threshold, UPower fallback, udev, boot persistence and verification |
+| `index.html` | Start | Overview, Alpha launch film, Key features, Alpha testing, Sponsor slots and Support obar |
+| `installation.html` | Start | Requirements, release packages, Go and Nix builds, launching obar, compositor startup and optional tools |
+| `configuration.html` | Customize | `config.toml`, layout editor, mouse shortcuts, settings reference, overlay placement, opacity modes, reload and default file |
+| `modules.html` | Customize | Bar overview, compact module index, all 15 modules with screenshots, config and dependencies, plus the wallpaper picker |
+| `commands.html` | Customize | `obar` flags, IPC, menu card catalogue, notifications, wallpaper, OSD and compositor bindings |
+| `blur.html` | Features | Opaque and dim modes, per-shape blur regions, exact namespaces, verified Niri rules, Hyprland Lua and legacy examples |
+| `notifications-osd.html` | Features | Notification daemon, toast behavior, Notification Center, five-state OSD, external brightness and placement |
+| `battery-power.html` | Features | Event-driven monitoring, Battery card, power profiles, charge threshold, sysfs and UPower fallback, udev and verification |
 | `troubleshooting.html` | Help | Symptom-first diagnostics, fonts, workspaces, notification ownership, blur halos, charge limits, GitHub, AI usage, tray, outputs and reset |
 | `extending.html` | Develop | Compiled-in module walkthrough: renderer, schema, bar wiring, input and cards, event contract, tests and checklist |
-| `contributing.html` | Develop | Ways to contribute, documentation, lifecycle diagram, package map, invariants, verification, benchmark evidence, testing, licensing and workflow |
+| `contributing.html` | Develop | Ways to contribute, documentation, package map, invariants, verification, testing, licensing and workflow |
 
 There are no compatibility redirect pages. Historical fragments resolve on the
 canonical pages, including cross-reference anchors in `configuration.html`,
@@ -94,23 +94,25 @@ python3 website/tools/export_docs.py --check
 The header Sponsor button and the Overview `Other ways to help` button open the
 same intentional dialog. It is injected by `assets/site.js` and is never shown
 automatically: there is no prompt, scroll offer, offer timer, dismissal key or
-`sponsor-prompt` element. Non-financial ways to contribute come first; financial
-support is the closing optional section and links Ko-fi first with the other
-three platforms underneath. The four destinations mirror `.github/FUNDING.yml`
-exactly: GitHub Sponsors, Ko-fi, Buy Me a Coffee and PayPal. Opening moves focus
-to the dialog heading, keeps Tab and Shift+Tab inside, closes on Escape or the
-backdrop and restores focus to the exact invoking element.
+`sponsor-prompt` element. The Overview section shows icon-only links for Buy Me
+a Coffee and GitHub Sponsors alongside `Other ways to help`, plus a four-slot
+`Sponsored by` grid. Inside the dialog, Buy Me a Coffee, GitHub Sponsors,
+PayPal and UPI (`theamit.969-4@oksbi` with copy button and `assets/upi-qr.svg`)
+are listed directly. Opening moves focus to the dialog heading, keeps Tab and
+Shift+Tab inside, closes on Escape or the backdrop and restores focus to the
+exact invoking element.
 
 ## Native screenshots
 
 All screenshots come from the tagged `websitecapture` Go harness. No live
 desktop, D-Bus, user configuration or account data is queried. Every capture is
-a deterministic top-edge desktop composition at 2x physical resolution, cropped
-from one original procedural alpine dusk wallpaper (`internal/websitecapture`)
-with a separable Gaussian blur (sigma 2.5 logical pixels) and a 12% black overlay
-on the wallpaper only. Native surfaces use dim opacity (`217/255`), border
-radius 14 for the `obar` session, and real production draw paths. The session is
-fixed at `10:24` with `Night Drive` by `Violet Arc`, `Maple-5G`, `Aerie Earbuds`,
+rendered at 2x physical resolution on one procedural alpine dusk wallpaper
+(`internal/websitecapture`) with a separable Gaussian blur (sigma 2.5 logical
+pixels) and a 12% black overlay on the wallpaper only. Bar captures show the
+top bar; menu cards, notifications and OSD captures are framed standalone
+without the bar. Native surfaces use dim opacity (`217/255`), border radius 14
+for the `obar` session, and real production draw paths. The session is fixed at
+`10:24` with `Night Drive` by `Violet Arc`, `Maple-5G`, `Aerie Earbuds`,
 generated artwork and fictional notifications.
 
 ```bash
@@ -133,33 +135,19 @@ dimensions, crop origin, fixture, annotation anchors and SHA-256 for each file.
 Every PNG is displayed at 1:1 CSS pixels using explicit logical `width` and
 `height` attributes inside a keyboard-focusable `.figure-scroll` region. Wide
 captures are never scaled down; only their local region scrolls when needed.
-Responsive narrow crops replace the wide anatomy and battery captures below 712
-px. Pond-style descriptions stack under the capture at the same threshold.
+Responsive narrow crops replace the wide bar capture below 712 px.
 
-All 13 captures are placed exactly once: modules (`bar`, three bar details,
-media, Wi-Fi, volume, battery context and narrow battery variant), configuration
-(layout editor), notifications (`notification-strip`, `osd-states`) and battery
-power (`menu-battery`). See `assets/screenshots/README.md`.
+All 20 captures are placed once per page: `modules.html` (`bar`, three bar
+details, and twelve menu cards), `configuration.html` (`menu-layout`),
+`notifications-osd.html` (`notification-strip`, `osd-states`) and
+`battery-power.html` (`menu-battery`). See `assets/screenshots/README.md`.
 
-## Illustration conventions
+## Visual conventions
 
-Three visual languages stay distinct:
-
-- **Native captures** show the actual Go-rendered product at pixel scale. Never
-  draw arrows over screenshots, recreate native UI in HTML or add shadows,
-  device frames or ornamental grounds.
-- **Pond-style annotations** stay outside the screenshot in `<figure>`, `<img>`,
-  `<figcaption>` and `<dl>` markup. Leaders are 1 px dashed rules with 3 px
-  dashes and gaps. Coordinates come from the manifest. Maximum three callouts
-  per menu; the five-state OSD uses one aligned label per row. The volume
-  figure uses a combined first-row label with two short definitions so the pair
-  never crowds. At a figure width of 711 px or narrower, descriptions stack
-  above/below the capture.
-- **Hand-drawn technical diagrams** live only in the three inline SVGs: overlay
-  placement in `configuration.html`, translucency in `blur.html`, and the
-  lifecycle in `contributing.html`. Each has wide and narrow viewBoxes,
-  `currentColor` strokes, sage highlights, accessible `<title>`/`<desc>` and
-  `aria-labelledby`, plus a visible textual equivalent.
+Native captures show the actual Go-rendered product at pixel scale. Never draw
+arrows over screenshots, recreate native UI in HTML or add shadows, device
+frames or ornamental grounds. Keep documentation text concise and direct
+without redundant figure captions or inline SVG diagrams.
 
 ## Alpha launch film
 
@@ -238,7 +226,6 @@ all links are relative except the absolute social preview URL.
 ## Licensing
 
 OBAR is MIT licensed. Adapted third-party material keeps its own verbatim
-notice under the repository `LICENSES/` directory and `NOTICE`. The site's
-hand-drawn SVG diagrams and layout are original. The website ships no bundled
-fonts. The film uses local wallpaper artwork. The source package includes
-original mountain art and omits the external wallpaper files.
+notice under the repository `LICENSES/` directory and `NOTICE`. The website
+ships no bundled fonts. The film uses local wallpaper artwork. The source
+package includes original mountain art and omits the external wallpaper files.

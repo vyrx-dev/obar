@@ -425,6 +425,9 @@ type drawState struct {
 	// borders wherever it rides in the bar.
 	borderLeft  bool
 	borderRight bool
+	// standalone paints the card as a free-floating panel: all four corners
+	// round and all four borders draw, with no bar-attached or flush edge.
+	standalone bool
 }
 
 type prompt struct {
@@ -542,11 +545,14 @@ type Menu struct {
 	background color.RGBA
 	// Optional per-card presentation overrides. Zero values keep the shared
 	// defaults so every existing card is unchanged.
-	textIndent     int32
-	boxInset       int32
-	boxFill        color.RGBA
-	anchor         Anchor
-	anchorLeft     int32
+	textIndent int32
+	boxInset   int32
+	boxFill    color.RGBA
+	anchor     Anchor
+	anchorLeft int32
+	// standalone renders the card detached from the bar and screen edges. It is
+	// used only by deterministic offscreen captures.
+	standalone     bool
 	onSelect       func(Item)
 	onDelete       func(string)
 	onLevel        func(id string, percent int)
@@ -2487,6 +2493,9 @@ func (m *Menu) storeDrawStateLocked() {
 		screenWidth = m.output.Snapshot().LogicalWidth
 	}
 	borderLeft, borderRight := sideBorders(m.anchor, m.popupX, m.cardWidth, screenWidth)
+	if m.standalone {
+		borderLeft, borderRight = true, true
+	}
 	m.drawState.Store(&drawState{
 		header:          m.header,
 		items:           items,
@@ -2518,6 +2527,7 @@ func (m *Menu) storeDrawStateLocked() {
 		anchor:          m.anchor,
 		borderLeft:      borderLeft,
 		borderRight:     borderRight,
+		standalone:      m.standalone,
 	})
 }
 
@@ -2606,7 +2616,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if progress <= 0 || state == nil {
 		return
 	}
-	header, items, position, scroll := state.header, state.items, state.position, state.scroll
+	header, items, scroll := state.header, state.items, state.scroll
 
 	card, plate, ok := m.cardRects(state, width, height, scale, progress)
 	if !ok {
@@ -2642,7 +2652,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	// see-through notch. The base is the only surface fill that takes the
 	// global opacity; the hairline border is drawn as a separate layer at the
 	// very end of draw so no row, divider or grid can overwrite it.
-	tl, tr, br, bl := cardCornerRadii(position, state.borderLeft, state.borderRight, scale)
+	tl, tr, br, bl := cardCornerRadiiForState(state, scale)
 	canvas.FillRoundRectCorners(card.x, card.y, card.w, card.h, tl, tr, br, bl,
 		theme.WithSurfaceOpacity(cardBackground))
 	// Row backgrounds stay inside the border and are clipped to the rounded
@@ -2719,19 +2729,19 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if state.calendar != nil {
 		cellHeight := calendarCellHeightFor(state.cardHeight, state.barTopPad, state.barBottomPad)
 		m.drawCalendar(canvas, state.calendar, card, top, contentX, cellHeight, scale, withContent)
-		drawCardBorder(canvas, card, position, state.borderLeft, state.borderRight, tl, tr, br, bl, border)
+		drawCardBorder(canvas, card, state, tl, tr, br, bl, border)
 		return
 	}
 
 	if state.layout != nil {
 		m.drawLayout(canvas, state.layout, card, top, scale, withContent)
-		drawCardBorder(canvas, card, position, state.borderLeft, state.borderRight, tl, tr, br, bl, border)
+		drawCardBorder(canvas, card, state, tl, tr, br, bl, border)
 		return
 	}
 
 	if state.wallpaper != nil {
 		m.drawWallpaper(canvas, state.wallpaper, card, scale, withContent)
-		drawCardBorder(canvas, card, position, state.borderLeft, state.borderRight, tl, tr, br, bl, border)
+		drawCardBorder(canvas, card, state, tl, tr, br, bl, border)
 		return
 	}
 
@@ -3416,7 +3426,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		confirmTop := card.y + border + topPad
 		m.drawConfirm(canvas, state.confirm, contentX, contentW, rightEdge, confirmTop, scale, withConfirm)
 	}
-	drawCardBorder(canvas, card, position, state.borderLeft, state.borderRight, tl, tr, br, bl, border)
+	drawCardBorder(canvas, card, state, tl, tr, br, bl, border)
 }
 
 // drawSlider paints a compact level row: mute glyph in the icon column, a 6 px
@@ -7047,10 +7057,20 @@ func (m *Menu) blurRegion(width, height, scale int32) []wl.InputRect {
 	if !ok {
 		return nil
 	}
-	tl, tr, br, bl := cardCornerRadii(state.position, state.borderLeft, state.borderRight, 1)
+	tl, tr, br, bl := cardCornerRadiiForState(state, 1)
 	rects := wl.RoundedBlurRects(logicalCard.X, logicalCard.Y, logicalCard.Width, logicalCard.Height, tl, tr, br, bl)
 	wl.ScaleInputRectsInPlace(rects, scale)
 	return wl.ClipInputRects(rects, plate.x, plate.y, plate.w, plate.h)
+}
+
+// cardCornerRadiiForState handles standalone cards, which round every corner,
+// and otherwise defers to the production bar- and edge-aware radii.
+func cardCornerRadiiForState(state *drawState, scale int32) (tl, tr, br, bl int32) {
+	if state.standalone {
+		r := theme.MenuCardRadiusValue() * scale
+		return r, r, r, r
+	}
+	return cardCornerRadii(state.position, state.borderLeft, state.borderRight, scale)
 }
 
 // cardCornerRadii returns the per-corner radius for one card. Only the corners
@@ -7082,10 +7102,16 @@ func cardCornerRadii(position theme.BarPosition, borderLeft, borderRight bool, s
 // rectangle is expanded by the border width on those sides and clipped to the
 // card, so no line falls between the card and the bar or inside the screen
 // boundary. It runs after the content so no row or divider can overwrite it.
-func drawCardBorder(canvas *render.Canvas, card rect, position theme.BarPosition, borderLeft, borderRight bool, tl, tr, br, bl, border int32) {
+func drawCardBorder(canvas *render.Canvas, card rect, state *drawState, tl, tr, br, bl, border int32) {
 	if border <= 0 {
 		return
 	}
+	if state.standalone {
+		canvas.SetClip(card.x, card.y, card.w, card.h)
+		canvas.StrokeRoundRectCorners(card.x, card.y, card.w, card.h, tl, tr, br, bl, border, theme.MenuDivider)
+		return
+	}
+	position, borderLeft, borderRight := state.position, state.borderLeft, state.borderRight
 	x, y, w, h := card.x, card.y, card.w, card.h
 	if !borderLeft {
 		x -= border

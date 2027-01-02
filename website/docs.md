@@ -16,9 +16,9 @@ One native Wayland binary with a [built-in layout editor](https://vyrx-dev.githu
 
 - **Event-driven:** hide CPU, memory and disk and close their menus, and obar stops those checks until you open them again. The volume OSD still works when the speaker icon is hidden.
 
-- **Hot-reload TOML:** edit `~/.config/obar/config.toml` or drag modules right inside the bar.
+- **Hot-reload TOML:** edit `${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml` or arrange modules in the built-in layout editor.
 
-- **Low memory:** measured at **24.06 MiB** warm idle PSS with the full bar on Niri, and under **20 MiB** on headless Sway with the default layout ([measurements](https://vyrx-dev.github.io/obar/contributing.html#benchmarks)).
+- **Low memory:** measured at **24.06 MiB** warm idle PSS on Niri (`v0.1.0` final RC) and under **20 MiB** on headless Sway with the minimal default layout ([measurements](https://vyrx-dev.github.io/obar/contributing.html#benchmarks)).
 
 ## Alpha testing
 
@@ -60,13 +60,19 @@ Niri and Sway have been tested hands-on on real desktops. Other compositors and 
 
 No new features are planned. Focus is on reliability and low resource use; share suggestions in [Ideas](https://github.com/vyrx-dev/obar/discussions/categories/ideas).
 
+Sponsored by
+
+[Your brand here This slot is open · Contact me](mailto:theamit.969@gmail.com?subject=Sponsoring%20obar)
+
+[Your brand here This slot is open · Contact me](mailto:theamit.969@gmail.com?subject=Sponsoring%20obar)
+
+[Your brand here This slot is open · Contact me](mailto:theamit.969@gmail.com?subject=Sponsoring%20obar)
+
+[Your brand here This slot is open · Contact me](mailto:theamit.969@gmail.com?subject=Sponsoring%20obar)
+
 ## Support obar
 
-If something feels confusing, slow or broken, I’d love to hear about it. A bug report, a small fix or a clearer explanation in the docs all help.
-
-[Report a bug](https://github.com/vyrx-dev/obar/issues) · [Improve the docs](https://vyrx-dev.github.io/obar/contributing.html#documentation)
-
-Thanks for giving obar a little space on your desktop. :)
+Thanks for considering supporting me. It's completely optional, and I genuinely appreciate it. One of the best ways to support me is simply to use OBAR, share your experience, and tag me!
 
 # Installation
 
@@ -188,12 +194,12 @@ Install only what you use. Missing tools hide their module or show a placeholder
 | Battery & power | UPower; optional `powerprofilesctl` for power modes |
 | Wallpapers | `swaybg` to apply; optional ImageMagick for faster thumbnails |
 | Recording | `gpu-screen-recorder`, `wf-recorder` or `wl-screenrec` |
-| GitHub & AI | `gh` (`gh auth login`), `ai-usagebar` (`ai-usagebar detect`) |
+| GitHub & AI | `gh` (`gh auth login` with `notifications` scope), `ai-usagebar` (`ai-usagebar detect`) |
 | Links | `xdg-open` (`xdg-utils`) |
 
 # Configuration
 
-Edit `~/.config/obar/config.toml` and save to apply live. Invalid edits keep the previous config running.
+Edit `${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml` and save to apply live. Invalid edits keep the previous config running.
 
 ## Example config
 
@@ -319,7 +325,7 @@ progress = true
 paths = ["~/Downloads", "~/Desktop", "~/Music", "~/Pictures", "~/Videos"]
 
 [wallpaper]
-dir = "~/Pictures/Wallpapers"
+dir = "~/Pictures/Wallpapers" # resolved from XDG Pictures by default
 ```
 
 See [flags](https://vyrx-dev.github.io/obar/commands.html#flags) and [IPC commands](https://vyrx-dev.github.io/obar/commands.html#ipc).
@@ -368,13 +374,13 @@ Enable or move any module in `config.toml` or by right-clicking empty bar space 
 
 ## Workspaces and media
 
-### `workspaces` left · on by default
+### `workspaces`
 
-Click or scroll to switch workspaces (on `ext_workspace_manager_v1`, requires the compositor's `Activate` capability). Middle-click to switch between `"pills"` (default) and `"numbers"`, or set `bar.workspace_style` in `config.toml`.
+Click or scroll to switch workspaces (on `ext_workspace_manager_v1`, requires the compositor's `Activate` capability). Middle-click to switch between `"pills"` and `"numbers"`, or set `bar.workspace_style` in `config.toml`.
 
 **Requires:** Niri (`$NIRI_SOCKET`), Sway (`$SWAYSOCK`) or a compositor advertising `ext_workspace_manager_v1`.
 
-### `media` center · on by default
+### `media`
 
 Click for player controls and cover art, right-click to play/pause, or middle-click for icon-only mode (`media.compact = true`). Pin a player in the card or via `media.player`.
 
@@ -384,63 +390,63 @@ Click for player controls and cover art, right-click to play/pause, or middle-cl
 
 ## Recording and tray
 
-### `recording` right · on by default
+### `recording`
 
-Appears only while a screen recorder is running; click the red dot to stop it cleanly, or set `OBAR_RECORD_CMD` to run a custom command.
+Appears while a supported screen recorder is running; click the red dot to stop it cleanly, or set `OBAR_RECORD_CMD` to override the stop action while recording is active.
 
 **Requires:** `gpu-screen-recorder`, `wf-recorder` or `wl-screenrec`.
 
-### `tray` right · on by default
+### `tray`
 
-Starts as a hover drawer (`bar.tray_mode = "drawer"`); middle-click to switch to an always-visible row (`"normal"`). Pass `-tray-show-passive` to include passive icons.
+Set `bar.tray_mode` to `"drawer"` (expand on hover) or `"normal"` (always visible), or middle-click the tray to toggle. Pass `-tray-show-passive` to include passive icons.
 
 **Requires:** session D-Bus (StatusNotifierItem + dbusmenu).
 
 ## System and usage
 
-### `updates` left · on by default
+### `updates`
 
-Shows your distro icon and days since the last system upgrade. Right-click to show the age beside the icon (`modules.labels`) or middle-click for text mode (`modules.text`).
+Shows your distro icon and tracks days since the last system upgrade. Right-click to show the age beside the icon (`modules.labels`) or middle-click for text mode (`modules.text`).
 
 **Requires:** no external tools; reads native NixOS, Arch, Debian/Ubuntu, Fedora, Void or openSUSE upgrade logs.
 
 ![Updates card showing NixOS revision date and recent generations.](assets/screenshots/menu-updates.png)
 
-### `cpu` right · off by default
+### `cpu`
 
-Enable in the layout editor or add `"cpu"` to `modules.right`. Right-click for icon + percentage (`modules.labels`), middle-click for text-only (`modules.text`).
+Add `"cpu"` in `config.toml` or toggle it in the layout editor. Right-click for icon + percentage (`modules.labels`), middle-click for text-only (`modules.text`).
 
 **Requires:** no external tools (reads `/proc` and sysfs hwmon).
 
 ![CPU card showing total load, per-core bars, temperature and top processes.](assets/screenshots/menu-cpu.png)
 
-### `memory` right · off by default
+### `memory`
 
-Enable in the layout editor or add `"memory"` to `modules.right`. Right-click for icon + GiB (`modules.labels`), middle-click for text-only (`modules.text`).
+Add `"memory"` in `config.toml` or toggle it in the layout editor. Right-click for icon + GiB (`modules.labels`), middle-click for text-only (`modules.text`).
 
 **Requires:** no external tools (reads `/proc/meminfo`).
 
 ![Memory card showing RAM, swap and top memory processes.](assets/screenshots/menu-memory.png)
 
-### `disk` right · off by default
+### `disk`
 
-Enable in the layout editor or add `"disk"` to `modules.right`. Configure up to six folders in `disk.paths` (or set `disk.paths = []` to skip folder scanning).
+Add `"disk"` in `config.toml` or toggle it in the layout editor. Configure up to six folders in `disk.paths` (or set `disk.paths = []` to skip folder scanning).
 
 **Requires:** no external tools.
 
 ![Disk card showing root usage meter and top configured folders.](assets/screenshots/menu-disk.png)
 
-### `ai` right · off by default
+### `ai`
 
-Enable in the layout editor or add `"ai"` to `modules.right`. Right-click for icon + percentage, middle-click for text-only.
+Add `"ai"` in `config.toml` or toggle it in the layout editor. Right-click for icon + percentage, middle-click for text-only.
 
 **Requires:** `ai-usagebar` on `PATH` with accounts set up via `ai-usagebar detect`.
 
 ![AI usage card showing rolling and weekly quota bars.](assets/screenshots/menu-ai.png)
 
-### `github` right · off by default
+### `github`
 
-Enable in the layout editor or add `"github"` to `modules.right`. Right-click for unread count beside the icon; pass `-github=false` to disable for a session.
+Add `"github"` in `config.toml` or toggle it in the layout editor. Right-click for unread count beside the icon; pass `-github=false` to disable for a session.
 
 **Requires:** `gh` signed in with the `notifications` scope (`gh auth login`) and `xdg-open` to open links.
 
@@ -448,7 +454,7 @@ Enable in the layout editor or add `"github"` to `modules.right`. Right-click fo
 
 ## Connectivity and audio
 
-### `bluetooth` right · on by default
+### `bluetooth`
 
 Click to toggle power, pair or connect devices. Right-click to show the connected device name beside the icon (`modules.labels`).
 
@@ -456,7 +462,7 @@ Click to toggle power, pair or connect devices. Right-click to show the connecte
 
 ![Bluetooth card showing connected earbuds and available devices.](assets/screenshots/menu-bluetooth.png)
 
-### `wifi` right · on by default
+### `wifi`
 
 Click to scan, connect, enter WPA passwords or forget networks. Right-click to show the SSID beside the icon (`modules.labels`).
 
@@ -464,7 +470,7 @@ Click to scan, connect, enter WPA passwords or forget networks. Right-click to s
 
 ![Wi-Fi card showing connected and available networks.](assets/screenshots/menu-wifi.png)
 
-### `volume` right · on by default
+### `volume`
 
 Click for output, input and per-app controls, scroll to adjust volume, right-click to mute, or middle-click for text mode (`modules.text`).
 
@@ -474,15 +480,15 @@ Click for output, input and per-app controls, scroll to adjust volume, right-cli
 
 ## Battery and clock
 
-### `battery` right · on by default
+### `battery`
 
-Click for charge level, power profiles and charge limits. Right-click for icon + percentage (`modules.labels`), middle-click for text mode. See [Battery & power](https://vyrx-dev.github.io/obar/battery-power.html) for [profiles](https://vyrx-dev.github.io/obar/battery-power.html#profiles), [charge thresholds](https://vyrx-dev.github.io/obar/battery-power.html#threshold), [udev rules](https://vyrx-dev.github.io/obar/battery-power.html#udev), [fallbacks](https://vyrx-dev.github.io/obar/battery-power.html#degradation) and [verification](https://vyrx-dev.github.io/obar/battery-power.html#verify).
+Click for charge level, power profiles and charge limits. Right-click for icon + percentage (`modules.labels`), middle-click for text mode. See [Battery & power](https://vyrx-dev.github.io/obar/battery-power.html) for [profiles](https://vyrx-dev.github.io/obar/battery-power.html#profiles), [charge thresholds](https://vyrx-dev.github.io/obar/battery-power.html#threshold), [udev rules](https://vyrx-dev.github.io/obar/battery-power.html#udev) and [verification](https://vyrx-dev.github.io/obar/battery-power.html#verify).
 
 **Requires:** UPower; optional `powerprofilesctl` for power modes.
 
-![Top bar with the Battery menu open.](assets/screenshots/hero-battery.png)
+![Battery menu showing 78% charge, Balanced power mode and 80% charge limit.](assets/screenshots/menu-battery.png)
 
-### `clock` right · on by default
+### `clock`
 
 Left-click for the calendar, middle-click for the countdown timer (set `timer.progress = false` to hide the progress line), or right-click for the Notification Center.
 
@@ -494,9 +500,9 @@ Left-click for the calendar, middle-click for the countdown timer (set `timer.pr
 
 ## Wallpaper picker
 
-### `wallpaper` built-in picker
+### `wallpaper`
 
-Middle-click empty bar space or run `obar --wall` to search and apply images from `wallpaper.dir` (defaults to `~/Pictures/Wallpapers`; override with `-wallpaper-dir`).
+Middle-click empty bar space or run `obar --wall` to search and apply images from `wallpaper.dir` (resolves `<XDG Pictures>/Wallpapers`; override with `-wallpaper-dir`).
 
 **Requires:** `swaybg` to apply wallpapers; optional ImageMagick for faster thumbnails.
 
@@ -559,7 +565,7 @@ obar --menu timer
 obar --bar toggle          # show | hide | toggle
 obar --notify history      # open Notification Center
 obar --notify dismiss-all  # close active toasts
-obar --notify restore      # restore latest dismissed toast
+obar --notify restore      # restore newest retained history entry
 obar --notify dnd toggle   # on | off | toggle
 ```
 
@@ -657,21 +663,19 @@ Built-in `org.freedesktop.Notifications` daemon plus a transient brightness and 
 
 ## Notifications
 
-Stop any other notification daemon so obar can own `org.freedesktop.Notifications`. Up to four toasts show at once (hover pauses expiry; critical toasts stay until dismissed by default unless a client sets a positive timeout).
+Stop any other notification daemon so obar can own `org.freedesktop.Notifications`. Holds up to 4 visible toasts, 20 active entries and 30 history entries (hover pauses expiry; critical toasts stay until dismissed by default unless a client sets a positive timeout).
 
-![Two settled notifications below the top bar.](assets/screenshots/notification-strip.png)
+![Two settled notifications.](assets/screenshots/notification-strip.png)
 
 - **Notification Center & DND:** right-click the clock (or run `obar --notify history`) to view recent history, clear all or toggle Do Not Disturb.
 
-- **Native toasts:** audio device switches, power-profile changes, wallpaper applies and finished timer alarms post automatically (timer alarms bypass DND).
+- **Native toasts:** audio device switches, power-profile changes, wallpaper applies, GitHub activity and finished timer alarms post automatically (timer alarms bypass DND).
 
 ## Brightness and volume OSD
 
 Shows automatically when laptop backlight (`/sys/class/backlight`) or PipeWire volume changes, even if the volume module is hidden. Volume supports amplification up to 200%.
 
 ![Five OSD capsule states: volume 60%, brightness 60%, muted 60%, volume 0% and amplified 200%.](assets/screenshots/osd-states.png)
-
-All five OSD states shown together; only one appears at a time.
 
 ### External monitors
 
@@ -727,7 +731,7 @@ obar prefers a writable `/sys/class/power_supply/BAT*/charge_control_end_thresho
 
 ### Allow writing sysfs with udev
 
-If your laptop exposes `charge_control_end_threshold` owned by `root`, grant your group write access. This udev rule changes permissions only and does not set a fixed boot charge limit.
+If your laptop exposes `charge_control_end_threshold` owned by `root`, grant your group write access (replace `wheel` with your group if different). This udev rule changes permissions only and does not set a fixed boot charge limit.
 
 **udev rule (standard Linux and NixOS)**
 
@@ -801,7 +805,7 @@ Anchor your compositor blur rules to the four exact namespaces (`^obar$`, `^obar
 
 ## Charge limit permission denied
 
-Writable sysfs gives `60% | 80% | 100%`; UPower fallback gives a boolean toggle. Add the udev rule in [Battery & power](https://vyrx-dev.github.io/obar/battery-power.html#udev) if `charge_control_end_threshold` is not group-writable.
+Writable sysfs gives `60% | 80% | 100%`; UPower 1.90.5+ gives a two-choice control (hardware limit and `100%`, or `limit` and `full`) via `EnableChargeThreshold(bool)`. Add the udev rule in [Battery & power](https://vyrx-dev.github.io/obar/battery-power.html#udev) if sysfs is not group-writable, or verify your active session and PolicyKit agent if UPower denies the change.
 
 ## GitHub module hidden
 
@@ -851,7 +855,7 @@ Modules are compiled into obar in Go; there is no runtime plugin API so the even
 | Layer | Path | Role |
 | --- | --- | --- |
 | Renderer | `internal/modules/<name>.go` | Draw icon/text and return ink bounds, or `(0, 0)` when hidden. |
-| Schema | `internal/settings/settings.go` | Register ID in `ModuleIDs`, `DefaultModules`, `defaultSection` and optional `TextModuleIDs`. |
+| Schema | `internal/settings/settings.go` | Register ID in `ModuleIDs`, `DefaultModules()`, `defaultSection` and optional `TextModuleIDs`. |
 | Bar | `internal/bar/bar.go` | Add enum matching `settings.ModuleIDs` (`ModuleID.String()` reads it directly; do not maintain a separate string catalogue), snapshot, draw and hit box. |
 | Input & cards | `cmd/obar/` | Wire click target, `cardAction` / `cardCommands` / `cardActionForName` / `openMenuByName`, and demand in `cardDemand()` + `moduleLifecycle.plan`. |
 | Backend | `internal/<name>/` | Optional event-driven D-Bus, inotify, `poll(2)` or bounded CLI client. |
@@ -874,11 +878,11 @@ func DrawWeather(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft i
 
 ## Checklist
 
-1. Add the ID to `settings.ModuleIDs`, `DefaultModules`, `defaultSection` and optional `TextModuleIDs`.
+1. Add the ID to `settings.ModuleIDs`, `DefaultModules()`, `defaultSection` and optional `TextModuleIDs`.
 
 2. Add the matching enum, snapshot, draw call and hit-box helper in `internal/bar/bar.go`.
 
-3. Wire clicks, `cardAction`, `cardCommands`, `openMenuByName`, `cardDemand()` and `moduleLifecycle.plan` in `cmd/obar/`.
+3. Wire clicks, `cardAction`, `cardCommands`, `cardActionForName`, `openMenuByName`, `cardDemand()` and `moduleLifecycle.plan` in `cmd/obar/`.
 
 4. Keep backends event-driven (or on the shared `internal/system` tick), skip unchanged repaints and release closed-card resources.
 
@@ -909,6 +913,8 @@ See [Extending obar](https://vyrx-dev.github.io/obar/extending.html) for module 
 ```bash
 gofmt -l cmd internal
 CGO_ENABLED=1 go vet ./...
+CGO_ENABLED=1 go vet -tags nethttpomithttp2 ./...
+CGO_ENABLED=1 go build ./...
 CGO_ENABLED=1 go build -tags nethttpomithttp2 ./...
 TMPDIR=/tmp CGO_ENABLED=1 go test -race -count=1 ./...
 golangci-lint run ./...
@@ -925,16 +931,17 @@ python3 website/tools/export_docs.py
 python3 website/tools/export_docs.py --check
 python3 website/tools/check.py
 node --check website/assets/site.js
+git diff --check
 ```
 
 ## Measurements
 
 | Run | Condition | Idle PSS |
 | --- | --- | --- |
-| `v0.1.0` final RC | Full bar, warm idle 60 s (Niri) | 24.06 MiB |
-| Headless Sway 1.12 | Default layout, native Sway IPC | 19.72 MiB |
-| Headless Sway 1.12 | Default layout, `ext_workspace_manager_v1` | 19.63 MiB |
+| `v0.1.0` final RC | Warm idle 60 s, IPC & wallpaper restore (Niri) | 24.06 MiB |
+| Headless Sway 1.12 | Minimal default layout, native Sway IPC | 19.72 MiB |
+| Headless Sway 1.12 | Minimal default layout, `ext_workspace_manager_v1` | 19.63 MiB |
 
 ## Licensing and PRs
 
-obar is MIT licensed; third-party notices live in `LICENSES/` and `NOTICE` (never copy GPL-3.0 code). Work on a feature branch, use plain imperative commits and include an `## AI assistance` section in your PR description (or write “None”).
+obar is MIT licensed; third-party notices live in `LICENSES/` and `NOTICE` (never copy GPL-3.0 code). Work on a feature branch, use plain imperative commits and include an `## AI assistance` section naming the tool, model, what it helped with and how you verified it (or write “None”).

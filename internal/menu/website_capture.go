@@ -34,9 +34,10 @@ type WebsiteCard struct {
 	LayoutHeaderY int32
 }
 
-// RenderWebsiteCard renders a settled top-bar card attached flush under the bar
-// with no surface padding outside the card. anchor is the production layout
-// section anchor, which controls the card's edge borders and corner radii.
+// RenderWebsiteCard renders a settled standalone card with no surface padding
+// outside the card. anchor is the production layout section anchor, kept so
+// the card settles under the same section; standalone rounds all four corners
+// and keeps all four borders because no bar or screen edge is attached.
 // configure runs before layout so production card options are applied exactly
 // as the live caller applies them.
 func RenderWebsiteCard(width, maxHeight, scale int32, faces *render.FaceSet, anchor Anchor, header Header, items []Item, configure func(*Menu)) *WebsiteCard {
@@ -52,6 +53,7 @@ func RenderWebsiteCard(width, maxHeight, scale int32, faces *render.FaceSet, anc
 		placement:       theme.BarPlacement{Position: theme.BarTop, Height: theme.BarHeight},
 		background:      theme.MenuBackground,
 		anchor:          anchor,
+		standalone:      true,
 		hover:           -1,
 		actionHoverSlot: 0,
 		open:            true,
@@ -127,6 +129,7 @@ func RenderWebsiteCalendar(now time.Time, scale int32, faces *render.FaceSet, an
 		placement:       theme.BarPlacement{Position: theme.BarTop, Height: theme.BarHeight},
 		background:      theme.MenuBackground,
 		anchor:          anchor,
+		standalone:      true,
 		hover:           -1,
 		calendarHover:   -1,
 		actionHoverSlot: 0,
@@ -179,6 +182,7 @@ func RenderWebsiteLayout(scale int32, faces *render.FaceSet, entries []LayoutEnt
 		placement:       theme.BarPlacement{Position: theme.BarTop, Height: theme.BarHeight},
 		background:      theme.MenuBackground,
 		anchor:          AnchorCenter,
+		standalone:      true,
 		hover:           -1,
 		actionHoverSlot: 0,
 		open:            true,

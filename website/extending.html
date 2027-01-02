@@ -84,7 +84,7 @@
         <thead><tr><th>Layer</th><th>Path</th><th>Role</th></tr></thead>
         <tbody>
           <tr><td>Renderer</td><td><code>internal/modules/&lt;name&gt;.go</code></td><td>Draw icon/text and return ink bounds, or <code>(0, 0)</code> when hidden.</td></tr>
-          <tr><td>Schema</td><td><code>internal/settings/settings.go</code></td><td>Register ID in <code>ModuleIDs</code>, <code>DefaultModules</code>, <code>defaultSection</code> and optional <code>TextModuleIDs</code>.</td></tr>
+          <tr><td>Schema</td><td><code>internal/settings/settings.go</code></td><td>Register ID in <code>ModuleIDs</code>, <code>DefaultModules()</code>, <code>defaultSection</code> and optional <code>TextModuleIDs</code>.</td></tr>
           <tr><td>Bar</td><td><code>internal/bar/bar.go</code></td><td>Add enum matching <code>settings.ModuleIDs</code> (<code>ModuleID.String()</code> reads it directly; do not maintain a separate string catalogue), snapshot, draw and hit box.</td></tr>
           <tr><td>Input &amp; cards</td><td><code>cmd/obar/</code></td><td>Wire click target, <code>cardAction</code> / <code>cardCommands</code> / <code>cardActionForName</code> / <code>openMenuByName</code>, and demand in <code>cardDemand()</code> + <code>moduleLifecycle.plan</code>.</td></tr>
           <tr><td>Backend</td><td><code>internal/&lt;name&gt;/</code></td><td>Optional event-driven D-Bus, inotify, <code>poll(2)</code> or bounded CLI client.</td></tr>
@@ -109,9 +109,9 @@
 
     <h2 id="checklist">Checklist</h2>
     <ol>
-      <li id="schema">Add the ID to <code>settings.ModuleIDs</code>, <code>DefaultModules</code>, <code>defaultSection</code> and optional <code>TextModuleIDs</code>.</li>
+      <li id="schema">Add the ID to <code>settings.ModuleIDs</code>, <code>DefaultModules()</code>, <code>defaultSection</code> and optional <code>TextModuleIDs</code>.</li>
       <li id="bar">Add the matching enum, snapshot, draw call and hit-box helper in <code>internal/bar/bar.go</code>.</li>
-      <li id="input">Wire clicks, <code>cardAction</code>, <code>cardCommands</code>, <code>openMenuByName</code>, <code>cardDemand()</code> and <code>moduleLifecycle.plan</code> in <code>cmd/obar/</code>.</li>
+      <li id="input">Wire clicks, <code>cardAction</code>, <code>cardCommands</code>, <code>cardActionForName</code>, <code>openMenuByName</code>, <code>cardDemand()</code> and <code>moduleLifecycle.plan</code> in <code>cmd/obar/</code>.</li>
       <li id="backend">Keep backends event-driven (or on the shared <code>internal/system</code> tick), skip unchanged repaints and release closed-card resources.</li>
       <li id="tests">Add hermetic <code>-race</code> tests (private <code>dbus-daemon</code> or fake CLI shims, never host services) and check idle PSS with <code>scripts/measure-idle.sh</code>.</li>
     </ol>

@@ -135,8 +135,8 @@
       <ul>
         <li><strong>Single binary:</strong> bar, cards, layout editor, wallpaper picker, notification daemon and OSD in one Go executable.</li>
         <li><strong>Event-driven:</strong> hide CPU, memory and disk and close their menus, and obar stops those checks until you open them again. The volume OSD still works when the speaker icon is hidden.</li>
-        <li><strong>Hot-reload TOML:</strong> edit <code>~/.config/obar/config.toml</code> or drag modules right inside the bar.</li>
-        <li><strong>Low memory:</strong> measured at <strong>24.06 MiB</strong> warm idle PSS with the full bar on Niri, and under <strong>20 MiB</strong> on headless Sway with the default layout (<a href="contributing.html#benchmarks">measurements</a>).</li>
+        <li><strong>Hot-reload TOML:</strong> edit <code>${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml</code> or arrange modules in the built-in layout editor.</li>
+        <li><strong>Low memory:</strong> measured at <strong>24.06 MiB</strong> warm idle PSS on Niri (<code>v0.1.0</code> final RC) and under <strong>20 MiB</strong> on headless Sway with the minimal default layout (<a href="contributing.html#benchmarks">measurements</a>).</li>
       </ul>
     </section>
 
@@ -173,11 +173,58 @@
       <p>No new features are planned. Focus is on reliability and low resource use; share suggestions in <a href="https://github.com/vyrx-dev/obar/discussions/categories/ideas">Ideas <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>.</p>
     </section>
 
+    <section id="sponsors" class="overview-section" aria-labelledby="sponsors-title">
+      <div class="sponsor-box">
+        <div class="sponsor-box-head" id="sponsors-title">Sponsored by</div>
+        <div class="sponsor-grid">
+          <a class="sponsor-slot" href="mailto:theamit.969@gmail.com?subject=Sponsoring%20obar">
+            <span class="sponsor-slot-plus" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#plus"/></svg></span>
+            <span class="sponsor-slot-body">
+              <span class="sponsor-slot-title">Your brand here</span>
+              <span class="sponsor-slot-sub">This slot is open · Contact me</span>
+            </span>
+            <span class="sponsor-slot-arrow" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
+          </a>
+          <a class="sponsor-slot" href="mailto:theamit.969@gmail.com?subject=Sponsoring%20obar">
+            <span class="sponsor-slot-plus" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#plus"/></svg></span>
+            <span class="sponsor-slot-body">
+              <span class="sponsor-slot-title">Your brand here</span>
+              <span class="sponsor-slot-sub">This slot is open · Contact me</span>
+            </span>
+            <span class="sponsor-slot-arrow" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
+          </a>
+          <a class="sponsor-slot" href="mailto:theamit.969@gmail.com?subject=Sponsoring%20obar">
+            <span class="sponsor-slot-plus" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#plus"/></svg></span>
+            <span class="sponsor-slot-body">
+              <span class="sponsor-slot-title">Your brand here</span>
+              <span class="sponsor-slot-sub">This slot is open · Contact me</span>
+            </span>
+            <span class="sponsor-slot-arrow" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
+          </a>
+          <a class="sponsor-slot" href="mailto:theamit.969@gmail.com?subject=Sponsoring%20obar">
+            <span class="sponsor-slot-plus" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#plus"/></svg></span>
+            <span class="sponsor-slot-body">
+              <span class="sponsor-slot-title">Your brand here</span>
+              <span class="sponsor-slot-sub">This slot is open · Contact me</span>
+            </span>
+            <span class="sponsor-slot-arrow" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
+          </a>
+        </div>
+      </div>
+    </section>
+
     <section id="supporters" class="overview-section" aria-labelledby="supporters-title">
       <h2 id="supporters-title">Support obar</h2>
-      <p>If something feels confusing, slow or broken, I’d love to hear about it. A bug report, a small fix or a clearer explanation in the docs all help.</p>
-      <p><a href="https://github.com/vyrx-dev/obar/issues">Report a bug <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> · <a href="contributing.html#documentation">Improve the docs</a><span class="md-skip"> · </span><button class="text-link" type="button" data-sponsor-open>Other ways to help</button></p>
-      <p>Thanks for giving obar a little space on your desktop. :)</p>
+      <p>Thanks for considering supporting me. It's completely optional, and I genuinely appreciate it. One of the best ways to support me is simply to use OBAR, share your experience, and tag me!</p>
+      <div class="support-row md-skip">
+        <a class="support-icon-link" href="https://buymeacoffee.com/vyrx" target="_blank" rel="noopener noreferrer" aria-label="Buy Me a Coffee" title="Buy Me a Coffee">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#coffee"/></svg>
+        </a>
+        <a class="support-icon-link" href="https://github.com/sponsors/vyrx-dev" target="_blank" rel="noopener noreferrer" aria-label="GitHub Sponsors" title="GitHub Sponsors">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#github"/></svg>
+        </a>
+        <button class="text-link" type="button" data-sponsor-open>Other ways to help</button>
+      </div>
     </section>
   </main>
 </div>

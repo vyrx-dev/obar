@@ -109,8 +109,6 @@ SCREENSHOTS = [
     "bar-left.png",
     "bar-right.png",
     "bar.png",
-    "hero-battery-mobile.png",
-    "hero-battery.png",
     "menu-ai.png",
     "menu-battery.png",
     "menu-bluetooth.png",
