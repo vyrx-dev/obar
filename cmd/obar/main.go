@@ -1263,7 +1263,7 @@ func main() {
 	// The OSD is one lazy overlay layer per output; nothing is created at
 	// startup and the group owns no timer until it shows. fonts loads the bar
 	// faces on first use and keeps card-only faces for later cards.
-	fonts := newFontLoader(render.LoadFace)
+	fonts := newSystemFontLoader()
 	osdGroup := osd.NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, level osd.Level) (osd.Surface, error) {
 		faces, err := fonts.facesFor(info.Scale)
 		if err != nil {

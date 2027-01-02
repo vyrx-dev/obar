@@ -275,8 +275,8 @@ func TestFontLoaderFailedOptionalLoadIsNegativelyCachedAndLoggedOnce(t *testing.
 	if notify == nil {
 		t.Fatal("notifyFacesFor(1) returned nil")
 	}
-	if notify.Title != nil {
-		t.Fatal("failed title face should be nil")
+	if notify.Title != notify.Bold {
+		t.Fatalf("failed title face should fall back to Bold (%p), got %p", notify.Bold, notify.Title)
 	}
 	if loader.count(titleKey) != 1 {
 		t.Fatalf("failed title loader count = %d, want 1", loader.count(titleKey))
@@ -344,5 +344,94 @@ func TestFontLoaderScalesFacesByOutputScale(t *testing.T) {
 		if loader.count(key) != 1 {
 			t.Errorf("loader count for %+v = %d, want 1", key, loader.count(key))
 		}
+	}
+}
+
+func TestFontLoaderNormalizesNonPositiveScale(t *testing.T) {
+	loader := newRecordingFaceLoader()
+	fonts := newFontLoader(loader.load)
+
+	barZero, err := fonts.facesFor(0)
+	if err != nil {
+		t.Fatalf("facesFor(0): %v", err)
+	}
+	barNeg, err := fonts.facesFor(-3)
+	if err != nil {
+		t.Fatalf("facesFor(-3): %v", err)
+	}
+	barOne, err := fonts.facesFor(1)
+	if err != nil {
+		t.Fatalf("facesFor(1): %v", err)
+	}
+	if barZero != barOne || barNeg != barOne {
+		t.Fatal("nonpositive scales did not share scale 1 FaceSet")
+	}
+	if fonts.notifyFacesFor(0) != fonts.notifyFacesFor(1) {
+		t.Fatal("notifyFacesFor(0) did not share scale 1 FaceSet")
+	}
+	if fonts.cardFacesFor(-1) != fonts.cardFacesFor(1) {
+		t.Fatal("cardFacesFor(-1) did not share scale 1 FaceSet")
+	}
+}
+
+func TestFontLoaderNotifyTitleFallsBackToPrimaryWhenBoldMissing(t *testing.T) {
+	loader := newRecordingFaceLoader()
+	loader.errs[faceKey{theme.ModuleFontPattern, theme.FontSize}] = errors.New("no semibold")
+	loader.errs[faceKey{theme.ModuleFontPattern, 13}] = errors.New("no 13px semibold")
+	fonts := newFontLoader(loader.load)
+	fonts.logf = func(string, ...any) {}
+
+	notify := fonts.notifyFacesFor(1)
+	if notify == nil {
+		t.Fatal("notifyFacesFor(1) returned nil")
+	}
+	if notify.Title != notify.Primary {
+		t.Fatalf("notify Title = %p, want Primary %p when Bold is missing", notify.Title, notify.Primary)
+	}
+}
+
+func TestFontLoaderSourceCachingSkipsResolveOnInteractivePaths(t *testing.T) {
+	resolveCalls := 0
+	openCalls := 0
+	allowResolve := true
+
+	fonts := newSourceFontLoader(
+		func(pattern string, sizePx float64) (render.FaceSource, error) {
+			if !allowResolve {
+				t.Fatalf("unexpected interactive resolve(%q, %.0f) after startup", pattern, sizePx)
+			}
+			resolveCalls++
+			return render.FaceSource{}, nil
+		},
+		func(_ render.FaceSource, _ float64) (*render.Face, error) {
+			openCalls++
+			return &render.Face{}, nil
+		},
+	)
+
+	if _, err := fonts.facesFor(1); err != nil {
+		t.Fatalf("facesFor(1): %v", err)
+	}
+	if resolveCalls != 3 {
+		t.Fatalf("startup resolve calls = %d, want 3 (one per pattern)", resolveCalls)
+	}
+	if openCalls != 5 {
+		t.Fatalf("startup open calls = %d, want 5", openCalls)
+	}
+
+	// Simulate fc-match becoming slow/unavailable after startup: interactive
+	// notify/card/HiDPI font opens must never re-invoke resolve.
+	allowResolve = false
+	if notify := fonts.notifyFacesFor(1); notify == nil || notify.Title == nil {
+		t.Fatalf("notifyFacesFor(1) = %+v", notify)
+	}
+	if card := fonts.cardFacesFor(1); card == nil || card.Large == nil || card.Placeholder == nil {
+		t.Fatalf("cardFacesFor(1) = %+v", card)
+	}
+	if bar2, err := fonts.facesFor(2); err != nil || bar2.Primary == nil {
+		t.Fatalf("facesFor(2) = %+v, %v", bar2, err)
+	}
+	if resolveCalls != 3 {
+		t.Fatalf("interactive resolve calls = %d, want 3", resolveCalls)
 	}
 }

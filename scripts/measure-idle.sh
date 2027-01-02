@@ -22,7 +22,10 @@
 #   OBAR_BIN=/path/to/obar    Measure an existing binary instead of building.
 #   OBAR_BENCH_SETTLE=12      Seconds to wait after first frame (default: 12).
 #   OBAR_BENCH_INTERVAL=60    Idle measurement window in seconds (default: 60).
-#   OBAR_BENCH_ARGS=""        Extra flags passed to obar (e.g. "-position top").
+#   OBAR_BENCH_ARGS=""        Whitespace-separated extra flags passed to obar
+#                             (e.g. "-position top"). Use --wallpaper-dir PATH
+#                             instead when a path contains spaces; --wallpaper-dir
+#                             takes precedence over OBAR_BENCH_ARGS.
 set -euo pipefail
 
 usage() {
@@ -41,6 +44,7 @@ Options:
   --settle SEC          Settle time after first frame in seconds (default: 12)
   --interval SEC        Idle measurement window in seconds (default: 60)
   --wallpaper-dir PATH  Wallpaper directory to scan instead of the empty temp dir
+                        (takes precedence over OBAR_BENCH_ARGS; supports spaces)
   -h, --help            Show this help text
 EOF
 }
@@ -182,12 +186,10 @@ has_wallpaper_dir_arg() {
 # Launch with completely isolated XDG state so user config/cache/state are never touched.
 read -r -a extra_args <<< "${OBAR_BENCH_ARGS:-}"
 obar_args=("${extra_args[@]}")
-if [ "${#extra_args[@]}" -eq 0 ] || ! has_wallpaper_dir_arg "${extra_args[@]}"; then
-  if [ -n "$wallpaper_dir" ]; then
-    obar_args=(-wallpaper-dir "$wallpaper_dir" "${extra_args[@]}")
-  else
-    obar_args=(-wallpaper-dir "$tmp_dir/wallpapers" "${extra_args[@]}")
-  fi
+if [ -n "$wallpaper_dir" ]; then
+  obar_args=("${extra_args[@]}" -wallpaper-dir "$wallpaper_dir")
+elif [ "${#extra_args[@]}" -eq 0 ] || ! has_wallpaper_dir_arg "${extra_args[@]}"; then
+  obar_args=(-wallpaper-dir "$tmp_dir/wallpapers" "${extra_args[@]}")
 fi
 XDG_CONFIG_HOME="$tmp_dir/config" \
 XDG_CACHE_HOME="$tmp_dir/cache" \

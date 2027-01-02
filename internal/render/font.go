@@ -57,22 +57,58 @@ type Face struct {
 	cache  map[rune]*glyph
 }
 
+// FaceSource identifies a resolved font file or embedded fallback so extra
+// pixel sizes of the same family can open directly in-process without spawning
+// fc-match again on interactive paths.
+type FaceSource struct {
+	pattern string
+	path    string
+	index   int
+	bundled string
+}
+
+// ResolveFaceSource resolves a fontconfig pattern or path once and records
+// either the matched on-disk face or the embedded fallback subset.
+func ResolveFaceSource(pattern string, sizePx float64) (FaceSource, error) {
+	resolved, index, err := ResolveFacePath(pattern, sizePx)
+	if err == nil {
+		return FaceSource{pattern: pattern, path: resolved, index: index}, nil
+	}
+	if data := bundledFont(pattern); data != "" {
+		return FaceSource{pattern: pattern, bundled: data}, nil
+	}
+	return FaceSource{}, err
+}
+
+// OpenFaceSource opens an already-resolved font source at sizePx physical
+// pixels without spawning fc-match. If opening an on-disk face fails, it falls
+// back to the embedded subset when one exists for the pattern.
+func OpenFaceSource(src FaceSource, sizePx float64) (*Face, error) {
+	if src.path != "" {
+		f, err := openFace(src.path, src.index, sizePx, "")
+		if err == nil {
+			return f, nil
+		}
+		if data := bundledFont(src.pattern); data != "" {
+			return openFace(src.pattern, 0, sizePx, data)
+		}
+		return nil, err
+	}
+	if src.bundled != "" {
+		return openFace(src.pattern, 0, sizePx, src.bundled)
+	}
+	return nil, fmt.Errorf("empty font source for %q", src.pattern)
+}
+
 // LoadFace opens a font path or a fontconfig pattern (resolved through
 // fc-match once) at sizePx physical pixels. For a collection, the matched face
 // index is preserved instead of always opening face 0.
 func LoadFace(path string, sizePx float64) (*Face, error) {
-	resolved, index, err := ResolveFacePath(path, sizePx)
-	if err == nil {
-		f, openErr := openFace(resolved, index, sizePx, "")
-		if openErr == nil {
-			return f, nil
-		}
-		err = openErr
+	src, err := ResolveFaceSource(path, sizePx)
+	if err != nil {
+		return nil, err
 	}
-	if data := bundledFont(path); data != "" {
-		return openFace(path, 0, sizePx, data)
-	}
-	return nil, err
+	return OpenFaceSource(src, sizePx)
 }
 
 func openFace(path string, index int, sizePx float64, data string) (*Face, error) {

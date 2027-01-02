@@ -22,24 +22,43 @@ type faceEntry struct {
 	logged bool
 }
 
-// fontLoader caches FreeType faces by (pattern, pixels), including failed
-// lookups, and builds immutable FaceSets on demand. A face is never loaded
-// twice for the same key, and a failed optional load is reported once.
+type sourceEntry struct {
+	source render.FaceSource
+	err    error
+}
+
+// fontLoader resolves each font pattern once and caches FreeType faces by
+// (pattern, pixels), including failed lookups, building immutable FaceSets on
+// demand. Resolving each pattern once at startup keeps lazy card and
+// notification face opens strictly in-process with zero fc-match subprocesses
+// on interactive or IPC paths.
 type fontLoader struct {
-	load func(pattern string, sizePx float64) (*render.Face, error)
-	logf func(format string, args ...any)
+	resolve func(pattern string, sizePx float64) (render.FaceSource, error)
+	open    func(src render.FaceSource, sizePx float64) (*render.Face, error)
+	load    func(pattern string, sizePx float64) (*render.Face, error)
+	logf    func(format string, args ...any)
 
 	mu      sync.Mutex
+	sources map[string]*sourceEntry
 	entries map[faceKey]*faceEntry
 	bars    map[int32]*render.FaceSet
 	notify  map[int32]*render.FaceSet
 	cards   map[int32]*render.FaceSet
 }
 
-func newFontLoader(load func(pattern string, sizePx float64) (*render.Face, error)) *fontLoader {
+func newSystemFontLoader() *fontLoader {
+	return newSourceFontLoader(render.ResolveFaceSource, render.OpenFaceSource)
+}
+
+func newSourceFontLoader(
+	resolve func(pattern string, sizePx float64) (render.FaceSource, error),
+	open func(src render.FaceSource, sizePx float64) (*render.Face, error),
+) *fontLoader {
 	return &fontLoader{
-		load:    load,
+		resolve: resolve,
+		open:    open,
 		logf:    log.Printf,
+		sources: make(map[string]*sourceEntry),
 		entries: make(map[faceKey]*faceEntry),
 		bars:    make(map[int32]*render.FaceSet),
 		notify:  make(map[int32]*render.FaceSet),
@@ -47,12 +66,54 @@ func newFontLoader(load func(pattern string, sizePx float64) (*render.Face, erro
 	}
 }
 
+func newFontLoader(load func(pattern string, sizePx float64) (*render.Face, error)) *fontLoader {
+	return &fontLoader{
+		load:    load,
+		logf:    log.Printf,
+		sources: make(map[string]*sourceEntry),
+		entries: make(map[faceKey]*faceEntry),
+		bars:    make(map[int32]*render.FaceSet),
+		notify:  make(map[int32]*render.FaceSet),
+		cards:   make(map[int32]*render.FaceSet),
+	}
+}
+
+func normalizeFontScale(scale int32) int32 {
+	if scale < 1 {
+		return 1
+	}
+	return scale
+}
+
+func (l *fontLoader) source(pattern string, pixels int32) *sourceEntry {
+	if s, ok := l.sources[pattern]; ok {
+		return s
+	}
+	src, err := l.resolve(pattern, float64(pixels))
+	s := &sourceEntry{source: src, err: err}
+	l.sources[pattern] = s
+	return s
+}
+
 func (l *fontLoader) entry(pattern string, pixels int32) *faceEntry {
 	key := faceKey{pattern: pattern, pixels: pixels}
 	if e, ok := l.entries[key]; ok {
 		return e
 	}
-	face, err := l.load(pattern, float64(pixels))
+	var (
+		face *render.Face
+		err  error
+	)
+	if l.resolve != nil && l.open != nil {
+		s := l.source(pattern, pixels)
+		if s.err != nil {
+			err = s.err
+		} else {
+			face, err = l.open(s.source, float64(pixels))
+		}
+	} else {
+		face, err = l.load(pattern, float64(pixels))
+	}
 	if err != nil {
 		face = nil
 	}
@@ -84,12 +145,14 @@ func (l *fontLoader) optional(pattern string, pixels int32, format string) *rend
 // bar, modules and OSD draw: Primary, Bold, Fallback/EventIcon, Icon and
 // Chevron. Card and notification faces stay nil until their sets are built.
 func (l *fontLoader) facesFor(scale int32) (*render.FaceSet, error) {
+	scale = normalizeFontScale(scale)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.facesForLocked(scale)
 }
 
 func (l *fontLoader) facesForLocked(scale int32) (*render.FaceSet, error) {
+	scale = normalizeFontScale(scale)
 	if faces, ok := l.bars[scale]; ok {
 		return faces, nil
 	}
@@ -114,8 +177,10 @@ func (l *fontLoader) facesForLocked(scale int32) (*render.FaceSet, error) {
 }
 
 // notifyFacesFor returns an immutable FaceSet for notification strips. It
-// shares the bar's faces and lazily adds only the 13 px title face.
+// shares the bar's faces and lazily adds only the 13 px title face, falling
+// back to the 12 px bold or primary face if the 13 px title fails to open.
 func (l *fontLoader) notifyFacesFor(scale int32) *render.FaceSet {
+	scale = normalizeFontScale(scale)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if faces, ok := l.notify[scale]; ok {
@@ -127,8 +192,16 @@ func (l *fontLoader) notifyFacesFor(scale int32) *render.FaceSet {
 		return nil
 	}
 	faces := *base
-	faces.Title = l.optional(theme.ModuleFontPattern, 13*scale,
+	title := l.optional(theme.ModuleFontPattern, 13*scale,
 		"obar: notification title font: %v (using 12 px)")
+	if title == nil {
+		if base.Bold != nil {
+			title = base.Bold
+		} else {
+			title = base.Primary
+		}
+	}
+	faces.Title = title
 	l.notify[scale] = &faces
 	return &faces
 }
@@ -137,6 +210,7 @@ func (l *fontLoader) notifyFacesFor(scale int32) *render.FaceSet {
 // bar's faces and any face already loaded for notifications, and lazily adds
 // the remaining card-only sizes.
 func (l *fontLoader) cardFacesFor(scale int32) *render.FaceSet {
+	scale = normalizeFontScale(scale)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if faces, ok := l.cards[scale]; ok {
