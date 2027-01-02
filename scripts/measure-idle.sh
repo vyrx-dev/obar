@@ -183,11 +183,32 @@ has_wallpaper_dir_arg() {
   return 1
 }
 
+# strip_wallpaper_dir_args copies every argument except -wallpaper-dir /
+# --wallpaper-dir (and their values) into stripped_args so an explicit
+# --wallpaper-dir CLI override replaces any OBAR_BENCH_ARGS wallpaper flag
+# instead of accumulating both directories in obar.
+strip_wallpaper_dir_args() {
+  stripped_args=()
+  local skip_next=0 arg
+  for arg in "$@"; do
+    if [ "$skip_next" -eq 1 ]; then
+      skip_next=0
+      continue
+    fi
+    case "$arg" in
+      -wallpaper-dir|--wallpaper-dir) skip_next=1 ;;
+      -wallpaper-dir=*|--wallpaper-dir=*) ;;
+      *) stripped_args+=("$arg") ;;
+    esac
+  done
+}
+
 # Launch with completely isolated XDG state so user config/cache/state are never touched.
 read -r -a extra_args <<< "${OBAR_BENCH_ARGS:-}"
 obar_args=("${extra_args[@]}")
 if [ -n "$wallpaper_dir" ]; then
-  obar_args=("${extra_args[@]}" -wallpaper-dir "$wallpaper_dir")
+  strip_wallpaper_dir_args "${extra_args[@]}"
+  obar_args=("${stripped_args[@]}" -wallpaper-dir "$wallpaper_dir")
 elif [ "${#extra_args[@]}" -eq 0 ] || ! has_wallpaper_dir_arg "${extra_args[@]}"; then
   obar_args=(-wallpaper-dir "$tmp_dir/wallpapers" "${extra_args[@]}")
 fi
