@@ -408,26 +408,64 @@ func websiteDiskCard(faces *render.FaceSet) *menu.WebsiteCard {
 }
 
 func websiteAICard(faces *render.FaceSet, now time.Time) *menu.WebsiteCard {
-	fetchedAt := now.Add(-2 * time.Minute)
-	rollingReset := now.Add(2*time.Hour + 13*time.Minute)
-	weeklyReset := now.Add(4*24*time.Hour + 6*time.Hour)
+	fetchedAt := now.Add(-15 * time.Second)
 	rollingWindow := int64(5 * time.Hour / time.Second)
 	weeklyWindow := int64(7 * 24 * time.Hour / time.Second)
+	monthlyWindow := int64(30 * 24 * time.Hour / time.Second)
+
+	codexRollingReset := now.Add(2*time.Hour + 9*time.Minute)
+	codexWeeklyReset := now.Add(3*24*time.Hour + 2*time.Hour + 56*time.Minute)
+	geminiRollingReset := now.Add(1*time.Hour + 1*time.Minute)
+	geminiWeeklyReset := now.Add(6*24*time.Hour + 6*time.Hour + 12*time.Minute)
+	claudeWeeklyReset := now.Add(22*time.Hour + 28*time.Minute)
+	opencodeRollingReset := now.Add(2*time.Hour + 7*time.Minute)
+	opencodeWeeklyReset := now.Add(3*time.Hour + 55*time.Minute)
+	opencodeMonthlyReset := now.Add(3*24*time.Hour + 8*time.Hour + 1*time.Minute)
+
 	report := aiusage.Report{
 		SchemaVersion: 1,
-		Entries: []aiusage.Entry{{
-			ID:          "alder@fixture",
-			DisplayName: "Alder",
-			Name:        "Alder",
-			Brand:       "alder",
-			Plan:        "Studio",
-			Status:      "ready",
-			FetchedAt:   &fetchedAt,
-			Metrics: []aiusage.Metric{
-				{Label: "rolling", Percent: 18, ResetAt: &rollingReset, WindowSecs: &rollingWindow},
-				{Label: "weekly", Percent: 42, ResetAt: &weeklyReset, WindowSecs: &weeklyWindow},
+		Entries: []aiusage.Entry{
+			{
+				ID:          "codex@fixture",
+				DisplayName: "Codex",
+				Name:        "Codex",
+				Brand:       "openai",
+				Plan:        "ChatGPT Plus",
+				Status:      "ready",
+				FetchedAt:   &fetchedAt,
+				Metrics: []aiusage.Metric{
+					{Label: "rolling", Percent: 100, ResetAt: &codexRollingReset, WindowSecs: &rollingWindow},
+					{Label: "weekly", Percent: 29, ResetAt: &codexWeeklyReset, WindowSecs: &weeklyWindow},
+				},
 			},
-		}},
+			{
+				ID:          "antigravity@fixture",
+				DisplayName: "Antigravity",
+				Name:        "Antigravity",
+				Brand:       "antigravity",
+				Status:      "ready",
+				FetchedAt:   &fetchedAt,
+				Metrics: []aiusage.Metric{
+					{Label: "Gemini", Percent: 84, ResetAt: &geminiRollingReset, WindowSecs: &rollingWindow},
+					{Label: "Gemini", Percent: 46, ResetAt: &geminiWeeklyReset, WindowSecs: &weeklyWindow},
+					{Label: "Claude & GPT OSS", Percent: 0, WindowSecs: &rollingWindow},
+					{Label: "Claude & GPT OSS", Percent: 67, ResetAt: &claudeWeeklyReset, WindowSecs: &weeklyWindow},
+				},
+			},
+			{
+				ID:          "opencode-go@fixture",
+				DisplayName: "OpenCode Go",
+				Name:        "OpenCode Go",
+				Brand:       "opencode-go",
+				Status:      "ready",
+				FetchedAt:   &fetchedAt,
+				Metrics: []aiusage.Metric{
+					{Label: "rolling", Percent: 11, ResetAt: &opencodeRollingReset, WindowSecs: &rollingWindow},
+					{Label: "weekly", Percent: 49, ResetAt: &opencodeWeeklyReset, WindowSecs: &weeklyWindow},
+					{Label: "monthly", Percent: 24, ResetAt: &opencodeMonthlyReset, WindowSecs: &monthlyWindow},
+				},
+			},
+		},
 	}
 	header, items := aiMenuItems(aiCardView{report: report, now: now})
 	return menu.RenderWebsiteCard(theme.AIMenuWidth, theme.AIMenuMaxHeight, websiteCaptureScale,

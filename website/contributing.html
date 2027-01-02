@@ -79,13 +79,52 @@
     </header>
 
     <h2 id="invariants">Core invariants</h2>
-    <ul id="architecture">
+    <ul>
       <li><strong>Single theme source:</strong> keep colours, radii, spacing and durations in <code>internal/theme/theme.go</code>.</li>
       <li><strong>Event-driven idle:</strong> use D-Bus signals, inotify, <code>poll(2)</code> or compositor events. No per-module polling loops; closed cards, hidden OSDs and empty notification strips hold zero timers and zero buffers; unchanged snapshots skip repaints.</li>
-      <li id="packages"><strong>Wayland thread safety:</strong> hold <code>Client.WlLock()</code> around Wayland requests and proxy lookups; keep <code>ReadMsg()</code> outside the lock; serialize FreeType calls on <code>ftMu</code>.</li>
+      <li id="packages"><strong>Wayland thread safety:</strong> hold <code>Client.WlLock()</code> around Wayland requests and proxy lookups; keep <code>ReadMsg()</code> outside the lock; serialize FreeType calls on <code>ftMu</code> (<a href="blur.html#render-pipeline">render pipeline diagram</a>).</li>
       <li><strong>Fail quietly:</strong> a missing optional service hides its module or shows a placeholder and logs once.</li>
       <li id="skills"><strong>Bounded I/O:</strong> pass <code>exec.CommandContext</code> timeouts on subprocesses, cap <code>config.toml</code> at 1 MiB and IPC lines at 4096 bytes.</li>
     </ul>
+
+    <h2 id="architecture">Backend architecture</h2>
+    <p>Every backend is event-driven or rides the shared <code>internal/system</code> worker, and optional clients run only while demanded by a visible module or an open IPC card. Click the diagram to inspect it full-size.</p>
+    <figure class="arch-figure" id="backend-diagram">
+      <button class="arch-trigger" type="button" data-lightbox-src="assets/diagrams/backend-lifecycle.webp" data-lightbox-title="OBAR backend &amp; lifecycle" data-lightbox-alt="Hand-drawn architecture diagram of the OBAR backend: Wayland + IPC and config.toml (via inotify) feed the Main select loop, which drives the Demand planner (layout + cards) to start or stop Event-driven backends (D-Bus signals, inotify + poll, Shared /proc tick) while keeping Shared services always on; updates pass through the Snapshot gate and wake the Main select loop only when state changed." aria-label="Open full-size OBAR backend and lifecycle diagram">
+        <img src="assets/diagrams/backend-lifecycle.webp" width="1248" height="832" loading="lazy" decoding="async" alt="Hand-drawn architecture diagram of the OBAR backend: Wayland + IPC and config.toml (via inotify) feed the Main select loop, which drives the Demand planner (layout + cards) to start or stop Event-driven backends (D-Bus signals, inotify + poll, Shared /proc tick) while keeping Shared services always on; updates pass through the Snapshot gate and wake the Main select loop only when state changed.">
+        <span class="arch-expand md-skip" aria-hidden="true">Click to expand</span>
+      </button>
+    </figure>
+    <dl class="arch-key">
+      <div>
+        <dt>Wayland + IPC</dt>
+        <dd>Startup takes a display-scoped <code>flock</code> on <code>obar-$WAYLAND_DISPLAY.sock.instance</code>, opens the Unix IPC socket (<code>--menu</code>, <code>--bar</code>, <code>--notify</code>, <code>--wall</code>, <code>--osd</code>) and receives Wayland output, pointer and keyboard events.</dd>
+      </div>
+      <div>
+        <dt>config.toml (inotify)</dt>
+        <dd><code>internal/settings</code> watches the config directory with <code>inotify</code> (60 ms debounce) before the first read and writes interactive edits via an atomic comment-preserving TOML patch.</dd>
+      </div>
+      <div>
+        <dt>Main select loop</dt>
+        <dd>Single owner of bar state, open menus and overlay timers in <code>cmd/obar/main.go</code>. Off-loop workers send wakeups or result channels back into this loop rather than mutating UI state directly.</dd>
+      </div>
+      <div>
+        <dt>Demand planner</dt>
+        <dd><code>cmd/obar/lifecycle.go</code> unions visible bar modules with open IPC cards (<code>cardDemand()</code>) and diffs against running backends via <code>moduleLifecycle.plan</code>. Reordering modules starts or stops nothing.</dd>
+      </div>
+      <div>
+        <dt>Event-driven backends</dt>
+        <dd>Optional clients start and stop on demand: D-Bus signals (UPower, NetworkManager, BlueZ, MPRIS, StatusNotifierItem), kernel watches (<code>inotify</code> update tracker, <code>/sys/class/backlight</code> <code>poll(2)</code>) and the shared <code>/proc</code> tick (2 s CPU/memory/recording, 30 s disk) plus bounded CLI adapters (<code>gh</code>, <code>ai-usagebar</code>, <code>powerprofilesctl</code>, detached <code>swaybg</code>).</dd>
+      </div>
+      <div>
+        <dt>Shared services</dt>
+        <dd>Stay active regardless of bar layout: PipeWire audio (for the volume OSD and device-switch toasts), workspace backend (<code>$NIRI_SOCKET</code>, <code>$SWAYSOCK</code> or <code>ext_workspace_manager_v1</code>), built-in <code>org.freedesktop.Notifications</code> daemon and <code>systemd-logind</code> resume watch.</dd>
+      </div>
+      <div>
+        <dt>Snapshot gate</dt>
+        <dd>Coalesced updates are diffed against the last rendered snapshot; unchanged state skips repainting, and changed surfaces enter the <a href="blur.html#render-pipeline">render and Wayland surface pipeline</a>.</dd>
+      </div>
+    </dl>
     <p>See <a id="extending" href="extending.html">Extending obar</a> for module wiring (<a id="extending-anatomy" href="extending.html#anatomy">anatomy</a>, <a id="extending-renderer" href="extending.html#renderer">renderer</a>, <a id="extending-schema" href="extending.html#schema">schema</a>, <a id="extending-bar" href="extending.html#bar">bar</a>, <a id="extending-input" href="extending.html#input">input</a>, <a id="extending-backend" href="extending.html#backend">backend</a>, <a id="extending-tests" href="extending.html#tests">tests</a>, <a id="extending-checklist" href="extending.html#checklist">checklist</a>).</p>
 
     <h2 id="build">Build and verify</h2>
@@ -139,6 +178,7 @@ git diff --check</code></pre>
     <p class="toc-label">On this page</p>
     <nav>
       <a href="#invariants">Core invariants</a>
+      <a href="#architecture">Backend architecture</a>
       <a href="#build">Build &amp; verify</a>
       <a href="#documentation">Website checks</a>
       <a href="#benchmarks">Measurements</a>

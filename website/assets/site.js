@@ -70,10 +70,10 @@
   var drawerButtons = document.querySelectorAll("[data-drawer-toggle]");
   var drawerClose = document.querySelector("[data-drawer-close]");
   var mobileQuery = window.matchMedia("(max-width: 940px)");
-  var overlayState = { drawer: false, modal: false };
+  var overlayState = { drawer: false, modal: false, lightbox: false };
 
   function syncScrollLock() {
-    var locked = overlayState.drawer || overlayState.modal;
+    var locked = overlayState.drawer || overlayState.modal || overlayState.lightbox;
     document.body.style.overflow = locked ? "hidden" : "";
   }
 
@@ -90,7 +90,7 @@
 
   function syncInertState() {
     var drawer = drawerOpen();
-    var modal = overlayState.modal;
+    var modal = overlayState.modal || overlayState.lightbox;
     var pageBlocked = drawer || modal;
 
     [".skip", ".topbar", "main", ".toc", ".site-footer"].forEach(function (selector) {
@@ -883,8 +883,174 @@
     }
   });
 
+  /* ------------------------------------------------------------ lightbox */
+  var lightboxTriggers = document.querySelectorAll("[data-lightbox-src]");
+  var lightbox = null;
+  var lightboxLastFocus = null;
+
+  function lightboxFocusables() {
+    if (!lightbox) return [];
+    return Array.prototype.slice
+      .call(
+        lightbox.querySelectorAll(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      )
+      .filter(function (element) {
+        return !element.hidden && element.closest("[hidden]") === null;
+      });
+  }
+
+  function setLightboxZoom(zoomed) {
+    if (!lightbox) return;
+    var stage = lightbox.querySelector(".lightbox-stage");
+    var zoomBtn = lightbox.querySelector("[data-lightbox-zoom]");
+    if (stage) {
+      stage.classList.toggle("is-zoomed", zoomed);
+      stage.scrollTop = 0;
+      stage.scrollLeft = 0;
+    }
+    if (zoomBtn) {
+      zoomBtn.setAttribute("aria-pressed", zoomed ? "true" : "false");
+      zoomBtn.textContent = zoomed ? "Fit" : "100%";
+    }
+  }
+
+  function closeLightbox() {
+    if (!lightbox || lightbox.hidden) return;
+    lightbox.hidden = true;
+    overlayState.lightbox = false;
+    setLightboxZoom(false);
+    syncScrollLock();
+    syncInertState();
+
+    var target = lightboxLastFocus;
+    if (
+      target &&
+      target.isConnected &&
+      typeof target.focus === "function" &&
+      !(target.closest && target.closest("[inert]"))
+    ) {
+      target.focus();
+    }
+    lightboxLastFocus = null;
+  }
+
+  function ensureLightbox() {
+    if (lightbox) return lightbox;
+    lightbox = document.createElement("div");
+    lightbox.className = "lightbox";
+    lightbox.hidden = true;
+    lightbox.innerHTML =
+      '<div class="lightbox-backdrop" data-lightbox-close></div>' +
+      '<section class="lightbox-dialog" role="dialog" aria-modal="true" aria-labelledby="lightbox-title">' +
+      '<div class="lightbox-bar">' +
+      '<h2 class="lightbox-title" id="lightbox-title" tabindex="-1"></h2>' +
+      '<div class="lightbox-controls">' +
+      '<button class="lightbox-btn" type="button" data-lightbox-zoom aria-pressed="false">100%</button>' +
+      '<a class="lightbox-btn" data-lightbox-raw target="_blank" rel="noopener noreferrer">Open image' +
+      EXTERNAL_ICON +
+      "</a>" +
+      '<button class="lightbox-btn lightbox-btn--icon" type="button" data-lightbox-close aria-label="Close diagram preview">' +
+      '<svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"></use></svg></button>' +
+      "</div>" +
+      "</div>" +
+      '<div class="lightbox-stage">' +
+      '<img class="lightbox-img" src="" alt="" decoding="async">' +
+      "</div>" +
+      "</section>";
+    document.body.appendChild(lightbox);
+
+    lightbox.addEventListener("click", function (event) {
+      if (event.target.closest("[data-lightbox-close]")) {
+        closeLightbox();
+        return;
+      }
+      if (event.target.closest("[data-lightbox-zoom]") || event.target.classList.contains("lightbox-img")) {
+        var stage = lightbox.querySelector(".lightbox-stage");
+        setLightboxZoom(!(stage && stage.classList.contains("is-zoomed")));
+      }
+    });
+
+    lightbox.addEventListener("keydown", function (event) {
+      if (event.key !== "Tab") return;
+      var focusable = lightboxFocusables();
+      if (!focusable.length) {
+        event.preventDefault();
+        return;
+      }
+      var first = focusable[0];
+      var last = focusable[focusable.length - 1];
+      var active = document.activeElement;
+      var title = lightbox.querySelector("#lightbox-title");
+
+      if (active === title || !lightbox.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
+      if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    });
+
+    return lightbox;
+  }
+
+  function openLightbox(trigger) {
+    if (!trigger) return;
+    var src = trigger.getAttribute("data-lightbox-src");
+    if (!src) return;
+    var box = ensureLightbox();
+    if (drawerOpen()) setDrawer(false, false);
+    if (sponsorModal && !sponsorModal.hidden) closeSponsor();
+
+    lightboxLastFocus = trigger;
+    var titleEl = box.querySelector("#lightbox-title");
+    var imgEl = box.querySelector(".lightbox-img");
+    var rawEl = box.querySelector("[data-lightbox-raw]");
+    var title = trigger.getAttribute("data-lightbox-title") || "Architecture diagram";
+    var alt = trigger.getAttribute("data-lightbox-alt") || title;
+
+    if (titleEl) titleEl.textContent = title;
+    if (imgEl) {
+      imgEl.src = src;
+      imgEl.alt = alt;
+    }
+    if (rawEl) rawEl.href = src;
+
+    setLightboxZoom(false);
+    box.hidden = false;
+    overlayState.lightbox = true;
+    syncScrollLock();
+    syncInertState();
+
+    if (titleEl) {
+      try {
+        titleEl.focus({ preventScroll: true });
+      } catch (err) {
+        titleEl.focus();
+      }
+    }
+  }
+
+  lightboxTriggers.forEach(function (trigger) {
+    trigger.addEventListener("click", function () {
+      openLightbox(trigger);
+    });
+  });
+
   window.addEventListener("keydown", function (event) {
     if (event.key !== "Escape") return;
+    if (lightbox && !lightbox.hidden) {
+      event.preventDefault();
+      closeLightbox();
+      return;
+    }
     if (sponsorModal && !sponsorModal.hidden) {
       event.preventDefault();
       closeSponsor();

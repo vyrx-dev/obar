@@ -147,7 +147,12 @@ details, and twelve menu cards), `configuration.html` (`menu-layout`),
 Native captures show the actual Go-rendered product at pixel scale. Never draw
 arrows over screenshots, recreate native UI in HTML or add shadows, device
 frames or ornamental grounds. Keep documentation text concise and direct
-without redundant figure captions or inline SVG diagrams.
+without redundant figure captions.
+
+Two Excalidraw-style architecture diagrams live under `assets/diagrams/`
+(`backend-lifecycle.webp` on `contributing.html#architecture` and
+`render-pipeline.webp` on `blur.html#render-pipeline`). Both open in a
+blurred-backdrop lightbox with keyboard navigation and Fit / 100% zoom.
 
 ## Alpha launch film
 

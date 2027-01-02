@@ -16,7 +16,6 @@ A standalone Wayland status bar written in Go. obar draws directly to shared mem
 
 ### Package availability
 
-- [x] GitHub Releases (`.tar.gz`, `.deb`, `.rpm`, `.pkg.tar.zst`)
 - [x] Nix flake (`github:vyrx-dev/obar`)
 - [x] Go (`go install`)
 - [x] Build from source (Linux)

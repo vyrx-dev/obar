@@ -93,9 +93,9 @@
     {
       "file": "menu-ai.png",
       "logical_width": 492,
-      "logical_height": 231,
+      "logical_height": 665,
       "physical_width": 984,
-      "physical_height": 462,
+      "physical_height": 1330,
       "capture_scale": 2,
       "fixture": "menu-ai",
       "crop_origin": [
@@ -105,7 +105,7 @@
       "annotations": [],
       "source_revision": "a02d406cda372965e400470f006cda4e9268b6b7",
       "wallpaper_version": "alpine-dusk-v1",
-      "sha256": "34792f131a0fc68fc3e4432e6a50a93f83f0329aa6e8666a927bf4848830bda0"
+      "sha256": "5ff84ee9b2778f9b585b965f0e4620ff6561ca4379a84c2d95a698a0ca3e6eed"
     },
     {
       "file": "menu-battery.png",

@@ -14,7 +14,7 @@ One native Wayland binary with a [built-in layout editor](https://vyrx-dev.githu
 
 - **Single binary:** bar, cards, layout editor, wallpaper picker, notification daemon and OSD in one Go executable.
 
-- **Event-driven:** hide CPU, memory and disk and close their menus, and obar stops those checks until you open them again. The volume OSD still works when the speaker icon is hidden.
+- **Event-driven:** hide CPU, memory and disk and close their menus, and obar stops those checks until you open them again. The volume OSD still works when the speaker icon is hidden ([backend architecture](https://vyrx-dev.github.io/obar/contributing.html#architecture)).
 
 - **Hot-reload TOML:** edit `${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml` or arrange modules in the built-in layout editor.
 
@@ -89,8 +89,6 @@ Any Linux Wayland compositor with `zwlr_layer_shell_v1`. Workspaces auto-detect 
 ## Package availability
 
 ### Available
-
-- [x] GitHub Releases (`.tar.gz`, `.deb`, `.rpm`, `.pkg.tar.zst`)
 
 - [x] Nix flake (`github:vyrx-dev/obar`)
 
@@ -289,11 +287,11 @@ Place enabled IDs from the [module list](https://vyrx-dev.github.io/obar/modules
 
 ## Transparency and blur
 
-`bar.surface_opacity = "dim"` lowers only the base fill to 0.85 while keeping text and icons crisp. Compositor blur rules live in [Blur & transparency](https://vyrx-dev.github.io/obar/blur.html) ([namespaces](https://vyrx-dev.github.io/obar/blur.html#namespaces), [Niri](https://vyrx-dev.github.io/obar/blur.html#niri), [Hyprland](https://vyrx-dev.github.io/obar/blur.html#hyprland)).
+`bar.surface_opacity = "dim"` lowers only the base fill to 0.85 while keeping text and icons crisp. Compositor blur rules and the [render pipeline diagram](https://vyrx-dev.github.io/obar/blur.html#render-pipeline) live in [Blur & transparency](https://vyrx-dev.github.io/obar/blur.html) ([namespaces](https://vyrx-dev.github.io/obar/blur.html#namespaces), [Niri](https://vyrx-dev.github.io/obar/blur.html#niri), [Hyprland](https://vyrx-dev.github.io/obar/blur.html#hyprland)).
 
 ## Reload and defaults
 
-Saving `config.toml` reloads immediately. There are no `transparent`, `opacity` or `blur` TOML keys, and no public `--reload` or `--quit` commands. To reset to defaults, back up and remove `config.toml` (plus any legacy `layout.json` so it is not re-imported), then restart obar from your compositor.
+Saving `config.toml` reloads immediately via `inotify` ([backend architecture](https://vyrx-dev.github.io/obar/contributing.html#architecture)). There are no `transparent`, `opacity` or `blur` TOML keys, and no public `--reload` or `--quit` commands. To reset to defaults, back up and remove `config.toml` (plus any legacy `layout.json` so it is not re-imported), then restart obar from your compositor.
 
 ## Default config.toml
 
@@ -446,7 +444,7 @@ Add `"ai"` in `config.toml` or toggle it in the layout editor. Right-click for i
 
 **Requires:** `ai-usagebar` on `PATH` with accounts set up via `ai-usagebar detect`.
 
-![AI usage card showing rolling and weekly quota bars.](assets/screenshots/menu-ai.png)
+![AI usage card showing Codex, Antigravity and OpenCode Go quota bars across rolling, weekly and monthly windows.](assets/screenshots/menu-ai.png)
 
 ### `github`
 
@@ -531,7 +529,7 @@ Session flags and one-shot IPC commands for compositor keybinds.
 
 ## IPC commands
 
-Sent over `$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock` to the running bar. Cards open even when their bar module is hidden. There is no `--osd volume` command.
+Sent over `$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock` to the running bar ([backend architecture](https://vyrx-dev.github.io/obar/contributing.html#architecture)). Cards open even when their bar module is hidden. There is no `--osd volume` command.
 
 ### Menus
 
@@ -617,6 +615,17 @@ Double-click empty bar space to toggle between translucent (`dim`) and solid (`o
 surface_opacity = "dim" # or "opaque"
 ```
 
+## Render & Wayland surfaces
+
+obar paints directly to shared memory with zero GTK, Qt, QML or EGL dependencies. Click the diagram to inspect the rendering, locking and blur path full-size (see [backend architecture](https://vyrx-dev.github.io/obar/contributing.html#architecture) for how events trigger repaints).
+
+![Hand-drawn architecture diagram of the OBAR rendering pipeline: Surface painters and FreeType (ftMu) draw onto an ARGB8888 canvas, which writes pixels into wl_shm buffers inside a dashed WlLock() boundary alongside zwlr_layer_shell_v1 and Rounded blur; those commit to the Wayland compositor, which returns events through ReadMsg() outside WlLock() back to Surface painters as frame and input callbacks.](assets/diagrams/render-pipeline.webp)
+
+- **Surface painters & FreeType (ftMu):** Each visible surface (`obar` bar, `obar-menu`, `obar-osd`, `obar-notify`) paints only when invalidated. All FreeType calls serialize on `ftMu` using cached font faces loaded lazily per scale.
+- **ARGB8888 canvas:** `internal/render` writes premultiplied BGRA pixels directly over the mapped shared-memory buffer with 4x4 supersampled rounded corners and strokes, avoiding per-pixel heap allocations.
+- **WlLock() boundary:** Every `go-wayland` request and proxy lookup holds `Client.WlLock()`: picking a free double-buffered `memfd_create` `wl_shm` slot, updating `zwlr_layer_shell_v1` anchors/margins/exclusive zones and attaching optional `ext_background_effect_v1` rounded blur regions.
+- **ReadMsg() return path:** The Wayland dispatch goroutine keeps blocking `ReadMsg()` outside `WlLock()`, routing compositor frame/release callbacks and pointer/keyboard input back to the surfaces and main loop without stalling requests.
+
 ## Layer namespaces
 
 Blur only these four exact namespaces (never a broad `^obar` prefix, which also blurs the invisible click catcher `obar-menu-catcher` and `obar-drag-preview`):
@@ -677,7 +686,7 @@ Stop any other notification daemon so obar can own `org.freedesktop.Notification
 
 ## Brightness and volume OSD
 
-Shows automatically when laptop backlight (`/sys/class/backlight`) or PipeWire volume changes, even if the volume module is hidden. Volume supports amplification up to 200%.
+Shows automatically when laptop backlight (`/sys/class/backlight`) or PipeWire volume changes, even if the volume module is hidden ([backend architecture](https://vyrx-dev.github.io/obar/contributing.html#architecture), [surface pipeline](https://vyrx-dev.github.io/obar/blur.html#render-pipeline)). Volume supports amplification up to 200%.
 
 ![Five OSD capsule states: volume 60%, brightness 60%, muted 60%, volume 0% and amplified 200%.](assets/screenshots/osd-states.png)
 
@@ -892,7 +901,7 @@ func DrawWeather(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft i
 
 5. Add hermetic `-race` tests (private `dbus-daemon` or fake CLI shims, never host services) and check idle PSS with `scripts/measure-idle.sh`.
 
-See [Contributing](https://vyrx-dev.github.io/obar/contributing.html) for invariants and verification commands.
+See [Backend architecture](https://vyrx-dev.github.io/obar/contributing.html#architecture), [Render & Wayland surfaces](https://vyrx-dev.github.io/obar/blur.html#render-pipeline) and [Contributing](https://vyrx-dev.github.io/obar/contributing.html) for invariants and verification commands.
 
 # Contributing
 
@@ -904,11 +913,25 @@ Bug fixes, compositor reports, docs improvements and resource optimizations are 
 
 - **Event-driven idle:** use D-Bus signals, inotify, `poll(2)` or compositor events. No per-module polling loops; closed cards, hidden OSDs and empty notification strips hold zero timers and zero buffers; unchanged snapshots skip repaints.
 
-- **Wayland thread safety:** hold `Client.WlLock()` around Wayland requests and proxy lookups; keep `ReadMsg()` outside the lock; serialize FreeType calls on `ftMu`.
+- **Wayland thread safety:** hold `Client.WlLock()` around Wayland requests and proxy lookups; keep `ReadMsg()` outside the lock; serialize FreeType calls on `ftMu` ([render pipeline diagram](https://vyrx-dev.github.io/obar/blur.html#render-pipeline)).
 
 - **Fail quietly:** a missing optional service hides its module or shows a placeholder and logs once.
 
 - **Bounded I/O:** pass `exec.CommandContext` timeouts on subprocesses, cap `config.toml` at 1 MiB and IPC lines at 4096 bytes.
+
+## Backend architecture
+
+Every backend is event-driven or rides the shared `internal/system` worker, and optional clients run only while demanded by a visible module or an open IPC card. Click the diagram to inspect it full-size.
+
+![Hand-drawn architecture diagram of the OBAR backend: Wayland + IPC and config.toml (via inotify) feed the Main select loop, which drives the Demand planner (layout + cards) to start or stop Event-driven backends (D-Bus signals, inotify + poll, Shared /proc tick) while keeping Shared services always on; updates pass through the Snapshot gate and wake the Main select loop only when state changed.](assets/diagrams/backend-lifecycle.webp)
+
+- **Wayland + IPC:** Startup takes a display-scoped `flock` on `obar-$WAYLAND_DISPLAY.sock.instance`, opens the Unix IPC socket (`--menu`, `--bar`, `--notify`, `--wall`, `--osd`) and receives Wayland output, pointer and keyboard events.
+- **config.toml (inotify):** `internal/settings` watches the config directory with `inotify` (60 ms debounce) before the first read and writes interactive edits via an atomic comment-preserving TOML patch.
+- **Main select loop:** Single owner of bar state, open menus and overlay timers in `cmd/obar/main.go`. Off-loop workers send wakeups or result channels back into this loop rather than mutating UI state directly.
+- **Demand planner:** `cmd/obar/lifecycle.go` unions visible bar modules with open IPC cards (`cardDemand()`) and diffs against running backends via `moduleLifecycle.plan`. Reordering modules starts or stops nothing.
+- **Event-driven backends:** Optional clients start and stop on demand: D-Bus signals (UPower, NetworkManager, BlueZ, MPRIS, StatusNotifierItem), kernel watches (`inotify` update tracker, `/sys/class/backlight` `poll(2)`) and the shared `/proc` tick (2 s CPU/memory/recording, 30 s disk) plus bounded CLI adapters (`gh`, `ai-usagebar`, `powerprofilesctl`, detached `swaybg`).
+- **Shared services:** Stay active regardless of bar layout: PipeWire audio (for the volume OSD and device-switch toasts), workspace backend (`$NIRI_SOCKET`, `$SWAYSOCK` or `ext_workspace_manager_v1`), built-in `org.freedesktop.Notifications` daemon and `systemd-logind` resume watch.
+- **Snapshot gate:** Coalesced updates are diffed against the last rendered snapshot; unchanged state skips repainting, and changed surfaces enter the [render and Wayland surface pipeline](https://vyrx-dev.github.io/obar/blur.html#render-pipeline).
 
 See [Extending obar](https://vyrx-dev.github.io/obar/extending.html) for module wiring ([anatomy](https://vyrx-dev.github.io/obar/extending.html#anatomy), [renderer](https://vyrx-dev.github.io/obar/extending.html#renderer), [schema](https://vyrx-dev.github.io/obar/extending.html#schema), [bar](https://vyrx-dev.github.io/obar/extending.html#bar), [input](https://vyrx-dev.github.io/obar/extending.html#input), [backend](https://vyrx-dev.github.io/obar/extending.html#backend), [tests](https://vyrx-dev.github.io/obar/extending.html#tests), [checklist](https://vyrx-dev.github.io/obar/extending.html#checklist)).
 

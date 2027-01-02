@@ -86,6 +86,33 @@
 surface_opacity = "dim" # or "opaque"</code></pre>
     </div>
 
+    <h2 id="render-pipeline">Render &amp; Wayland surfaces</h2>
+    <p>obar paints directly to shared memory with zero GTK, Qt, QML or EGL dependencies. Click the diagram to inspect the rendering, locking and blur path full-size (see <a href="contributing.html#architecture">backend architecture</a> for how events trigger repaints).</p>
+    <figure class="arch-figure" id="render-diagram">
+      <button class="arch-trigger" type="button" data-lightbox-src="assets/diagrams/render-pipeline.webp" data-lightbox-title="OBAR render &amp; Wayland surfaces" data-lightbox-alt="Hand-drawn architecture diagram of the OBAR rendering pipeline: Surface painters and FreeType (ftMu) draw onto an ARGB8888 canvas, which writes pixels into wl_shm buffers inside a dashed WlLock() boundary alongside zwlr_layer_shell_v1 and Rounded blur; those commit to the Wayland compositor, which returns events through ReadMsg() outside WlLock() back to Surface painters as frame and input callbacks." aria-label="Open full-size OBAR render and Wayland surfaces diagram">
+        <img src="assets/diagrams/render-pipeline.webp" width="1248" height="832" loading="lazy" decoding="async" alt="Hand-drawn architecture diagram of the OBAR rendering pipeline: Surface painters and FreeType (ftMu) draw onto an ARGB8888 canvas, which writes pixels into wl_shm buffers inside a dashed WlLock() boundary alongside zwlr_layer_shell_v1 and Rounded blur; those commit to the Wayland compositor, which returns events through ReadMsg() outside WlLock() back to Surface painters as frame and input callbacks.">
+        <span class="arch-expand md-skip" aria-hidden="true">Click to expand</span>
+      </button>
+    </figure>
+    <dl class="arch-key">
+      <div>
+        <dt>Surface painters &amp; FreeType (ftMu)</dt>
+        <dd>Each visible surface (<code>obar</code> bar, <code>obar-menu</code>, <code>obar-osd</code>, <code>obar-notify</code>) paints only when invalidated. All FreeType calls serialize on <code>ftMu</code> using cached font faces loaded lazily per scale.</dd>
+      </div>
+      <div>
+        <dt>ARGB8888 canvas</dt>
+        <dd><code>internal/render</code> writes premultiplied BGRA pixels directly over the mapped shared-memory buffer with 4x4 supersampled rounded corners and strokes, avoiding per-pixel heap allocations.</dd>
+      </div>
+      <div>
+        <dt>WlLock() boundary</dt>
+        <dd>Every <code>go-wayland</code> request and proxy lookup holds <code>Client.WlLock()</code>: picking a free double-buffered <code>memfd_create</code> <code>wl_shm</code> slot, updating <code>zwlr_layer_shell_v1</code> anchors/margins/exclusive zones and attaching optional <code>ext_background_effect_v1</code> rounded blur regions.</dd>
+      </div>
+      <div>
+        <dt>ReadMsg() return path</dt>
+        <dd>The Wayland dispatch goroutine keeps blocking <code>ReadMsg()</code> outside <code>WlLock()</code>, routing compositor frame/release callbacks and pointer/keyboard input back to the surfaces and main loop without stalling requests.</dd>
+      </div>
+    </dl>
+
     <h2 id="namespaces">Layer namespaces</h2>
     <p>Blur only these four exact namespaces (never a broad <code>^obar</code> prefix, which also blurs the invisible click catcher <code>obar-menu-catcher</code> and <code>obar-drag-preview</code>):</p>
     <ul>
@@ -144,6 +171,7 @@ end</code></pre>
     <p class="toc-label">On this page</p>
     <nav>
       <a href="#dim-mode">Translucent mode</a>
+      <a href="#render-pipeline">Render pipeline</a>
       <a href="#namespaces">Namespaces</a>
       <a href="#niri">Niri</a>
       <a href="#hyprland">Hyprland</a>

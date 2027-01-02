@@ -1356,6 +1356,9 @@ def check_css_js(pages: dict[str, Page]) -> None:
         "sponsorFocusables",
         "sponsorLastFocus",
         "Close support dialog",
+        "data-lightbox-src",
+        "lightboxFocusables",
+        "Close diagram preview",
         "toml: {",
         "nix: {",
     ]
@@ -1549,6 +1552,8 @@ def check_required_files() -> None:
         "assets/icons.svg",
         "assets/favicon.svg",
         "assets/upi-qr.svg",
+        "assets/diagrams/backend-lifecycle.webp",
+        "assets/diagrams/render-pipeline.webp",
         "assets/obar.mp4",
         "assets/obar.vtt",
         "assets/poster-og.jpg",
@@ -1650,7 +1655,8 @@ def check_docs_export() -> None:
         "bar-left.png", "bar-center.png", "bar-right.png",
         "hero-battery-mobile.png", "scroll-hint", "View as Markdown",
         "On this page", "There are many ways to support obar",
-        "Close support dialog", "role=\"dialog\"", "data-copy-label",
+        "Close support dialog", "Close diagram preview", "Click to expand",
+        "role=\"dialog\"", "data-copy-label",
         "sponsor-prompt", "class=\"diagram-narrow\"",
     ):
         if skipped in current:

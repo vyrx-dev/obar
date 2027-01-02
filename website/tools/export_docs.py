@@ -116,7 +116,7 @@ class MarkdownExtractor(HTMLParser):
             if tag not in VOID:
                 self.skip_depth += 1
             return
-        if tag in SKIP_TAGS or (classes & SKIP_CLASSES):
+        if (tag in SKIP_TAGS and not (tag == "button" and "arch-trigger" in classes)) or (classes & SKIP_CLASSES):
             if tag not in VOID:
                 self.skip_depth = 1
             return

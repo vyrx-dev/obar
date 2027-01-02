@@ -134,7 +134,7 @@
       <h2>What stays running?</h2>
       <ul>
         <li><strong>Single binary:</strong> bar, cards, layout editor, wallpaper picker, notification daemon and OSD in one Go executable.</li>
-        <li><strong>Event-driven:</strong> hide CPU, memory and disk and close their menus, and obar stops those checks until you open them again. The volume OSD still works when the speaker icon is hidden.</li>
+        <li><strong>Event-driven:</strong> hide CPU, memory and disk and close their menus, and obar stops those checks until you open them again. The volume OSD still works when the speaker icon is hidden (<a href="contributing.html#architecture">backend architecture</a>).</li>
         <li><strong>Hot-reload TOML:</strong> edit <code>${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml</code> or arrange modules in the built-in layout editor.</li>
         <li><strong>Low memory:</strong> measured at <strong>24.06 MiB</strong> warm idle PSS on Niri (<code>v0.1.0</code> final RC) and under <strong>20 MiB</strong> on headless Sway with the minimal default layout (<a href="contributing.html#benchmarks">measurements</a>).</li>
       </ul>
