@@ -2,7 +2,7 @@
 
 **obar** is a standalone Wayland status bar written in Go. It draws directly to Wayland with FreeType, without GTK, Qt or a web runtime.
 
-**Early alpha · 0.1.1** Configuration, commands and IPC may change. There’s no guarantee of backward compatibility before 1.0. [See testing status](https://vyrx-dev.github.io/obar/index.html#planned).
+**Early alpha · 0.1.2** Configuration, commands and IPC may change. There’s no guarantee of backward compatibility before 1.0. [See testing status](https://vyrx-dev.github.io/obar/index.html#planned).
 
 [Explore modules](https://vyrx-dev.github.io/obar/modules.html#anatomy)
 

@@ -54,6 +54,13 @@ func tool(f lastupdate.Family, name, module string) Row {
 	return Row{name, module, "missing", install(f, name)}
 }
 
+func optionalTool(f lastupdate.Family, name, module string) Row {
+	if available(name) {
+		return Row{name, module, "ok", ""}
+	}
+	return Row{name, module, "missing (optional)", install(f, name)}
+}
+
 func font(name string, patterns ...string) Row {
 	bundled := false
 	for _, p := range patterns {
@@ -101,7 +108,7 @@ func Missing(modules []settings.Module) int {
 func MissingWithClients(modules []settings.Module, clients Clients) int {
 	n := 0
 	for _, row := range checkModules(modules, false, lastupdate.DetectDistro().Family, clients) {
-		if row.Fix != "" && row.Status != "check failed" {
+		if row.Fix != "" && row.Status != "check failed" && row.Status != "missing (optional)" {
 			n++
 		}
 	}
@@ -149,7 +156,7 @@ func checkModules(modules []settings.Module, all bool, f lastupdate.Family, clie
 		cancel()
 	}
 	if want("battery") {
-		rows = append(rows, tool(f, "powerprofilesctl", "battery"))
+		rows = append(rows, optionalTool(f, "powerprofilesctl", "battery"))
 	}
 	if want("media") {
 		rows = append(rows, media())
