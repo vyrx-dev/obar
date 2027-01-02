@@ -622,7 +622,7 @@ def check_overview(pages: dict[str, Page]) -> None:
         "Hide CPU, memory and disk, then close their menus.",
         "24.06 MiB",
         "20 MiB",
-        "Early alpha · 0.1.0",
+        "Early alpha · 0.1.1",
         "No new features are planned.",
         "https://github.com/vyrx-dev/obar/discussions/categories/ideas",
         '<h2 id="supporters-title">Support obar</h2>',
